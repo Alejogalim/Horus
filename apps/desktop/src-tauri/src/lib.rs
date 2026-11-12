@@ -1,0 +1,111 @@
+mod commands;
+mod error;
+mod session;
+
+use tauri::Manager;
+use tauri_specta::{collect_commands, Builder};
+
+use commands::AppState;
+
+fn specta_builder() -> Builder<tauri::Wry> {
+    Builder::<tauri::Wry>::new().commands(collect_commands![
+        commands::vault_status,
+        commands::vault_create,
+        commands::vault_unlock,
+        commands::vault_lock,
+        commands::page_list,
+        commands::page_create,
+        commands::page_load,
+        commands::page_append_update,
+        commands::page_close,
+        commands::app_close_ready,
+    ])
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = specta_builder();
+
+    let result = tauri::Builder::default()
+        .invoke_handler(builder.invoke_handler())
+        .on_window_event(on_window_event)
+        .setup(|app| {
+            let data_dir = data_dir(app)?;
+            app.manage(AppState::new(data_dir));
+            Ok(())
+        })
+        .run(tauri::generate_context!());
+    if let Err(err) = result {
+        eprintln!("horus failed to start: {err}");
+        std::process::exit(1);
+    }
+}
+
+/// How long the webview gets to save its edits before a close goes through.
+const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Closing the window waits for the webview to flush its debounced edits. The
+/// webview answers through `app_close_ready`, so this needs no window or event
+/// permission in the capability file.
+fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    use std::sync::atomic::Ordering;
+    use tauri::WindowEvent;
+
+    let WindowEvent::CloseRequested { api, .. } = event else {
+        return;
+    };
+    api.prevent_close();
+    let state = window.state::<AppState>();
+    if state.close_pending.swap(true, Ordering::SeqCst) {
+        return; // already waiting for the webview
+    }
+    let app = window.app_handle().clone();
+    let label = window.label().to_owned();
+    let Some(webview) = app.get_webview_window(&label) else {
+        let _ = window.destroy();
+        return;
+    };
+    // If the page has not installed its handler (still loading), it is safe to
+    // close at once: there is nothing to save.
+    let js = "(window.__horusPrepareClose ?? (() => window.__TAURI_INTERNALS__.invoke('app_close_ready', { saved: true })))()";
+    if webview.eval(js).is_err() {
+        let _ = window.destroy();
+        return;
+    }
+    // Backstop for a hung webview: close anyway if no answer arrives.
+    let window = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(CLOSE_GRACE);
+        if window
+            .state::<AppState>()
+            .close_pending
+            .swap(false, Ordering::SeqCst)
+        {
+            let _ = window.destroy();
+        }
+    });
+}
+
+fn data_dir(app: &tauri::App) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    // Debug builds can point at a throwaway vault.
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("HORUS_DATA_DIR") {
+        return Ok(dir.into());
+    }
+    Ok(app.path().app_data_dir()?)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Regenerates `src/lib/bindings.ts` (committed). Run with
+    /// `cargo test -p horus-desktop`; CI fails if the file then differs.
+    #[test]
+    fn export_typescript_bindings() {
+        super::specta_builder()
+            .export(
+                specta_typescript::Typescript::default(),
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../src/lib/bindings.ts"),
+            )
+            .expect("failed to export TypeScript bindings");
+    }
+}

@@ -1,0 +1,630 @@
+//! Key hierarchy: passphrase -Argon2id-> KEK -unwraps-> DEK -HKDF-> database key.
+//!
+//! The plaintext header file (`header.json`) holds the format version, salt,
+//! Argon2 parameters, device ID and the wrapped DEK. All of those fields are
+//! bound to the wrapped DEK as associated data, so changing any of them makes
+//! unlock fail.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use argon2::{Algorithm, Argon2, Params, Version};
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use chacha20poly1305::aead::{Aead, Payload};
+use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
+use hkdf::Hkdf;
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use crate::{Error, Result};
+
+pub const HEADER_FILE: &str = "header.json";
+pub const DATABASE_FILE: &str = "vault.db";
+pub const FORMAT_VERSION: u32 = 1;
+pub const MIN_PASSPHRASE_CHARS: usize = 8;
+
+const SALT_LEN: usize = 16;
+const NONCE_LEN: usize = 24;
+const KEY_LEN: usize = 32;
+const AAD_DOMAIN: &[u8] = b"horus/vault-header/v1";
+const DB_KEY_INFO: &[u8] = b"horus/v1/database-key";
+
+/// Argon2id parameters, stored in the header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KdfParams {
+    pub m_cost_kib: u32,
+    pub t_cost: u32,
+    pub p_cost: u32,
+}
+
+impl KdfParams {
+    /// OWASP minimum for Argon2id (19 MiB, 2 iterations, 1 lane).
+    pub const OWASP_MIN: KdfParams = KdfParams {
+        m_cost_kib: 19 * 1024,
+        t_cost: 2,
+        p_cost: 1,
+    };
+    /// Default for new vaults: 64 MiB, 3 iterations, 1 lane.
+    pub const DEFAULT: KdfParams = KdfParams {
+        m_cost_kib: 64 * 1024,
+        t_cost: 3,
+        p_cost: 1,
+    };
+    // Upper bounds stop a tampered header from demanding absurd resources.
+    const MAX_M_COST_KIB: u32 = 1024 * 1024;
+    const MAX_T_COST: u32 = 64;
+    const MAX_P_COST: u32 = 16;
+
+    fn validate(&self) -> Result<()> {
+        let min = Self::OWASP_MIN;
+        let ok = self.m_cost_kib >= min.m_cost_kib
+            && self.t_cost >= min.t_cost
+            && self.p_cost >= min.p_cost
+            && self.m_cost_kib <= Self::MAX_M_COST_KIB
+            && self.t_cost <= Self::MAX_T_COST
+            && self.p_cost <= Self::MAX_P_COST;
+        if ok {
+            Ok(())
+        } else {
+            Err(Error::HeaderInvalid(
+                "argon2 parameters out of range".into(),
+            ))
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Header {
+    format_version: u32,
+    device_id: Uuid,
+    kdf: KdfHeader,
+    wrapped_dek: WrappedDek,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct KdfHeader {
+    algorithm: String,
+    #[serde(flatten)]
+    params: KdfParams,
+    salt: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct WrappedDek {
+    algorithm: String,
+    nonce: String,
+    ciphertext: String,
+}
+
+/// The 256-bit key handed to SQLCipher. Zeroed on drop.
+pub struct DatabaseKey(Zeroizing<[u8; KEY_LEN]>);
+
+impl DatabaseKey {
+    pub(crate) fn expose(&self) -> &[u8; KEY_LEN] {
+        &self.0
+    }
+
+    /// Wrap raw bytes; used by tests and by the store.
+    pub fn from_bytes(bytes: [u8; KEY_LEN]) -> Self {
+        Self(Zeroizing::new(bytes))
+    }
+}
+
+impl std::fmt::Debug for DatabaseKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DatabaseKey(<redacted>)")
+    }
+}
+
+/// What a successful create or unlock yields. Keys never leave Rust.
+#[derive(Debug)]
+pub struct UnlockedVault {
+    pub device_id: Uuid,
+    pub database_key: DatabaseKey,
+    pub database_path: PathBuf,
+}
+
+pub fn header_path(dir: &Path) -> PathBuf {
+    dir.join(HEADER_FILE)
+}
+
+pub fn database_path(dir: &Path) -> PathBuf {
+    dir.join(DATABASE_FILE)
+}
+
+pub fn exists(dir: &Path) -> bool {
+    header_path(dir).is_file()
+}
+
+/// Create a vault in `dir` with the default Argon2 parameters.
+///
+/// `prepare` runs with the derived keys *before* the header is published; it
+/// is where the caller creates and migrates the database. See
+/// [`create_with_params`] for the exact protocol.
+pub fn create<T>(
+    dir: &Path,
+    passphrase: &SecretString,
+    prepare: impl FnOnce(&UnlockedVault) -> Result<T>,
+) -> Result<(UnlockedVault, T)> {
+    create_with_params(dir, passphrase, KdfParams::DEFAULT, prepare)
+}
+
+/// Create a vault atomically.
+///
+/// 1. Anything named `header.json*` or `vault.db*` in `dir` means
+///    [`Error::VaultExists`]; nothing is touched.
+/// 2. `vault.db` is claimed with create-new (so a concurrent creator loses).
+/// 3. Keys are derived and `prepare` builds the database under them.
+/// 4. The header is written to a temp file, fsynced, linked into place without
+///    overwriting, and the directory is fsynced. The header is published last,
+///    so a vault either has a header and a usable database or has no header.
+///
+/// On any failure after step 1 the files this call created are removed. Files
+/// it did not create are never touched.
+pub fn create_with_params<T>(
+    dir: &Path,
+    passphrase: &SecretString,
+    params: KdfParams,
+    prepare: impl FnOnce(&UnlockedVault) -> Result<T>,
+) -> Result<(UnlockedVault, T)> {
+    if passphrase.expose_secret().chars().count() < MIN_PASSPHRASE_CHARS {
+        return Err(Error::PassphraseTooShort {
+            min: MIN_PASSPHRASE_CHARS,
+        });
+    }
+    params.validate()?;
+    if leftovers_exist(dir)? {
+        return Err(Error::VaultExists);
+    }
+
+    let mut created = Created::default();
+    match create_steps(dir, passphrase, params, prepare, &mut created) {
+        Ok(done) => Ok(done),
+        Err(err) => {
+            created.remove(dir);
+            Err(err)
+        }
+    }
+}
+
+/// Files this creation call made, so a failure removes exactly those.
+#[derive(Default)]
+struct Created {
+    dir: bool,
+    database: bool,
+    header_tmp: bool,
+    header: bool,
+}
+
+impl Created {
+    fn remove(&self, dir: &Path) {
+        // Best effort: the original error is what the caller needs to see.
+        if self.header {
+            let _ = fs::remove_file(header_path(dir));
+        }
+        if self.header_tmp {
+            let _ = fs::remove_file(header_tmp_path(dir));
+        }
+        if self.database {
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let _ = fs::remove_file(dir.join(format!("{DATABASE_FILE}{suffix}")));
+            }
+        }
+        if self.dir {
+            let _ = fs::remove_dir(dir);
+        }
+    }
+}
+
+fn leftovers_exist(dir: &Path) -> Result<bool> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    for entry in entries {
+        let name = entry?.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(HEADER_FILE) || name.starts_with(DATABASE_FILE) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn create_steps<T>(
+    dir: &Path,
+    passphrase: &SecretString,
+    params: KdfParams,
+    prepare: impl FnOnce(&UnlockedVault) -> Result<T>,
+    created: &mut Created,
+) -> Result<(UnlockedVault, T)> {
+    if !dir.exists() {
+        fs::create_dir_all(dir)?;
+        created.dir = true;
+    }
+    // Claim the database path. An empty file is a valid new SQLite database.
+    claim_new_file(&database_path(dir)).map_err(exists_or_io)?;
+    created.database = true;
+
+    let mut salt = [0u8; SALT_LEN];
+    rand::fill(&mut salt[..]);
+    let mut nonce = [0u8; NONCE_LEN];
+    rand::fill(&mut nonce[..]);
+    let mut dek = Zeroizing::new([0u8; KEY_LEN]);
+    rand::fill(&mut dek[..]);
+    let device_id = Uuid::now_v7();
+
+    let kek = derive_kek(passphrase, &salt, params)?;
+    let aad = header_aad(FORMAT_VERSION, &device_id, params, &salt);
+    let ciphertext = XChaCha20Poly1305::new_from_slice(&kek[..])
+        .map_err(|_| Error::Crypto("invalid key length"))?
+        .encrypt(
+            &XNonce::from(nonce),
+            Payload {
+                msg: &dek[..],
+                aad: &aad,
+            },
+        )
+        .map_err(|_| Error::Crypto("failed to wrap the data key"))?;
+
+    let header = Header {
+        format_version: FORMAT_VERSION,
+        device_id,
+        kdf: KdfHeader {
+            algorithm: "argon2id".into(),
+            params,
+            salt: B64.encode(salt),
+        },
+        wrapped_dek: WrappedDek {
+            algorithm: "xchacha20poly1305".into(),
+            nonce: B64.encode(nonce),
+            ciphertext: B64.encode(ciphertext),
+        },
+    };
+    let unlocked = UnlockedVault {
+        device_id,
+        database_key: derive_database_key(&dek)?,
+        database_path: database_path(dir),
+    };
+
+    let value = prepare(&unlocked)?;
+    if let Err(e) = publish_header(dir, &header, created) {
+        // The caller's value (an open database) must be closed before the
+        // database files are removed.
+        drop(value);
+        return Err(e);
+    }
+    Ok((unlocked, value))
+}
+
+fn claim_new_file(path: &Path) -> std::io::Result<()> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map(drop)
+}
+
+fn exists_or_io(e: std::io::Error) -> Error {
+    if e.kind() == std::io::ErrorKind::AlreadyExists {
+        Error::VaultExists
+    } else {
+        e.into()
+    }
+}
+
+/// Unlock the vault in `dir`.
+pub fn unlock(dir: &Path, passphrase: &SecretString) -> Result<UnlockedVault> {
+    let header = read_header(dir)?;
+    let salt = decode_fixed::<SALT_LEN>(&header.kdf.salt, "salt")?;
+    let nonce = decode_fixed::<NONCE_LEN>(&header.wrapped_dek.nonce, "nonce")?;
+    let ciphertext = B64
+        .decode(&header.wrapped_dek.ciphertext)
+        .map_err(|_| Error::HeaderInvalid("ciphertext is not valid base64".into()))?;
+    header.kdf.params.validate()?;
+
+    let kek = derive_kek(passphrase, &salt, header.kdf.params)?;
+    let aad = header_aad(
+        header.format_version,
+        &header.device_id,
+        header.kdf.params,
+        &salt,
+    );
+    let dek_bytes = XChaCha20Poly1305::new_from_slice(&kek[..])
+        .map_err(|_| Error::Crypto("invalid key length"))?
+        .decrypt(
+            &XNonce::from(nonce),
+            Payload {
+                msg: &ciphertext,
+                aad: &aad,
+            },
+        )
+        .map_err(|_| Error::WrongPassphrase)?;
+    let dek_bytes = Zeroizing::new(dek_bytes);
+    let dek: Zeroizing<[u8; KEY_LEN]> = Zeroizing::new(
+        dek_bytes[..]
+            .try_into()
+            .map_err(|_| Error::HeaderInvalid("data key has the wrong length".into()))?,
+    );
+
+    Ok(UnlockedVault {
+        device_id: header.device_id,
+        database_key: derive_database_key(&dek)?,
+        database_path: database_path(dir),
+    })
+}
+
+fn derive_kek(
+    passphrase: &SecretString,
+    salt: &[u8],
+    params: KdfParams,
+) -> Result<Zeroizing<[u8; KEY_LEN]>> {
+    let argon_params = Params::new(
+        params.m_cost_kib,
+        params.t_cost,
+        params.p_cost,
+        Some(KEY_LEN),
+    )
+    .map_err(|_| Error::HeaderInvalid("argon2 parameters rejected".into()))?;
+    let mut kek = Zeroizing::new([0u8; KEY_LEN]);
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, argon_params)
+        .hash_password_into(passphrase.expose_secret().as_bytes(), salt, &mut kek[..])
+        .map_err(|_| Error::Crypto("key derivation failed"))?;
+    Ok(kek)
+}
+
+fn derive_database_key(dek: &[u8; KEY_LEN]) -> Result<DatabaseKey> {
+    let mut out = Zeroizing::new([0u8; KEY_LEN]);
+    Hkdf::<Sha256>::new(None, dek)
+        .expand(DB_KEY_INFO, &mut out[..])
+        .map_err(|_| Error::Crypto("database key derivation failed"))?;
+    Ok(DatabaseKey(out))
+}
+
+/// Associated data: a fixed encoding of every non-secret header field.
+fn header_aad(version: u32, device_id: &Uuid, params: KdfParams, salt: &[u8]) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(AAD_DOMAIN.len() + 4 + 16 + 12 + salt.len());
+    aad.extend_from_slice(AAD_DOMAIN);
+    aad.extend_from_slice(&version.to_be_bytes());
+    aad.extend_from_slice(device_id.as_bytes());
+    aad.extend_from_slice(&params.m_cost_kib.to_be_bytes());
+    aad.extend_from_slice(&params.t_cost.to_be_bytes());
+    aad.extend_from_slice(&params.p_cost.to_be_bytes());
+    aad.extend_from_slice(salt);
+    aad
+}
+
+fn decode_fixed<const N: usize>(value: &str, what: &str) -> Result<[u8; N]> {
+    B64.decode(value)
+        .ok()
+        .and_then(|v| <[u8; N]>::try_from(v).ok())
+        .ok_or_else(|| Error::HeaderInvalid(format!("{what} has the wrong format")))
+}
+
+fn read_header(dir: &Path) -> Result<Header> {
+    let bytes = match fs::read(header_path(dir)) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::VaultNotFound),
+        Err(e) => return Err(e.into()),
+    };
+    let header: Header = serde_json::from_slice(&bytes)
+        .map_err(|e| Error::HeaderInvalid(format!("not valid header JSON ({e})")))?;
+    if header.format_version != FORMAT_VERSION {
+        return Err(Error::UnsupportedVersion(header.format_version));
+    }
+    if header.kdf.algorithm != "argon2id" || header.wrapped_dek.algorithm != "xchacha20poly1305" {
+        return Err(Error::HeaderInvalid("unknown algorithm".into()));
+    }
+    Ok(header)
+}
+
+fn header_tmp_path(dir: &Path) -> PathBuf {
+    dir.join(format!("{HEADER_FILE}.tmp"))
+}
+
+/// Publish the header: temp file, fsync, hard-link into place (fails if a
+/// header appeared meanwhere, never overwrites), remove the temp name, fsync
+/// the directory.
+fn publish_header(dir: &Path, header: &Header, created: &mut Created) -> Result<()> {
+    let json = serde_json::to_vec_pretty(header)
+        .map_err(|e| Error::HeaderInvalid(format!("cannot encode header ({e})")))?;
+    let tmp = header_tmp_path(dir);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(exists_or_io)?;
+    created.header_tmp = true;
+    file.write_all(&json)?;
+    file.sync_all()?;
+    drop(file);
+    fs::hard_link(&tmp, header_path(dir)).map_err(exists_or_io)?;
+    created.header = true;
+    fs::remove_file(&tmp)?;
+    created.header_tmp = false;
+    fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pass(s: &str) -> SecretString {
+        SecretString::from(s.to_owned())
+    }
+
+    fn fast_create(dir: &Path, p: &str) -> Result<UnlockedVault> {
+        create_with_params(dir, &pass(p), KdfParams::OWASP_MIN, |_| Ok(())).map(|(v, ())| v)
+    }
+
+    #[test]
+    fn create_then_unlock_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let created = fast_create(dir.path(), "correct horse battery").unwrap();
+        assert!(exists(dir.path()));
+        let unlocked = unlock(dir.path(), &pass("correct horse battery")).unwrap();
+        assert_eq!(created.device_id, unlocked.device_id);
+        assert_eq!(created.device_id.get_version_num(), 7);
+        assert_eq!(
+            created.database_key.expose(),
+            unlocked.database_key.expose()
+        );
+    }
+
+    #[test]
+    fn wrong_passphrase_is_a_typed_error() {
+        let dir = tempfile::tempdir().unwrap();
+        fast_create(dir.path(), "correct horse battery").unwrap();
+        let err = unlock(dir.path(), &pass("incorrect horse battery")).unwrap_err();
+        assert!(matches!(err, Error::WrongPassphrase), "{err:?}");
+    }
+
+    #[test]
+    fn short_passphrase_and_second_create_are_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            fast_create(dir.path(), "short"),
+            Err(Error::PassphraseTooShort { .. })
+        ));
+        fast_create(dir.path(), "correct horse battery").unwrap();
+        assert!(matches!(
+            fast_create(dir.path(), "another long phrase"),
+            Err(Error::VaultExists)
+        ));
+    }
+
+    #[test]
+    fn leftover_database_without_header_is_vault_exists_and_untouched() {
+        for name in ["vault.db", "vault.db-wal", "vault.db-shm"] {
+            let dir = tempfile::tempdir().unwrap();
+            let leftover = dir.path().join(name);
+            fs::write(&leftover, b"precious bytes").unwrap();
+            let err = fast_create(dir.path(), "correct horse battery").unwrap_err();
+            assert!(matches!(err, Error::VaultExists), "{name}: {err:?}");
+            assert_eq!(fs::read(&leftover).unwrap(), b"precious bytes");
+            assert!(!header_path(dir.path()).exists());
+        }
+    }
+
+    #[test]
+    fn failure_during_creation_leaves_no_files_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("fresh-vault-dir");
+        let err = create_with_params(
+            &target,
+            &pass("correct horse battery"),
+            KdfParams::OWASP_MIN,
+            |v| {
+                // The database exists by now; fail like a broken migration.
+                assert!(v.database_path.exists());
+                Err::<(), _>(Error::DatabaseUnreadable)
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::DatabaseUnreadable));
+        assert!(!target.exists(), "directory this call made is removed");
+
+        // In a directory that already existed, only our files go away.
+        let keep = dir.path().join("unrelated.txt");
+        fs::write(&keep, b"mine").unwrap();
+        create_with_params(
+            dir.path(),
+            &pass("correct horse battery"),
+            KdfParams::OWASP_MIN,
+            |_| Err::<(), _>(Error::DatabaseUnreadable),
+        )
+        .unwrap_err();
+        assert!(!header_path(dir.path()).exists());
+        assert!(!database_path(dir.path()).exists());
+        assert!(!header_tmp_path(dir.path()).exists());
+        assert_eq!(fs::read(&keep).unwrap(), b"mine");
+        // And creation can then succeed.
+        fast_create(dir.path(), "correct horse battery").unwrap();
+    }
+
+    #[test]
+    fn unlock_without_vault_reports_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = unlock(dir.path(), &pass("correct horse battery")).unwrap_err();
+        assert!(matches!(err, Error::VaultNotFound));
+    }
+
+    fn tamper(dir: &Path, edit: impl FnOnce(&mut serde_json::Value)) {
+        let path = header_path(dir);
+        let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        edit(&mut v);
+        fs::write(path, serde_json::to_vec(&v).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn tampered_header_fails_unlock() {
+        let good = "correct horse battery";
+
+        // Authenticated field changed (device ID): AEAD tag check fails.
+        let dir = tempfile::tempdir().unwrap();
+        fast_create(dir.path(), good).unwrap();
+        tamper(dir.path(), |v| {
+            v["device_id"] = Uuid::now_v7().to_string().into();
+        });
+        assert!(matches!(
+            unlock(dir.path(), &pass(good)),
+            Err(Error::WrongPassphrase)
+        ));
+
+        // Ciphertext bit flip.
+        let dir = tempfile::tempdir().unwrap();
+        fast_create(dir.path(), good).unwrap();
+        tamper(dir.path(), |v| {
+            let ct = v["wrapped_dek"]["ciphertext"].as_str().unwrap().to_owned();
+            let mut raw = B64.decode(ct).unwrap();
+            raw[0] ^= 1;
+            v["wrapped_dek"]["ciphertext"] = B64.encode(raw).into();
+        });
+        assert!(matches!(
+            unlock(dir.path(), &pass(good)),
+            Err(Error::WrongPassphrase)
+        ));
+
+        // Argon2 parameters changed to another valid value.
+        let dir = tempfile::tempdir().unwrap();
+        fast_create(dir.path(), good).unwrap();
+        tamper(dir.path(), |v| {
+            v["kdf"]["t_cost"] = 3.into();
+        });
+        assert!(matches!(
+            unlock(dir.path(), &pass(good)),
+            Err(Error::WrongPassphrase)
+        ));
+
+        // Downgraded parameters, unknown version and garbage fail loudly too.
+        let dir = tempfile::tempdir().unwrap();
+        fast_create(dir.path(), good).unwrap();
+        tamper(dir.path(), |v| {
+            v["kdf"]["m_cost_kib"] = 8.into();
+        });
+        assert!(matches!(
+            unlock(dir.path(), &pass(good)),
+            Err(Error::HeaderInvalid(_))
+        ));
+        tamper(dir.path(), |v| {
+            v["kdf"]["m_cost_kib"] = KdfParams::OWASP_MIN.m_cost_kib.into();
+            v["format_version"] = 2.into();
+        });
+        assert!(matches!(
+            unlock(dir.path(), &pass(good)),
+            Err(Error::UnsupportedVersion(2))
+        ));
+        fs::write(header_path(dir.path()), b"not json").unwrap();
+        assert!(matches!(
+            unlock(dir.path(), &pass(good)),
+            Err(Error::HeaderInvalid(_))
+        ));
+    }
+}

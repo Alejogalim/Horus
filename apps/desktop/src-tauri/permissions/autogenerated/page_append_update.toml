@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-page-append-update"
+description = "Enables the page_append_update command without any pre-configured scope."
+commands.allow = ["page_append_update"]
+
+[[permission]]
+identifier = "deny-page-append-update"
+description = "Denies the page_append_update command without any pre-configured scope."
+commands.deny = ["page_append_update"]

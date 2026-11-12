@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-page-load"
+description = "Enables the page_load command without any pre-configured scope."
+commands.allow = ["page_load"]
+
+[[permission]]
+identifier = "deny-page-load"
+description = "Denies the page_load command without any pre-configured scope."
+commands.deny = ["page_load"]

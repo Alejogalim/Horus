@@ -1,0 +1,71 @@
+use horus_core::Error as CoreError;
+use serde::Serialize;
+use specta::Type;
+
+/// Stable, machine-readable error codes. The UI branches on these strings;
+/// never rename one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    Locked,
+    WrongPassphrase,
+    PassphraseTooShort,
+    VaultExists,
+    VaultNotFound,
+    InvalidInput,
+    NotFound,
+    Corrupt,
+    Busy,
+    Internal,
+}
+
+/// The single error type that crosses the IPC boundary.
+#[derive(Debug, Serialize, Type)]
+pub struct IpcError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl IpcError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub fn locked() -> Self {
+        Self::new(ErrorCode::Locked, "the vault is locked")
+    }
+
+    pub fn internal() -> Self {
+        Self::new(ErrorCode::Internal, "internal error")
+    }
+}
+
+impl From<CoreError> for IpcError {
+    fn from(err: CoreError) -> Self {
+        let code = match &err {
+            CoreError::WrongPassphrase => ErrorCode::WrongPassphrase,
+            CoreError::PassphraseTooShort { .. } => ErrorCode::PassphraseTooShort,
+            CoreError::VaultExists => ErrorCode::VaultExists,
+            CoreError::VaultNotFound => ErrorCode::VaultNotFound,
+            CoreError::InvalidInput(_) => ErrorCode::InvalidInput,
+            CoreError::PageNotFound(_) => ErrorCode::NotFound,
+            CoreError::HeaderInvalid(_)
+            | CoreError::UnsupportedVersion(_)
+            | CoreError::DatabaseUnreadable => ErrorCode::Corrupt,
+            CoreError::Crypto(_)
+            | CoreError::Document(_)
+            | CoreError::Database(_)
+            | CoreError::Io(_) => ErrorCode::Internal,
+        };
+        // Internal failures get a fixed message so details such as paths or
+        // SQL text never reach the webview.
+        if code == ErrorCode::Internal {
+            Self::internal()
+        } else {
+            Self::new(code, err.to_string())
+        }
+    }
+}
