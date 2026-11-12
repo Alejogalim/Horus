@@ -3,7 +3,6 @@ import { HorusMark } from "../components/HorusMark";
 import { UnlockScreen } from "../features/vault/UnlockScreen";
 import { LifeScreen } from "../features/life/LifeScreen";
 import { ipc, type VaultStatus } from "../lib/ipc";
-import { withTransition } from "../lib/transition";
 
 type View = VaultStatus | "loading" | "failed";
 
@@ -38,7 +37,7 @@ export function App() {
   return (
     <UnlockScreen
       mode={view === "no_vault" ? "create" : "unlock"}
-      onUnlocked={() => withTransition(() => setView("unlocked"), "enter")}
+      onUnlocked={() => setView("unlocked")}
     />
   );
 }

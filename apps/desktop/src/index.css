@@ -1,62 +1,53 @@
 @import "tailwindcss";
 
-/* Horus design tokens. The palette comes from the materials of the name:
-   lapis for surfaces, gold for the one primary action, turquoise for
-   selection and focus, carnelian for trouble. No inline styles anywhere:
-   the production CSP forbids them. */
-:root {
-  --font-display: "Bricolage Grotesque Variable", "Figtree Variable", system-ui, sans-serif;
-  --font-body: "Figtree Variable", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", "JetBrainsMono Nerd Font", ui-monospace, monospace;
+/* Horus design tokens. One accent only: the red of a low sun over a dark
+   room. Everything else is a warm near-black (or paper, in the light theme)
+   so the red always means something: the action, the selection, the caret.
+   No inline styles anywhere: the production CSP forbids them. */
+:root,
+[data-theme="dark"] {
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
 
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-spring: cubic-bezier(0.3, 1.35, 0.5, 1);
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
 
-  --stage: #12183a;
-  --sidebar: #0d1230;
-  --ribbon: #090d25;
-  --raised: #1c2450;
-  --hover: #1a2149;
-  --line: #2a3368;
-  --text: #ecefff;
-  --muted: #a3acd9;
-  --faint: #6c76ad;
+  --base: #0c0809;
+  --panel: #110b0d;
+  --rail: #090607;
+  --raised: #1a1114;
+  --hover: #171012;
+  --line: #2a1b20;
+  --text: #f2e9e6;
+  --muted: #a39196;
+  --faint: #6b5a5f;
 
-  --gold: #f5bd4f;
-  --gold-deep: #e39a1c;
-  --gold-ink: #2b1b00;
-  --turquoise: #45d6c4;
-  --carnelian: #ff7466;
-  --amethyst: #b197fc;
-  --lapis: #6d9bff;
-  --malachite: #5fdd8f;
-
-  --glow: 0 10px 34px -12px rgb(245 189 79 / 0.55);
-  --shadow: 0 18px 50px -20px rgb(3 5 20 / 0.8);
+  --red: #ff2f48;
+  --red-deep: #c4132c;
+  --on-red: #16060a;
+  --particle: #8d6f77;
+  --sun: rgb(255 47 72 / 0.34);
+  --sun-core: rgb(255 122 92 / 0.2);
   color-scheme: dark;
 }
 
-:root[data-theme="light"] {
-  --stage: #f7f8fd;
-  --sidebar: #eceefa;
-  --ribbon: #e0e4f5;
+[data-theme="light"] {
+  --base: #f6f4f2;
+  --panel: #efecea;
+  --rail: #e7e3e0;
   --raised: #ffffff;
-  --hover: #e1e5f7;
-  --line: #cfd5ee;
-  --text: #151a3b;
-  --muted: #4d5688;
-  --faint: #7982b3;
+  --hover: #e6e1de;
+  --line: #d6cfcb;
+  --text: #170a0d;
+  --muted: #5d4b50;
+  --faint: #8d7b80;
 
-  --gold: #f5bd4f;
-  --gold-deep: #e39a1c;
-  --turquoise: #0b9c8c;
-  --carnelian: #d63f30;
-  --amethyst: #7c5ce0;
-  --lapis: #2f62dd;
-  --malachite: #1c9a55;
-
-  --glow: 0 10px 30px -14px rgb(227 154 28 / 0.7);
-  --shadow: 0 18px 50px -24px rgb(21 26 59 / 0.35);
+  --red: #d6102f;
+  --red-deep: #a80c24;
+  --on-red: #ffffff;
+  --particle: #a8989c;
+  --sun: rgb(214 16 47 / 0.2);
+  --sun-core: rgb(255 122 92 / 0.22);
   color-scheme: light;
 }
 
@@ -67,21 +58,21 @@ body,
 }
 
 body {
-  background: var(--stage);
+  background: var(--base);
   color: var(--text);
-  font-family: var(--font-body);
-  font-size: 15px;
+  font-family: var(--font-sans);
+  font-size: 14.5px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--turquoise) 35%, transparent);
+  background: color-mix(in srgb, var(--red) 38%, transparent);
 }
 
 :focus-visible {
-  outline: 2px solid var(--turquoise);
+  outline: 1.5px solid var(--red);
   outline-offset: 2px;
 }
 
@@ -100,7 +91,7 @@ body {
   flex: none;
 }
 
-/* ---------- Buttons ---------- */
+/* ---------- Buttons and notices ---------- */
 
 .btn {
   position: relative;
@@ -108,140 +99,153 @@ body {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  padding: 0.6rem 1rem;
-  border-radius: 10px;
-  font-weight: 650;
+  padding: 0.55rem 0.95rem;
+  border-radius: 6px;
+  font-weight: 550;
   cursor: pointer;
-  overflow: hidden;
   transition:
-    transform 0.16s var(--ease-out),
-    box-shadow 0.25s var(--ease-out),
-    filter 0.2s;
+    background 0.2s,
+    box-shadow 0.35s var(--ease),
+    transform 0.2s var(--ease);
 }
-.btn:active {
-  transform: scale(0.97);
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 .btn:disabled {
   cursor: progress;
-  filter: saturate(0.6) brightness(0.85);
+  opacity: 0.6;
 }
 .btn-wide {
   width: 100%;
 }
 .btn-primary {
-  background: linear-gradient(160deg, var(--gold), var(--gold-deep));
-  color: var(--gold-ink);
-  box-shadow: var(--glow);
-}
-/* A band of light crosses the gold when the pointer arrives. */
-.btn-primary::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 0.55) 50%, transparent 65%);
-  transform: translateX(-120%);
+  background: var(--red);
+  color: var(--on-red);
 }
 .btn-primary:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 14px 38px -12px rgb(245 189 79 / 0.75);
-}
-.btn-primary:hover:not(:disabled)::after {
-  transform: translateX(120%);
-  transition: transform 0.7s var(--ease-out);
-}
-.btn-primary:active:not(:disabled) {
-  transform: scale(0.97);
+  background: color-mix(in srgb, var(--red) 88%, white);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--red) 18%, transparent);
 }
 
 .icon-btn {
   display: grid;
   place-items: center;
-  width: 2rem;
-  height: 2rem;
-  border-radius: 8px;
-  color: var(--muted);
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 6px;
+  color: var(--faint);
   cursor: pointer;
   transition:
     background 0.15s,
-    color 0.15s,
-    transform 0.16s var(--ease-out);
+    color 0.15s;
 }
 .icon-btn:hover {
   background: var(--hover);
   color: var(--text);
 }
-.icon-btn:active {
-  transform: scale(0.9);
-}
 
 .notice {
   display: flex;
-  gap: 0.5rem;
+  gap: 0.55rem;
   align-items: flex-start;
   padding: 0.6rem 0.75rem;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--carnelian) 14%, transparent);
-  color: var(--carnelian);
-  font-size: 0.9rem;
-  animation: rise 0.3s var(--ease-out) both;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  color: var(--text);
+  font-size: 0.92rem;
+  animation: settle 0.35s var(--ease) both;
 }
 .notice .icon {
-  margin-top: 0.15em;
+  margin-top: 0.18em;
+  color: var(--red);
 }
 .notice-shake {
-  animation: shake 0.42s var(--ease-out) both;
+  animation: shake 0.4s var(--ease) both;
 }
 
-/* ---------- The mark ---------- */
+/* ---------- The emblem ---------- */
 
 .mark {
-  width: 4.5rem;
-  color: var(--gold);
-  stroke: currentColor;
-  stroke-width: 2.4;
+  color: var(--red);
   overflow: visible;
 }
+.mark-emblem {
+  width: 12.5rem;
+}
+.mark-glyph {
+  width: 1.75rem;
+}
 .mark-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
-  animation: draw 0.9s var(--ease-out) forwards;
+  animation: draw 1.1s var(--ease) 0.15s forwards;
 }
-.mark-brow {
-  animation-delay: 0.1s;
+.mark-glyph .mark-line {
+  stroke-width: 6.5;
 }
-.mark-tear {
-  animation-delay: 0.45s;
+.mark-late {
+  animation-delay: 0.5s;
 }
 .mark-eye {
-  transform-origin: 32px 24px;
-  transition: transform 0.35s var(--ease-out);
-}
-.mark-iris {
-  fill: var(--turquoise);
-  stroke: none;
-  transform-origin: 32px 23.5px;
-  animation: iris-in 0.6s var(--ease-spring) 0.5s both;
-}
-.mark-glint {
-  stroke: var(--stage);
-  stroke-width: 1.6;
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  transform-origin: 32px 23.5px;
-  animation: draw 0.4s var(--ease-out) 0.9s forwards;
-}
-.mark[data-state="busy"] .mark-glint {
-  animation:
-    draw 0.4s var(--ease-out) forwards,
-    spin 0.9s linear infinite;
-}
-.mark[data-state="busy"] .mark-iris {
-  animation:
-    iris-in 0.6s var(--ease-spring) both,
-    pulse 0.9s ease-in-out infinite alternate;
+  transform-origin: 0 0;
+  transition: transform 0.4s var(--ease);
 }
 .mark[data-state="closed"] .mark-eye {
-  transform: scaleY(0.08);
+  transform: scaleY(0.06);
+}
+.mark-iris {
+  fill: currentColor;
+  transform-origin: 4px -3px;
+  animation: iris 0.7s var(--ease) 0.7s both;
+}
+.mark-glint {
+  fill: var(--base);
+  animation: fade 0.4s ease-out 1.1s both;
+}
+.mark[data-state="busy"] .mark-iris {
+  animation: breathe 0.8s var(--ease-in-out) infinite alternate;
+}
+.mark-ring {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-dasharray: 1.5 6;
+  opacity: 0.6;
+}
+.mark-rays {
+  fill: currentColor;
+  transform-origin: 0 0;
+  animation: rays 1.4s var(--ease) both;
+}
+/* Constant motion repaints constantly, so the orbit only turns on the
+   unlock screen and while the vault is working. */
+.mark-orbit {
+  transform-origin: 0 0;
+  animation: fade 1s ease-out 0.6s both;
+}
+.gate .mark-orbit {
+  animation:
+    fade 1s ease-out 0.6s both,
+    turn 60s linear infinite;
+}
+.mark[data-state="busy"] .mark-orbit {
+  animation:
+    fade 0.3s ease-out both,
+    turn 3s linear infinite;
+}
+.mark-moon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+}
+.mark-moon-full {
+  fill: currentColor;
 }
 
 /* ---------- Splash, unlock gate, lock veil ---------- */
@@ -251,21 +255,22 @@ body {
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 1rem;
+  gap: 1.25rem;
   height: 100%;
   text-align: center;
   color: var(--muted);
 }
 .splash-error {
-  max-width: 28ch;
-  color: var(--carnelian);
+  max-width: 30ch;
+  color: var(--text);
 }
 .veil {
   position: fixed;
   inset: 0;
   z-index: 10;
-  background: color-mix(in srgb, var(--ribbon) 88%, transparent);
-  backdrop-filter: blur(14px);
+  background: color-mix(in srgb, var(--rail) 94%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
   animation: fade 0.25s ease-out both;
 }
 
@@ -275,39 +280,31 @@ body {
   place-items: center;
   height: 100%;
   padding: 1.5rem;
-  background:
-    radial-gradient(60rem 36rem at 50% -10%, color-mix(in srgb, var(--lapis) 26%, transparent), transparent),
-    radial-gradient(40rem 30rem at 90% 110%, color-mix(in srgb, var(--turquoise) 14%, transparent), transparent),
-    var(--ribbon);
-  overflow: auto;
+  background: var(--rail);
+  overflow: hidden;
 }
-.constellation {
+/* The sun behind the eye: a wide red glow that rises once on load. */
+.gate-sun {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 62rem;
+  height: 62rem;
+  margin: -41rem 0 0 -31rem;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, var(--sun-core), transparent 34%),
+    radial-gradient(closest-side, var(--sun), transparent 72%);
+  pointer-events: none;
+  animation: sunrise 2.2s var(--ease) both;
+}
+.particles {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
-}
-.constellation-edge {
-  stroke: var(--line);
-  stroke-width: 1.2;
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  animation: draw 1.6s var(--ease-out) 0.3s forwards;
-}
-.constellation-node {
-  fill: var(--gem);
-  transform-box: fill-box;
-  transform-origin: center;
-  animation:
-    node-in 0.6s var(--ease-spring) both,
-    twinkle 4s ease-in-out 1s infinite alternate;
-}
-.constellation-node:nth-of-type(3n) {
-  animation-delay: 0.25s, 2s;
-}
-.constellation-node:nth-of-type(3n + 1) {
-  animation-delay: 0.5s, 3.2s;
+  animation: fade 1.6s ease-out 0.3s both;
 }
 
 .gate-panel {
@@ -315,41 +312,36 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: min(100%, 23rem);
+  width: min(100%, 21.5rem);
   text-align: center;
 }
-.gate-panel > * {
-  animation: rise 0.6s var(--ease-out) both;
-}
-.gate-panel > :nth-child(2) {
-  animation-delay: 0.12s;
-}
-.gate-panel > :nth-child(3) {
-  animation-delay: 0.2s;
-}
-.gate-panel > :nth-child(4) {
-  animation-delay: 0.28s;
+.gate-title,
+.gate-lede,
+.gate-form {
+  animation: settle 0.9s var(--ease) both;
 }
 .gate-title {
-  margin-top: 1.25rem;
-  font-family: var(--font-display);
-  font-size: 2.25rem;
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
+  margin-top: 1.75rem;
+  font-size: 1.7rem;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  animation-delay: 0.35s;
 }
 .gate-lede {
-  margin-top: 0.6rem;
+  margin-top: 0.55rem;
   color: var(--muted);
   text-wrap: pretty;
+  animation-delay: 0.45s;
 }
 .gate-form {
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
+  gap: 0.85rem;
   width: 100%;
   margin-top: 1.75rem;
   text-align: left;
+  animation-delay: 0.55s;
 }
 
 .field {
@@ -359,7 +351,6 @@ body {
 }
 .field-label {
   font-size: 0.85rem;
-  font-weight: 600;
   color: var(--muted);
 }
 .field-hint {
@@ -367,56 +358,52 @@ body {
   color: var(--faint);
 }
 .field-input {
-  padding: 0.7rem 0.9rem;
-  border: 1.5px solid var(--line);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--raised) 70%, transparent);
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--base) 70%, transparent);
   color: var(--text);
-  letter-spacing: 0.08em;
+  font-family: var(--font-mono);
+  letter-spacing: 0.12em;
   transition:
     border-color 0.2s,
-    box-shadow 0.25s var(--ease-out),
-    background 0.2s;
+    box-shadow 0.3s var(--ease);
 }
 .field-input:hover {
   border-color: var(--faint);
 }
 .field-input:focus {
   outline: none;
-  border-color: var(--turquoise);
-  background: var(--raised);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--turquoise) 22%, transparent);
-}
-.field-input[aria-invalid="true"]:not(:focus) {
-  border-color: var(--carnelian);
+  border-color: var(--red);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 20%, transparent);
 }
 
 /* ---------- Workspace shell ---------- */
 
 .shell {
   display: grid;
-  grid-template-columns: 3.25rem 16.5rem minmax(0, 1fr);
+  grid-template-columns: 3rem 16rem minmax(0, 1fr);
   height: 100%;
-  transition: grid-template-columns 0.34s var(--ease-out);
+  transition: grid-template-columns 0.3s var(--ease);
 }
 .shell[data-sidebar="closed"] {
-  grid-template-columns: 3.25rem 0rem minmax(0, 1fr);
+  grid-template-columns: 3rem 0rem minmax(0, 1fr);
 }
 
 .ribbon {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.75rem 0;
-  background: var(--ribbon);
+  gap: 0.25rem;
+  padding: 0.8rem 0 0.7rem;
+  background: var(--rail);
+  border-right: 1px solid var(--line);
 }
 .ribbon-mark {
-  margin-bottom: 0.6rem;
-}
-.ribbon-mark .mark {
-  width: 1.9rem;
-  stroke-width: 3.4;
+  display: grid;
+  place-items: center;
+  height: 1.9rem;
+  margin-bottom: 0.7rem;
 }
 .ribbon-spacer {
   flex: 1;
@@ -425,51 +412,43 @@ body {
   position: relative;
   display: grid;
   place-items: center;
-  width: 2.3rem;
-  height: 2.3rem;
-  border-radius: 10px;
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 6px;
   color: var(--faint);
-  font-size: 1.1rem;
+  font-size: 1.05rem;
   cursor: pointer;
   transition:
     background 0.15s,
-    color 0.15s,
-    transform 0.18s var(--ease-spring);
+    color 0.15s;
 }
 .ribbon-btn:hover:not(:disabled) {
   background: var(--hover);
   color: var(--text);
-  transform: translateY(-1px);
-}
-.ribbon-btn:active:not(:disabled) {
-  transform: scale(0.9);
 }
 .ribbon-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.38;
   cursor: default;
 }
 .ribbon-btn[aria-current="true"] {
-  background: color-mix(in srgb, var(--turquoise) 16%, transparent);
-  color: var(--turquoise);
+  color: var(--text);
 }
 .ribbon-btn[aria-current="true"]::before {
   content: "";
   position: absolute;
-  left: -0.5rem;
-  width: 3px;
+  left: -0.45rem;
+  width: 2px;
   height: 1.1rem;
-  border-radius: 0 3px 3px 0;
-  background: var(--turquoise);
+  background: var(--red);
 }
 .ribbon-lock:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--gold) 18%, transparent);
-  color: var(--gold-deep);
+  color: var(--red);
 }
 
 .sidebar {
   min-width: 0;
   overflow: hidden;
-  background: var(--sidebar);
+  background: var(--panel);
   border-right: 1px solid var(--line);
 }
 .shell[data-sidebar="closed"] .sidebar {
@@ -478,49 +457,57 @@ body {
 .sidebar-inner {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
-  width: 16.5rem;
+  gap: 0.8rem;
+  width: 16rem;
   height: 100%;
-  padding: 1rem 0.75rem;
+  padding: 0.9rem 0.6rem;
   transition:
-    opacity 0.25s,
-    transform 0.34s var(--ease-out);
+    opacity 0.3s,
+    transform 0.45s var(--ease);
 }
 .shell[data-sidebar="closed"] .sidebar-inner {
   opacity: 0;
-  transform: translateX(-1.5rem);
+  transform: translateX(-1rem);
 }
 .sidebar-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  padding: 0 0.4rem;
+  padding: 0 0.5rem;
 }
 .sidebar-title {
-  font-family: var(--font-display);
-  font-size: 1.35rem;
-  font-weight: 700;
+  font-size: 1.05rem;
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
-.sidebar-count {
-  font-size: 0.8rem;
+.sidebar-count,
+.page-date,
+.crumbs,
+.save,
+.doc-meta,
+.blank-keys {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
   color: var(--faint);
 }
 .sidebar-empty {
-  padding: 0 0.4rem;
+  padding: 0 0.5rem;
   color: var(--faint);
   font-size: 0.9rem;
 }
 
 .pages {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
 }
 .pages-item {
-  animation: rise 0.4s var(--ease-out) both;
+  animation: settle 0.5s var(--ease) both;
 }
 .pages-item:nth-child(2) {
   animation-delay: 0.03s;
@@ -540,108 +527,78 @@ body {
 .page-row {
   position: relative;
   display: flex;
-  align-items: center;
-  gap: 0.6rem;
+  align-items: baseline;
+  gap: 0.75rem;
   width: 100%;
-  padding: 0.42rem 0.6rem;
-  border-radius: 9px;
+  padding: 0.38rem 0.5rem 0.38rem 0.75rem;
+  border-radius: 4px;
   color: var(--muted);
   text-align: left;
   cursor: pointer;
-  transition:
-    color 0.15s,
-    background 0.15s,
-    padding-left 0.2s var(--ease-out);
+  transition: color 0.15s;
 }
 .page-row:hover {
-  background: var(--hover);
   color: var(--text);
-  padding-left: 0.8rem;
+}
+/* A hairline grows in from the left on hover. */
+.page-row::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 22%;
+  bottom: 22%;
+  width: 2px;
+  background: var(--faint);
+  transform: scaleY(0);
+  transition: transform 0.25s var(--ease);
+}
+.page-row:hover::after {
+  transform: scaleY(1);
 }
 .page-row[aria-current="page"] {
   color: var(--text);
-  font-weight: 600;
 }
-/* The selection glides between rows as a shared element. */
+.page-row[aria-current="page"]::after {
+  display: none;
+}
+/* The selection marker: one element that slides to the selected row. */
 .page-pill {
   position: absolute;
-  inset: 0;
-  border-radius: 9px;
+  inset: 0 0 auto;
+  height: 0;
+  pointer-events: none;
+}
+.page-pill span {
+  position: absolute;
+  inset: 0 0 auto;
+  border-radius: 4px;
   background: var(--raised);
-  box-shadow: inset 2px 0 0 var(--turquoise);
-  view-transition-name: active-page;
+  box-shadow: inset 2px 0 0 var(--red);
+  opacity: 0;
+  transition:
+    transform 0.4s var(--ease),
+    opacity 0.2s;
 }
 .page-name,
-.gem {
+.page-date {
   position: relative;
 }
 .page-name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Each page carries a gem: its colour now, its node colour in the graph later. */
-[data-hue="1"] {
-  --gem: var(--gold);
-}
-[data-hue="2"] {
-  --gem: var(--turquoise);
-}
-[data-hue="3"] {
-  --gem: var(--carnelian);
-}
-[data-hue="4"] {
-  --gem: var(--amethyst);
-}
-[data-hue="5"] {
-  --gem: var(--lapis);
-}
-[data-hue="6"] {
-  --gem: var(--malachite);
-}
-.gem {
-  flex: none;
-  width: 0.6rem;
-  height: 0.6rem;
-  border-radius: 3px;
-  background: var(--gem, var(--faint));
-  rotate: 45deg;
-  transition:
-    rotate 0.4s var(--ease-spring),
-    scale 0.25s var(--ease-spring);
-}
-.page-row:hover .gem {
-  rotate: 135deg;
-  scale: 1.15;
-}
-.gem-draft {
-  margin-left: 0.6rem;
-  background: none;
-  outline: 1.5px dashed var(--faint);
-}
-.gem-large {
-  display: block;
-  width: 1.1rem;
-  height: 1.1rem;
-  border-radius: 5px;
-  box-shadow: 0 0 26px 2px color-mix(in srgb, var(--gem) 55%, transparent);
-  animation: gem-in 0.6s var(--ease-spring) both;
-}
-
 .pages-draft {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  border-radius: 9px;
-  background: var(--raised);
-  box-shadow: 0 0 0 1.5px var(--turquoise);
-  animation: grow 0.28s var(--ease-out) both;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--red);
+  animation: unfold 0.3s var(--ease) both;
 }
 .draft-input {
-  flex: 1;
-  min-width: 0;
-  padding: 0.42rem 0.6rem 0.42rem 0;
+  width: 100%;
+  padding: 0.38rem 0.75rem;
   background: none;
   color: var(--text);
 }
@@ -658,23 +615,23 @@ body {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: var(--stage);
+  /* A trace of the sun, top right, so the dark is never flat. */
+  background:
+    radial-gradient(52rem 26rem at 88% -14%, color-mix(in srgb, var(--red) 11%, transparent), transparent),
+    var(--base);
 }
 .topbar {
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  padding: 0.55rem 1rem 0.55rem 0.65rem;
+  height: 2.75rem;
+  padding: 0 1rem 0 0.55rem;
+  border-bottom: 1px solid var(--line);
 }
 .crumbs {
   display: flex;
-  gap: 0.45rem;
+  gap: 0.5rem;
   min-width: 0;
-  color: var(--faint);
-  font-size: 0.9rem;
-}
-.crumbs-sep {
-  opacity: 0.6;
 }
 .crumbs-here {
   overflow: hidden;
@@ -685,28 +642,27 @@ body {
 .save {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
   margin-left: auto;
-  color: var(--faint);
-  font-size: 0.85rem;
   white-space: nowrap;
-  transition: color 0.3s;
-}
-.save[data-state="saved"] {
-  color: var(--malachite);
-}
-.save[data-state="saved"] .icon {
-  animation: pop 0.4s var(--ease-spring) both;
-}
-.save[data-state="error"] {
-  color: var(--carnelian);
 }
 .save-dot {
-  width: 0.5rem;
-  height: 0.5rem;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--gold);
-  animation: pulse 0.7s ease-in-out infinite alternate;
+  background: var(--faint);
+  transition: background 0.4s;
+}
+.save[data-state="pending"] .save-dot,
+.save[data-state="saving"] .save-dot {
+  background: var(--red);
+  animation: breathe 0.6s var(--ease-in-out) infinite alternate;
+}
+.save[data-state="error"] {
+  color: var(--red);
+}
+.save[data-state="error"] .save-dot {
+  background: var(--red);
 }
 
 .stage-scroll {
@@ -718,41 +674,44 @@ body {
 }
 
 .doc {
-  width: min(100% - 3rem, 44rem);
+  width: min(100% - 3rem, 42rem);
   margin: 0 auto;
-  padding: 3.5rem 0 8rem;
-  animation: rise 0.45s var(--ease-out) both;
+  padding: 4rem 0 8rem;
 }
 .doc-head {
-  margin-bottom: 2rem;
-}
-.doc-title {
-  margin-top: 1.4rem;
-  font-family: var(--font-display);
-  font-size: 2.75rem;
-  font-weight: 750;
-  line-height: 1.08;
-  letter-spacing: -0.025em;
-  overflow-wrap: anywhere;
+  margin-bottom: 2.25rem;
 }
 .doc-meta {
+  animation: fade 0.8s ease-out 0.2s both;
+}
+/* The title rises out of a mask when a page opens. */
+.doc-title {
   margin-top: 0.6rem;
-  color: var(--faint);
-  font-size: 0.9rem;
+  padding-bottom: 0.1em;
+  font-size: 2.5rem;
+  font-weight: 620;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.doc-title span {
+  display: block;
+  animation: unmask 0.8s var(--ease) both;
 }
 
 .skeleton {
   display: grid;
   gap: 0.8rem;
-  width: min(100% - 3rem, 44rem);
+  width: min(100% - 3rem, 42rem);
   margin: 0 auto;
 }
 .doc .skeleton {
   width: 100%;
 }
 .skeleton span {
-  height: 0.9rem;
-  border-radius: 6px;
+  height: 0.8rem;
+  border-radius: 3px;
   background: linear-gradient(90deg, var(--hover) 25%, var(--raised) 50%, var(--hover) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.2s linear infinite;
@@ -769,63 +728,60 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.9rem;
+  gap: 0.8rem;
   min-height: 100%;
   padding: 2rem;
   text-align: center;
 }
-.blank > * {
-  animation: rise 0.5s var(--ease-out) both;
+.blank .mark-emblem {
+  width: 7rem;
+  margin-bottom: 0.75rem;
 }
-.blank > :nth-child(2) {
-  animation-delay: 0.08s;
-}
-.blank > :nth-child(3) {
-  animation-delay: 0.14s;
-}
-.blank > :nth-child(4) {
-  animation-delay: 0.2s;
-}
-.blank > :nth-child(5) {
-  animation-delay: 0.26s;
+.blank-title,
+.blank-text,
+.blank .btn,
+.blank-keys {
+  animation: settle 0.8s var(--ease) both;
 }
 .blank-title {
-  font-family: var(--font-display);
-  font-size: 1.9rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  animation-delay: 0.2s;
 }
 .blank-text {
   max-width: 38ch;
   color: var(--muted);
   text-wrap: pretty;
+  animation-delay: 0.28s;
+}
+.blank .btn {
+  margin-top: 0.4rem;
+  animation-delay: 0.36s;
 }
 .blank-keys {
   display: flex;
   align-items: center;
   gap: 0.3rem;
-  margin-top: 0.75rem;
-  color: var(--faint);
-  font-size: 0.85rem;
+  margin-top: 1rem;
+  animation-delay: 0.44s;
 }
 .blank-keys kbd {
   padding: 0.05rem 0.4rem;
   border: 1px solid var(--line);
-  border-bottom-width: 2px;
-  border-radius: 6px;
-  font-family: var(--font-body);
-  font-size: 0.8rem;
+  border-radius: 4px;
+  font-family: inherit;
   color: var(--muted);
 }
 .blank-keys kbd:nth-of-type(3) {
-  margin-left: 1rem;
+  margin-left: 1.25rem;
 }
 
 /* ---------- Editor typography ----------
    Tiptap's injected CSS is disabled so the CSP can forbid inline styles. */
 
 .editor {
-  animation: fade 0.4s ease-out both;
+  animation: settle 0.8s var(--ease) 0.12s both;
 }
 .editor .ProseMirror {
   outline: none;
@@ -834,14 +790,14 @@ body {
   line-height: 1.7;
   white-space: pre-wrap;
   word-wrap: break-word;
-  caret-color: var(--gold);
+  caret-color: var(--red);
 }
 .editor .ProseMirror > * + * {
   margin-top: 0.75em;
 }
 /* Placeholder for an empty page, without a Tiptap extension. */
 .editor .ProseMirror > p:only-child:has(> br:only-child)::before {
-  content: "Write something. Use # for a heading, - for a list, > for a quote.";
+  content: "Start writing. # makes a heading, - a list, > a quote.";
   float: left;
   height: 0;
   color: var(--faint);
@@ -850,81 +806,78 @@ body {
 .editor h1,
 .editor h2,
 .editor h3 {
-  font-family: var(--font-display);
+  font-weight: 600;
   line-height: 1.2;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.025em;
 }
 .editor h1 {
-  margin-top: 1.6em;
-  font-size: 1.9rem;
-  font-weight: 700;
+  margin-top: 1.7em;
+  font-size: 1.7rem;
 }
 .editor h2 {
-  margin-top: 1.5em;
-  font-size: 1.45rem;
-  font-weight: 650;
+  margin-top: 1.6em;
+  font-size: 1.32rem;
 }
 .editor h3 {
-  margin-top: 1.3em;
-  font-size: 1.18rem;
-  font-weight: 650;
-  color: var(--turquoise);
+  margin-top: 1.4em;
+  font-size: 1.07rem;
+  letter-spacing: -0.01em;
 }
 .editor ul,
 .editor ol {
-  padding-left: 1.5rem;
+  padding-left: 1.4rem;
 }
 .editor ul {
-  list-style: disc;
+  list-style: square;
 }
 .editor ol {
   list-style: decimal;
 }
 .editor li::marker {
-  color: var(--gold-deep);
+  color: var(--red);
+  font-family: var(--font-mono);
+  font-size: 0.85em;
 }
 .editor li > p + * {
   margin-top: 0.25em;
 }
 .editor blockquote {
-  padding: 0.2rem 0 0.2rem 1rem;
-  border-left: 3px solid var(--gold);
+  padding-left: 1rem;
+  border-left: 2px solid var(--red);
   color: var(--muted);
 }
 .editor code {
-  padding: 0.1em 0.35em;
-  border-radius: 5px;
-  background: var(--hover);
-  color: var(--amethyst);
+  padding: 0.12em 0.35em;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
   font-family: var(--font-mono);
-  font-size: 0.9em;
+  font-size: 0.86em;
 }
 .editor pre {
   padding: 0.9rem 1rem;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--sidebar);
+  border-radius: 6px;
+  background: var(--panel);
   overflow-x: auto;
 }
 .editor pre code {
   padding: 0;
+  border: 0;
   background: none;
-  color: var(--text);
 }
 .editor a {
-  color: var(--turquoise);
+  color: var(--red);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .editor strong {
-  font-weight: 700;
+  font-weight: 650;
 }
 .editor hr {
-  height: 2px;
-  margin: 2em 0;
+  margin: 2.2em 0;
   border: 0;
-  border-radius: 2px;
-  background: linear-gradient(90deg, var(--gold), var(--turquoise), transparent);
+  border-top: 1px solid var(--line);
 }
 
 /* ---------- Motion ---------- */
@@ -934,75 +887,71 @@ body {
     stroke-dashoffset: 0;
   }
 }
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-}
 @keyframes fade {
   from {
     opacity: 0;
   }
 }
-@keyframes grow {
+@keyframes settle {
   from {
     opacity: 0;
-    transform: scaleY(0.4);
+    transform: translateY(14px);
+  }
+}
+@keyframes unmask {
+  from {
+    transform: translateY(105%);
+  }
+}
+@keyframes unfold {
+  from {
+    opacity: 0;
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
   }
 }
 @keyframes shake {
   0% {
     opacity: 0;
   }
-  20% {
-    transform: translateX(-8px);
+  25% {
+    transform: translateX(-6px);
   }
-  40% {
-    transform: translateX(7px);
+  50% {
+    transform: translateX(5px);
   }
-  60% {
-    transform: translateX(-4px);
-  }
-  80% {
-    transform: translateX(2px);
+  75% {
+    transform: translateX(-2px);
   }
 }
-@keyframes iris-in {
+@keyframes iris {
   from {
     scale: 0;
   }
 }
-@keyframes gem-in {
-  from {
-    scale: 0;
-    rotate: -90deg;
+@keyframes breathe {
+  to {
+    opacity: 0.35;
   }
 }
-@keyframes pop {
+@keyframes rays {
   from {
-    scale: 0;
+    opacity: 0;
+    scale: 0.72;
+    rotate: -24deg;
   }
 }
-@keyframes spin {
+@keyframes turn {
   to {
     rotate: 360deg;
   }
 }
-@keyframes pulse {
-  to {
-    opacity: 0.45;
-  }
-}
-@keyframes node-in {
+@keyframes sunrise {
   from {
-    scale: 0;
-  }
-}
-@keyframes twinkle {
-  to {
-    opacity: 0.35;
-    scale: 0.8;
+    opacity: 0;
+    transform: translateY(9rem) scale(0.85);
   }
 }
 @keyframes shimmer {
@@ -1010,34 +959,50 @@ body {
     background-position: -200% 0;
   }
 }
-@keyframes vt-leave {
+@keyframes leave {
   to {
     opacity: 0;
-    scale: 1.06;
-    filter: blur(6px);
+    transform: scale(1.04);
   }
 }
-@keyframes vt-enter {
+@keyframes arrive {
   from {
     opacity: 0;
-    scale: 0.97;
+    transform: scale(0.985);
+  }
+}
+@keyframes wipe {
+  from {
+    clip-path: circle(0 at var(--wipe-x) var(--wipe-y));
+  }
+  to {
+    clip-path: circle(150vmax at var(--wipe-x) var(--wipe-y));
+  }
+}
+@keyframes wipe-out {
+  to {
+    opacity: 0;
   }
 }
 
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 0.22s;
+/* Entering the vault: the gate dissolves, then the workspace settles in. */
+.gate[data-leaving] {
+  animation: leave 0.42s var(--ease-in-out) forwards;
 }
-::view-transition-group(active-page) {
-  animation-duration: 0.34s;
-  animation-timing-function: var(--ease-spring);
+.shell {
+  animation: arrive 0.6s var(--ease) both;
 }
-/* Entering the vault: the gate lifts away and the workspace settles in. */
-:root[data-vt="enter"]::view-transition-old(root) {
-  animation: vt-leave 0.4s var(--ease-out) both;
+/* Switching theme: a layer in the next theme's colour spreads from the toggle. */
+.theme-wipe {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: var(--base);
+  pointer-events: none;
+  animation: wipe 0.5s var(--ease-in-out) both;
 }
-:root[data-vt="enter"]::view-transition-new(root) {
-  animation: vt-enter 0.55s var(--ease-out) both;
+.theme-wipe-out {
+  animation: wipe-out 0.3s ease-out both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1053,12 +1018,15 @@ body {
 
 @media (max-width: 720px) {
   .shell {
-    grid-template-columns: 3.25rem 13rem minmax(0, 1fr);
+    grid-template-columns: 3rem 12.5rem minmax(0, 1fr);
   }
   .sidebar-inner {
-    width: 13rem;
+    width: 12.5rem;
+  }
+  .page-date {
+    display: none;
   }
   .doc-title {
-    font-size: 2.1rem;
+    font-size: 2rem;
   }
 }

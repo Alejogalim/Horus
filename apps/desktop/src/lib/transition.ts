@@ -1,23 +1,42 @@
-import { flushSync } from "react-dom";
+/**
+ * Screen transitions, done with plain CSS animations. The browser's View
+ * Transitions API is deliberately not used: with it, WebKitGTK 2.54 aborted its
+ * web process at the moment of unlocking (the abort came from script running
+ * right where `document.startViewTransition` was called), taking the window down.
+ */
+
+export function prefersReducedMotion(): boolean {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 /**
- * Runs a state update inside a view transition, so the browser animates
- * between the old and new screen (shared elements such as the sidebar's
- * selection pill glide to their new place). Falls back to a plain update when
- * the API is missing or the user prefers reduced motion.
- *
- * `kind` selects a named root animation defined in index.css.
+ * Switches theme behind a wipe: a layer in the next theme's background colour
+ * grows from `origin` until it covers the window, `apply` flips the theme
+ * underneath, and the layer fades away.
  */
-export function withTransition(update: () => void, kind?: "enter"): void {
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (reduce || typeof document.startViewTransition !== "function") {
-    update();
+export function revealTheme(
+  next: "dark" | "light",
+  origin: { x: number; y: number },
+  apply: () => void,
+): void {
+  if (prefersReducedMotion()) {
+    apply();
     return;
   }
-  const root = document.documentElement;
-  if (kind) root.dataset.vt = kind;
-  const transition = document.startViewTransition(() => flushSync(update));
-  void transition.finished.finally(() => {
-    delete root.dataset.vt;
+  const wipe = document.createElement("div");
+  wipe.className = "theme-wipe";
+  wipe.dataset.theme = next;
+  wipe.style.setProperty("--wipe-x", `${origin.x}px`);
+  wipe.style.setProperty("--wipe-y", `${origin.y}px`);
+  let applied = false;
+  wipe.addEventListener("animationend", () => {
+    if (!applied) {
+      applied = true;
+      apply();
+      wipe.classList.add("theme-wipe-out");
+    } else {
+      wipe.remove();
+    }
   });
+  document.body.append(wipe);
 }

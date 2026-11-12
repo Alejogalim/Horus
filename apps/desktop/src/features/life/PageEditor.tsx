@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import * as Y from "yjs";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -16,7 +16,6 @@ export type SaveState = "idle" | "pending" | "saving" | "saved" | "error";
 
 interface Props {
   page: Page;
-  hue: number;
   /** Must be a stable function (a state setter), as it is an effect dependency. */
   onSaveState: (state: SaveState) => void;
 }
@@ -27,7 +26,7 @@ const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
 });
 
-export function PageEditor({ page, hue, onSaveState }: Props) {
+export const PageEditor = memo(function PageEditor({ page, onSaveState }: Props) {
   const pageId = page.id;
   const [loaded, setLoaded] = useState<Y.Doc | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -113,11 +112,12 @@ export function PageEditor({ page, hue, onSaveState }: Props) {
   return (
     <article className="doc">
       <header className="doc-head">
-        <span className="gem gem-large" data-hue={hue} />
-        <h1 className="doc-title">{page.title || "Untitled"}</h1>
         {page.createdAt > 0 && (
           <p className="doc-meta">Created {DATE_FORMAT.format(new Date(page.createdAt))}</p>
         )}
+        <h1 className="doc-title">
+          <span>{page.title || "Untitled"}</span>
+        </h1>
       </header>
       {error && (
         <p role="alert" className="notice">
@@ -136,7 +136,7 @@ export function PageEditor({ page, hue, onSaveState }: Props) {
       )}
     </article>
   );
-}
+});
 
 function Surface({ doc }: { doc: Y.Doc }) {
   const editor = useEditor({

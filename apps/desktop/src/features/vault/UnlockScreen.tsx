@@ -1,10 +1,13 @@
 import { useState, type SubmitEventHandler } from "react";
-import { Constellation } from "../../components/Constellation";
+import { ParticleField } from "../../components/ParticleField";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
 import { IpcCallError, ipc } from "../../lib/ipc";
+import { prefersReducedMotion } from "../../lib/transition";
 
 const MIN_LENGTH = 8;
+/** Length of the gate's leaving animation in index.css. */
+const LEAVE_MS = 420;
 
 interface Props {
   mode: "create" | "unlock";
@@ -31,6 +34,7 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
   // `attempt` re-keys the error so its shake replays on every failure.
   const [failure, setFailure] = useState<{ message: string; attempt: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const creating = mode === "create";
 
   const fail = (message: string) =>
@@ -54,7 +58,9 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
     setFailure(null);
     try {
       await (creating ? ipc.vaultCreate(passphrase) : ipc.vaultUnlock(passphrase));
-      onUnlocked();
+      // Let the gate dissolve before the workspace replaces it.
+      setLeaving(true);
+      window.setTimeout(onUnlocked, prefersReducedMotion() ? 0 : LEAVE_MS);
     } catch (e) {
       fail(messageFor(e));
       setBusy(false);
@@ -62,15 +68,16 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
   };
 
   return (
-    <main className="gate">
-      <Constellation />
+    <main className="gate" data-leaving={leaving || undefined}>
+      <div className="gate-sun" />
+      <ParticleField />
       <div className="gate-panel">
         <HorusMark state={busy ? "busy" : "idle"} />
-        <h1 className="gate-title">{creating ? "Create your vault" : "Welcome back"}</h1>
+        <h1 className="gate-title">{creating ? "Create your vault" : "Unlock your vault"}</h1>
         <p className="gate-lede">
           {creating
             ? "Everything you write in Horus is encrypted with this passphrase. It can't be recovered yet, so keep it somewhere safe."
-            : "Enter your passphrase to open your vault."}
+            : "Your notes stay encrypted on this device until you enter the passphrase."}
         </p>
         <form onSubmit={submit} className="gate-form">
           <label className="field">

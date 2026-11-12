@@ -1,29 +1,33 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
 import { ipc, type Page } from "../../lib/ipc";
 import { saveAll } from "../../lib/saveRegistry";
 import { currentTheme, setTheme, type Theme } from "../../lib/theme";
-import { withTransition } from "../../lib/transition";
+import { revealTheme } from "../../lib/transition";
 import type { SaveState } from "./PageEditor";
 // The editor (Tiptap, ProseMirror, Yjs) is the heaviest part; load it on demand.
 const PageEditor = lazy(() => import("./PageEditor").then((m) => ({ default: m.PageEditor })));
 
 const TITLE_MAX = 200;
-const HUES = 6;
 
-/** A stable colour for each page, reused later as its node colour in the graph. */
-function hueOf(id: string): number {
-  const tail = Number.parseInt(id.slice(-2), 16);
-  return (Number.isNaN(tail) ? 0 : tail % HUES) + 1;
-}
+const SHORT_DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 
 const SAVE_LABEL: Record<SaveState, string> = {
   idle: "",
-  pending: "Saving…",
-  saving: "Saving…",
-  saved: "Saved",
-  error: "Not saved",
+  pending: "saving",
+  saving: "saving",
+  saved: "saved",
+  error: "not saved",
 };
 
 function EditorSkeleton() {
@@ -57,10 +61,8 @@ export function LifeScreen() {
 
   const select = (id: string) => {
     if (id === selected) return;
-    withTransition(() => {
-      setSaveState("idle");
-      setSelected(id);
-    });
+    setSaveState("idle");
+    setSelected(id);
   };
 
   const startDraft = useCallback(() => {
@@ -74,11 +76,9 @@ export function LifeScreen() {
     setDraft(null);
     try {
       const page = await ipc.pageCreate(title);
-      withTransition(() => {
-        setPages((current) => [...current, page]);
-        setSaveState("idle");
-        setSelected(page.id);
-      });
+      setPages((current) => [...current, page]);
+      setSaveState("idle");
+      setSelected(page.id);
     } catch {
       setError("The page couldn't be created. Try again.");
     }
@@ -105,9 +105,11 @@ export function LifeScreen() {
     window.location.reload();
   };
 
-  const switchTheme = () => {
+  // The new theme spreads out from the button that was pressed.
+  const switchTheme = (event: MouseEvent<HTMLButtonElement>) => {
     const next: Theme = theme === "dark" ? "light" : "dark";
-    withTransition(() => {
+    const box = event.currentTarget.getBoundingClientRect();
+    revealTheme(next, { x: box.left + box.width / 2, y: box.top + box.height / 2 }, () => {
       setTheme(next);
       setThemeState(next);
     });
@@ -128,13 +130,39 @@ export function LifeScreen() {
     return () => window.removeEventListener("keydown", onKey);
   }, [startDraft]);
 
+  // The selection marker is one element that slides to the selected row.
+  const listRef = useRef<HTMLUListElement>(null);
+  const pillRef = useRef<HTMLSpanElement>(null);
+  const pillPlaced = useRef(false);
+  useLayoutEffect(() => {
+    const pill = pillRef.current;
+    const row = listRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!pill) return;
+    if (!row) {
+      pill.style.opacity = "0";
+      pillPlaced.current = false;
+      return;
+    }
+    const item = row.parentElement ?? row;
+    // First placement appears in place; later ones slide.
+    if (!pillPlaced.current) pill.style.transition = "none";
+    pill.style.transform = `translateY(${item.offsetTop}px)`;
+    pill.style.height = `${item.offsetHeight}px`;
+    pill.style.opacity = "1";
+    if (!pillPlaced.current) {
+      void pill.offsetHeight;
+      pill.style.transition = "";
+      pillPlaced.current = true;
+    }
+  }, [selected, pages.length]);
+
   const page = pages.find((candidate) => candidate.id === selected) ?? null;
 
   return (
     <div className="shell" data-sidebar={sidebarOpen ? "open" : "closed"}>
       <nav className="ribbon" aria-label="Sections">
         <div className="ribbon-mark">
-          <HorusMark />
+          <HorusMark variant="glyph" />
         </div>
         <button className="ribbon-btn" aria-current="true" title="Life">
           <Icon name="life" />
@@ -171,7 +199,7 @@ export function LifeScreen() {
             <h2 className="sidebar-title">Life</h2>
             {loaded && (
               <span className="sidebar-count">
-                {pages.length} {pages.length === 1 ? "page" : "pages"}
+                {pages.length}
               </span>
             )}
           </header>
@@ -185,7 +213,10 @@ export function LifeScreen() {
               {error}
             </p>
           )}
-          <ul className="pages">
+          <ul className="pages" ref={listRef}>
+            <li className="page-pill" aria-hidden="true">
+              <span ref={pillRef} />
+            </li>
             {pages.map((item) => (
               <li key={item.id} className="pages-item">
                 <button
@@ -193,15 +224,15 @@ export function LifeScreen() {
                   aria-current={item.id === selected ? "page" : undefined}
                   className="page-row"
                 >
-                  {item.id === selected && <span className="page-pill" />}
-                  <span className="gem" data-hue={hueOf(item.id)} />
                   <span className="page-name">{item.title || "Untitled"}</span>
+                  {item.updatedAt > 0 && (
+                    <span className="page-date">{SHORT_DATE.format(new Date(item.updatedAt))}</span>
+                  )}
                 </button>
               </li>
             ))}
             {draft !== null && (
               <li className="pages-item pages-draft">
-                <span className="gem gem-draft" />
                 <input
                   className="draft-input"
                   autoFocus
@@ -237,7 +268,7 @@ export function LifeScreen() {
             <span className="sr-only">{sidebarOpen ? "Hide pages" : "Show pages"}</span>
           </button>
           <p className="crumbs">
-            <span>Life</span>
+            <span>life</span>
             {page && (
               <>
                 <span className="crumbs-sep" aria-hidden="true">
@@ -248,9 +279,7 @@ export function LifeScreen() {
             )}
           </p>
           <p className="save" data-state={saveState} role="status">
-            {saveState === "saved" && <Icon name="check" />}
-            {saveState === "error" && <Icon name="alert" />}
-            {(saveState === "pending" || saveState === "saving") && <span className="save-dot" />}
+            {saveState !== "idle" && <span className="save-dot" />}
             {SAVE_LABEL[saveState]}
           </p>
         </header>
@@ -258,7 +287,7 @@ export function LifeScreen() {
         <div className="stage-scroll">
           {page ? (
             <Suspense fallback={<EditorSkeleton />}>
-              <PageEditor key={page.id} page={page} hue={hueOf(page.id)} onSaveState={setSaveState} />
+              <PageEditor key={page.id} page={page} onSaveState={setSaveState} />
             </Suspense>
           ) : (
             <div className="blank">
