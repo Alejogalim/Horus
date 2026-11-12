@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window: the Horus vault and page commands only. No plugins, no shell, no file system.",
+  "windows": ["main"],
+  "permissions": [
+    "allow-vault-status",
+    "allow-vault-create",
+    "allow-vault-unlock",
+    "allow-vault-lock",
+    "allow-page-list",
+    "allow-page-create",
+    "allow-page-load",
+    "allow-page-append-update",
+    "allow-page-close",
+    "allow-app-close-ready"
+  ]
+}

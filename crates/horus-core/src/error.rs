@@ -1,0 +1,37 @@
+use uuid::Uuid;
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// The one error type of this crate. Messages never contain secrets.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// Decryption of the wrapped key failed. This covers a wrong passphrase
+    /// and a header whose authenticated fields were modified; the two cannot
+    /// be told apart by design.
+    #[error("wrong passphrase, or the vault header was modified")]
+    WrongPassphrase,
+    #[error("passphrase must be at least {min} characters")]
+    PassphraseTooShort { min: usize },
+    #[error("vault header is invalid: {0}")]
+    HeaderInvalid(String),
+    #[error("unsupported vault format version {0}")]
+    UnsupportedVersion(u32),
+    #[error("a vault already exists in this location")]
+    VaultExists,
+    #[error("no vault exists in this location")]
+    VaultNotFound,
+    #[error("the vault database could not be opened with the derived key")]
+    DatabaseUnreadable,
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
+    #[error("page {0} not found")]
+    PageNotFound(Uuid),
+    #[error("cryptography error: {0}")]
+    Crypto(&'static str),
+    #[error("document error: {0}")]
+    Document(String),
+    #[error("database error: {0}")]
+    Database(#[from] rusqlite::Error),
+    #[error("i/o error: {0}")]
+    Io(#[from] std::io::Error),
+}

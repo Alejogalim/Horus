@@ -1,0 +1,123 @@
+import { useState, type SubmitEventHandler } from "react";
+import { Constellation } from "../../components/Constellation";
+import { HorusMark } from "../../components/HorusMark";
+import { Icon } from "../../components/Icon";
+import { IpcCallError, ipc } from "../../lib/ipc";
+
+const MIN_LENGTH = 8;
+
+interface Props {
+  mode: "create" | "unlock";
+  onUnlocked: () => void;
+}
+
+function messageFor(error: unknown): string {
+  if (error instanceof IpcCallError) {
+    switch (error.code) {
+      case "wrong_passphrase":
+        return "That passphrase doesn't open this vault. Check it and try again.";
+      case "passphrase_too_short":
+        return `Use at least ${MIN_LENGTH} characters.`;
+      case "corrupt":
+        return "The vault files are damaged or come from a newer version of Horus.";
+      default:
+        return "Horus couldn't open the vault. Try again.";
+    }
+  }
+  return "Horus couldn't open the vault. Try again.";
+}
+
+export function UnlockScreen({ mode, onUnlocked }: Props) {
+  // `attempt` re-keys the error so its shake replays on every failure.
+  const [failure, setFailure] = useState<{ message: string; attempt: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const creating = mode === "create";
+
+  const fail = (message: string) =>
+    setFailure((previous) => ({ message, attempt: (previous?.attempt ?? 0) + 1 }));
+
+  // The passphrase is read straight from the form, sent once, and the inputs
+  // are cleared; it is never kept in component state.
+  const submit: SubmitEventHandler<HTMLFormElement> = async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const passphrase = String(data.get("passphrase") ?? "");
+    const confirm = String(data.get("confirm") ?? "");
+    form.reset();
+
+    if (creating && passphrase !== confirm) {
+      fail("The two passphrases don't match. Type them again.");
+      return;
+    }
+    setBusy(true);
+    setFailure(null);
+    try {
+      await (creating ? ipc.vaultCreate(passphrase) : ipc.vaultUnlock(passphrase));
+      onUnlocked();
+    } catch (e) {
+      fail(messageFor(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="gate">
+      <Constellation />
+      <div className="gate-panel">
+        <HorusMark state={busy ? "busy" : "idle"} />
+        <h1 className="gate-title">{creating ? "Create your vault" : "Welcome back"}</h1>
+        <p className="gate-lede">
+          {creating
+            ? "Everything you write in Horus is encrypted with this passphrase. It can't be recovered yet, so keep it somewhere safe."
+            : "Enter your passphrase to open your vault."}
+        </p>
+        <form onSubmit={submit} className="gate-form">
+          <label className="field">
+            <span className="field-label">Passphrase</span>
+            <input
+              name="passphrase"
+              type="password"
+              required
+              minLength={creating ? MIN_LENGTH : undefined}
+              autoFocus
+              disabled={busy}
+              autoComplete={creating ? "new-password" : "current-password"}
+              aria-invalid={failure ? true : undefined}
+              className="field-input"
+            />
+            {creating && <span className="field-hint">At least {MIN_LENGTH} characters.</span>}
+          </label>
+          {creating && (
+            <label className="field">
+              <span className="field-label">Repeat passphrase</span>
+              <input
+                name="confirm"
+                type="password"
+                required
+                disabled={busy}
+                autoComplete="new-password"
+                className="field-input"
+              />
+            </label>
+          )}
+          {failure && (
+            <p key={failure.attempt} role="alert" className="notice notice-shake">
+              <Icon name="alert" />
+              {failure.message}
+            </p>
+          )}
+          <button type="submit" disabled={busy} className="btn btn-primary btn-wide">
+            {busy
+              ? creating
+                ? "Creating vault…"
+                : "Unlocking…"
+              : creating
+                ? "Create vault"
+                : "Unlock vault"}
+          </button>
+        </form>
+      </div>
+    </main>
+  );
+}

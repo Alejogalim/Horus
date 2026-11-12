@@ -1,0 +1,17 @@
+# Rust
+/target/
+
+# Node
+node_modules/
+apps/desktop/dist/
+
+# Tauri generated
+apps/desktop/src-tauri/gen/
+
+# Local vaults and environment
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+.DS_Store

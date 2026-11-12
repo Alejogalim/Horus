@@ -1,0 +1,141 @@
+//! SQLCipher connection and forward-only migrations.
+
+use rusqlite::{Connection, OpenFlags};
+use std::path::Path;
+use zeroize::Zeroizing;
+
+use crate::vault::DatabaseKey;
+use crate::{Error, Result};
+
+/// Numbered, forward-only migrations. Never edit an applied entry; append.
+const MIGRATIONS: &[(u32, &str)] = &[(1, include_str!("migrations/0001_init.sql"))];
+
+/// One open, keyed connection. M0 uses a single connection; the writer
+/// thread and read pool from the plan arrive with the first real load.
+pub struct Store {
+    conn: Connection,
+}
+
+impl Store {
+    /// Open (or create) the database with the raw derived key and migrate it.
+    pub fn open(path: &Path, key: &DatabaseKey) -> Result<Store> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_CREATE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+
+        // The key must be the first statement. Raw-key syntax skips
+        // SQLCipher's own KDF; Argon2id is the only hardening step.
+        // Residual risk, accepted for M0: rusqlite builds the statement text
+        // and a CString from it internally, so copies of the hex key outlive
+        // our `Zeroizing` buffers until the allocator reuses that memory.
+        // Neither `execute_batch` nor `pragma_update` avoids that; only
+        // calling `sqlite3_key` through raw FFI would, at the price of
+        // `unsafe` and a direct libsqlite3-sys dependency. SQLCipher keeps its
+        // own copy of the key while the connection is open anyway.
+        let hex = Zeroizing::new(
+            key.expose()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
+        );
+        let pragma = Zeroizing::new(format!("PRAGMA key = \"x'{}'\";", hex.as_str()));
+        conn.execute_batch(&pragma)?;
+
+        // A wrong key or a non-SQLCipher file only shows up on first read.
+        conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .map_err(|_| Error::DatabaseUnreadable)?;
+
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.pragma_update(None, "secure_delete", "ON")?;
+        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Err(Error::Crypto("could not enable WAL mode"));
+        }
+
+        let mut store = Store { conn };
+        store.migrate()?;
+        Ok(store)
+    }
+
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    pub fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+
+    fn migrate(&mut self) -> Result<()> {
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (
+                 version    INTEGER PRIMARY KEY NOT NULL,
+                 applied_at INTEGER NOT NULL
+             );",
+        )?;
+        let current: u32 = self.conn.query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |r| r.get(0),
+        )?;
+        for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v > current) {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(sql)?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_at)
+                 VALUES (?1, CAST(unixepoch('subsec') * 1000 AS INTEGER))",
+                [version],
+            )?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(b: u8) -> DatabaseKey {
+        DatabaseKey::from_bytes([b; 32])
+    }
+
+    #[test]
+    fn opens_migrates_and_reopens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.db");
+        {
+            let store = Store::open(&path, &key(1)).unwrap();
+            let v: u32 = store
+                .conn()
+                .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(v, 1);
+            let fk: i64 = store
+                .conn()
+                .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(fk, 1);
+        }
+        // Reopening does not re-run migrations.
+        Store::open(&path, &key(1)).unwrap();
+    }
+
+    #[test]
+    fn wrong_key_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.db");
+        drop(Store::open(&path, &key(1)).unwrap());
+        assert!(matches!(
+            Store::open(&path, &key(2)),
+            Err(Error::DatabaseUnreadable)
+        ));
+    }
+}
