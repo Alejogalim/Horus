@@ -23,10 +23,17 @@ export async function saveAll(): Promise<void> {
   if (failed) throw failed.reason;
 }
 
+/** Fired on `window` when a close was stopped because saving failed. */
+export const CLOSE_BLOCKED = "horus:close-blocked";
+
 declare global {
   interface Window {
     /** Called by the Rust side when the window is asked to close. */
     __horusPrepareClose?: () => Promise<void>;
+    /** Called by the Rust side while something is dragged over the window. */
+    __horusDrag?: (over: boolean) => void;
+    /** Called by the Rust side after a drop, with how many folders became projects. */
+    __horusDropped?: (added: number) => void;
   }
 }
 
@@ -38,8 +45,9 @@ export function installCloseHandler(): void {
       await saveAll();
       saved = true;
     } catch {
-      // The editor already shows a save error; keep the window open.
+      // Keep the window open and let the person decide (see Shell).
     }
     await ipc.appCloseReady(saved).catch(() => undefined);
+    if (!saved) window.dispatchEvent(new Event(CLOSE_BLOCKED));
   };
 }

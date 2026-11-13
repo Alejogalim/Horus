@@ -26,6 +26,12 @@ pub enum Error {
     InvalidInput(String),
     #[error("page {0} not found")]
     PageNotFound(Uuid),
+    #[error("that is not a valid recovery key: check it for typos")]
+    RecoveryKeyInvalid,
+    #[error("this vault has no recovery key")]
+    NoRecoveryKey,
+    #[error("backup {0} not found")]
+    BackupNotFound(String),
     #[error("project {0} not found")]
     ProjectNotFound(Uuid),
     #[error("the project folder is not available on this device")]

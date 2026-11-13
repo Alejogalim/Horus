@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { CommandPalette, type PaletteItem } from "../components/CommandPalette";
 import { HorusMark } from "../components/HorusMark";
 import { Icon } from "../components/Icon";
 import { ShortcutSheet } from "../components/ShortcutSheet";
 import { LifeScreen } from "../features/life/LifeScreen";
 import { ProjectsScreen } from "../features/projects/ProjectsScreen";
+import { VaultPanel } from "../features/vault/VaultPanel";
+import { autoLockMinutes, shouldLock } from "../lib/autoLock";
 import { ipc, type Page, type Project } from "../lib/ipc";
-import { saveAll } from "../lib/saveRegistry";
+import { CLOSE_BLOCKED, saveAll } from "../lib/saveRegistry";
 import { currentTheme, setTheme, type Theme } from "../lib/theme";
 import { revealTheme } from "../lib/transition";
 
@@ -51,7 +53,9 @@ export function Shell() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [theme, setThemeState] = useState<Theme>(currentTheme);
   const [locking, setLocking] = useState(false);
-  const [overlay, setOverlay] = useState<"palette" | "shortcuts" | null>(null);
+  const [overlay, setOverlay] = useState<"palette" | "shortcuts" | "vault" | "close-blocked" | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [lockAfter, setLockAfter] = useState(autoLockMinutes);
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
 
   const report = useCallback((message: string) => setToast({ message, id: Date.now() }), []);
@@ -186,6 +190,52 @@ export function Shell() {
     window.location.reload();
   }, [report]);
 
+  // Auto-lock: note the time of the last key press or pointer use, and lock
+  // once it is further back than the chosen limit.
+  const lastActivity = useRef(0);
+  useEffect(() => {
+    if (lockAfter === 0) return;
+    const touch = () => {
+      lastActivity.current = Date.now();
+    };
+    touch();
+    const events = ["keydown", "pointerdown", "pointermove", "wheel"] as const;
+    for (const name of events) window.addEventListener(name, touch, { passive: true, capture: true });
+    const timer = window.setInterval(() => {
+      if (shouldLock(lastActivity.current, Date.now(), lockAfter)) void lock();
+    }, 15_000);
+    return () => {
+      for (const name of events) window.removeEventListener(name, touch, { capture: true });
+      window.clearInterval(timer);
+    };
+  }, [lock, lockAfter]);
+
+  // A window close that was stopped because saving failed: let the person choose.
+  useEffect(() => {
+    const onBlocked = () => setOverlay("close-blocked");
+    window.addEventListener(CLOSE_BLOCKED, onBlocked);
+    return () => window.removeEventListener(CLOSE_BLOCKED, onBlocked);
+  }, []);
+
+  // Folders dropped on the window are added as projects by the Rust side,
+  // which then calls these.
+  useEffect(() => {
+    window.__horusDrag = setDragging;
+    window.__horusDropped = (added) => {
+      setDragging(false);
+      if (added === 0) {
+        report("Only folders can be dropped here. Drop a project folder to add it.");
+        return;
+      }
+      setSection("projects");
+      ipc.projectList().then(setProjects, () => report("The new project couldn't be shown. Lock and unlock the vault."));
+    };
+    return () => {
+      delete window.__horusDrag;
+      delete window.__horusDropped;
+    };
+  }, [report]);
+
   const applyTheme = useCallback(
     (origin: { x: number; y: number }) => {
       const next: Theme = theme === "dark" ? "light" : "dark";
@@ -264,6 +314,12 @@ export function Shell() {
         keys: "Ctrl /",
         run: () => setOverlay("shortcuts"),
       },
+      {
+        id: "vault",
+        group: "Actions",
+        label: "Vault: passphrase, recovery key, auto-lock, backups",
+        run: () => setOverlay("vault"),
+      },
       { id: "lock", group: "Actions", label: "Lock vault", keys: "Ctrl Shift L", run: () => void lock() },
     ];
     const recent = [...pages]
@@ -334,6 +390,10 @@ export function Shell() {
           <Icon name="keyboard" />
           <span className="sr-only">Keyboard shortcuts</span>
         </button>
+        <button className="ribbon-btn" onClick={() => setOverlay("vault")} title="Vault: passphrase, recovery key, backups">
+          <Icon name="shield" />
+          <span className="sr-only">Vault settings</span>
+        </button>
         <button className="ribbon-btn" onClick={switchTheme} title={themeLabel}>
           <Icon name={theme === "dark" ? "sun" : "moon"} />
           <span className="sr-only">{themeLabel}</span>
@@ -353,6 +413,32 @@ export function Shell() {
 
       {overlay === "palette" && <CommandPalette items={paletteItems} onClose={() => setOverlay(null)} />}
       {overlay === "shortcuts" && <ShortcutSheet onClose={() => setOverlay(null)} />}
+      {overlay === "vault" && <VaultPanel onClose={() => setOverlay(null)} onAutoLockChange={setLockAfter} />}
+      {overlay === "close-blocked" && (
+        <div className="overlay">
+          <div className="sheet confirm" role="alertdialog" aria-label="Unsaved changes">
+            <h2 className="confirm-title">Your latest changes aren't saved</h2>
+            <p className="panel-text">
+              Horus couldn't write them to the vault. If you close now, those changes are lost. Keeping the window
+              open lets Horus try again.
+            </p>
+            <div className="confirm-actions">
+              <button className="btn btn-primary" autoFocus onClick={() => setOverlay(null)}>
+                Keep open
+              </button>
+              <button className="btn btn-quiet btn-danger" onClick={() => void ipc.appCloseReady(true)}>
+                Close anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {dragging && (
+        <div className="dropzone" aria-hidden="true">
+          <p>Drop a folder to add it as a project</p>
+        </div>
+      )}
 
       {toast && (
         <p key={toast.id} role="alert" className="toast">

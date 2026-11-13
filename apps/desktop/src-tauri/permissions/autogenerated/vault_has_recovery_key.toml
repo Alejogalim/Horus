@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vault-has-recovery-key"
+description = "Enables the vault_has_recovery_key command without any pre-configured scope."
+commands.allow = ["vault_has_recovery_key"]
+
+[[permission]]
+identifier = "deny-vault-has-recovery-key"
+description = "Denies the vault_has_recovery_key command without any pre-configured scope."
+commands.deny = ["vault_has_recovery_key"]

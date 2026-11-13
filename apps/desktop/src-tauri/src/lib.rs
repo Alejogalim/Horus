@@ -29,6 +29,13 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::project_remove,
         commands::project_entries,
         commands::vault_location,
+        commands::vault_recover,
+        commands::vault_change_passphrase,
+        commands::vault_new_recovery_key,
+        commands::vault_has_recovery_key,
+        commands::backup_list,
+        commands::backup_now,
+        commands::backup_restore,
         commands::app_close_ready,
     ])
 }
@@ -64,6 +71,10 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     use std::sync::atomic::Ordering;
     use tauri::WindowEvent;
 
+    if let WindowEvent::DragDrop(drop) = event {
+        on_drag_drop(window, drop);
+        return;
+    }
     let WindowEvent::CloseRequested { api, .. } = event else {
         return;
     };
@@ -97,6 +108,30 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             let _ = window.destroy();
         }
     });
+}
+
+/// Folders dropped onto the window become projects. Rust adds them itself and
+/// only tells the webview how many were added, so the webview needs no file,
+/// event or drag-and-drop permission and never handles a path.
+fn on_drag_drop(window: &tauri::Window, event: &tauri::DragDropEvent) {
+    use tauri::DragDropEvent;
+
+    let Some(webview) = window.app_handle().get_webview_window(window.label()) else {
+        return;
+    };
+    let js = match event {
+        DragDropEvent::Enter { .. } => "window.__horusDrag?.(true)".to_owned(),
+        DragDropEvent::Leave => "window.__horusDrag?.(false)".to_owned(),
+        DragDropEvent::Drop { paths, .. } => {
+            match window.state::<AppState>().add_dropped_folders(paths) {
+                Some(added) => format!("window.__horusDropped?.({added})"),
+                // Locked: nothing is added.
+                None => "window.__horusDrag?.(false)".to_owned(),
+            }
+        }
+        _ => return,
+    };
+    let _ = webview.eval(js);
 }
 
 fn data_dir(app: &tauri::App) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {

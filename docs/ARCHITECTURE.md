@@ -40,7 +40,7 @@ Guiding principles:
 
 ```
 passphrase ──Argon2id(salt)──► KEK ──unwraps──► DEK (random 256-bit)
-recovery phrase (24 words) ──────────unwraps──► DEK (same key, second wrapping)
+recovery key (256 random bits) ──HKDF──unwraps──► DEK (same key, second wrapping)
 
 DEK ──HKDF──► database key      (SQLCipher, passed as a raw key)
           └─► attachment key    (XChaCha20-Poly1305, one random nonce per file)
@@ -49,7 +49,7 @@ DEK ──HKDF──► database key      (SQLCipher, passed as a raw key)
 - The DEK is random and never changes; the passphrase only wraps it. Changing the passphrase rewraps one small value instead of re-encrypting the vault.
 - Both wrapped copies, the salt and the Argon2 parameters live in a small plaintext header file next to the database. It contains nothing secret.
 - SQLCipher receives the raw key, so its slower built-in key derivation is skipped and Argon2id is the only password-hardening step.
-- The recovery phrase is shown once at vault creation and never stored.
+- The recovery key is shown once at vault creation and never stored. It is written as 14 groups of four characters (Crockford base32 with a checksum, so a typo is reported as a typo), not as 24 dictionary words: same strength, no word list to ship. A new one can be issued with the passphrase, which invalidates the old one.
 
 ### Runtime rules
 
@@ -58,7 +58,7 @@ DEK ──HKDF──► database key      (SQLCipher, passed as a raw key)
 - No OS keychain unlock by default; it can be an opt-in later.
 - Use audited libraries only (RustCrypto, SQLCipher). No hand-written cryptography.
 - **Locking wipes the webview.** On lock the window is reloaded to the unlock screen, which discards the editor, the query cache and every decrypted value held in JavaScript. Decrypted content is never written to localStorage, IndexedDB or any other webview storage.
-- **The passphrase passes through the webview once.** It is sent straight to Rust on submit, never kept in component state after that, and never logged. The same applies to the recovery phrase.
+- **The passphrase passes through the webview once.** It is sent straight to Rust on submit, never kept in component state after that, and never logged. The recovery key is the one exception while it is being displayed to be written down.
 - **No plaintext side files.** SQLite temporary storage is kept in memory, the write-ahead log is encrypted by SQLCipher, and attachments are decrypted in memory and streamed to the webview through a custom protocol, never written to a temporary file.
 - **Deleted means deleted.** Trash is emptied after 30 days: content is removed for real and only an empty tombstone row stays so the deletion can still sync. `secure_delete` is on so freed pages are overwritten.
 - The header file is bound to the wrapped keys as authenticated data and carries a format version, so a tampered or mismatched header fails loudly at unlock.
@@ -241,7 +241,7 @@ The first screen after unlock: today's schedule, the next deadlines, recently ed
 
 ### Vault
 
-Create vault (passphrase with strength meter, then recovery phrase with a confirmation step), unlock, lock, change passphrase, restore with recovery phrase, export everything to Markdown.
+Create vault (passphrase with strength meter, then recovery key with a confirmation step), unlock, lock, change passphrase, recover with the recovery key, restore a backup, export everything to Markdown.
 
 ### Life
 
@@ -323,6 +323,16 @@ M0 to M3 depend on nobody else. M5 needs only the contract in section 9, not a w
 2. Resolved there too: Horus owns the Google sign-in.
 3. Attachment size limits and whether large files are synced or stay on one device.
 4. Whether project notes sync when the project folder exists on only one device. Recommended: yes, notes sync; the file tree shows as unavailable.
+
+### Built so far, and what M1 still lacks
+
+Built: recovery key, change passphrase, recover with a new passphrase, auto-lock on idle (a timer in the webview), webview wipe on lock, daily backups with the newest 7 kept, restore from the unlock screen, and a "close anyway" choice when a save fails on exit.
+
+Still open from the plan:
+
+- Auto-lock on system suspend and screen lock, and enforcing the idle timer in Rust (the webview is the untrusted side).
+- Backups on another disk, weekly snapshots kept for a month, and a backup taken before each migration.
+- A passphrase strength meter.
 
 ## 14. Revision log
 

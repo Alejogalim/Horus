@@ -5,9 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
-use horus_core::domain::{FileEntry, PageState, PageSummary, ProjectSummary, Workspace};
-use horus_core::vault;
-use secrecy::SecretString;
+use horus_core::domain::{
+    self, BackupInfo, FileEntry, PageState, PageSummary, ProjectSummary, Workspace,
+};
+use horus_core::vault::{self, RecoveryKey};
+use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
 use specta::Type;
 use tauri::State;
@@ -46,6 +48,19 @@ impl AppState {
             Some(result) => Ok(result?),
             None => Err(IpcError::locked()),
         }
+    }
+
+    /// Add folders dropped onto the window as projects. Returns how many
+    /// were added, or `None` while locked. Paths come from the operating
+    /// system's drop event, never from the webview.
+    pub fn add_dropped_folders(&self, paths: &[PathBuf]) -> Option<usize> {
+        self.session.with(|ws| {
+            paths
+                .iter()
+                .filter(|path| path.is_dir())
+                .filter(|path| ws.add_project(path).is_ok())
+                .count()
+        })
     }
 
     /// Shared by create and unlock: serialised, and cancelled by `lock`.
@@ -214,17 +229,164 @@ pub async fn vault_status(state: State<'_, AppState>) -> IpcResult<VaultStatus> 
     vault_status_of(&state)
 }
 
-/// Create the vault and leave it unlocked.
+/// Create the vault and leave it unlocked. Returns the recovery key, which
+/// is shown to the user once and stored nowhere.
 #[tauri::command]
 #[specta::specta]
-pub async fn vault_create(state: State<'_, AppState>, passphrase: String) -> IpcResult<()> {
+pub async fn vault_create(state: State<'_, AppState>, passphrase: String) -> IpcResult<String> {
     let passphrase = SecretString::from(passphrase);
     state
         .open_session(
             || Err(horus_core::Error::VaultExists.into()),
             move |dir| Workspace::create(&dir, &passphrase),
         )
+        .await?;
+    let key = state
+        .with_workspace(|ws| Ok(ws.take_recovery_key()))?
+        .ok_or_else(IpcError::internal)?;
+    Ok(key.to_text().to_string())
+}
+
+/// Forgotten passphrase: open the vault with the recovery key and set a new
+/// passphrase. Leaves the vault unlocked.
+#[tauri::command]
+#[specta::specta]
+pub async fn vault_recover(
+    state: State<'_, AppState>,
+    recovery_key: String,
+    new_passphrase: String,
+) -> IpcResult<()> {
+    let recovery_key = SecretString::from(recovery_key);
+    let new_passphrase = SecretString::from(new_passphrase);
+    state
+        .open_session(
+            || {
+                Err(IpcError::new(
+                    ErrorCode::InvalidInput,
+                    "the vault is already unlocked",
+                ))
+            },
+            move |dir| {
+                let key = RecoveryKey::parse(recovery_key.expose_secret())?;
+                Workspace::open(vault::recover(&dir, &key, &new_passphrase)?)
+            },
+        )
         .await
+}
+
+/// Run a slow vault-file operation (Argon2) off the async threads. Only
+/// allowed while unlocked: the person at the keyboard already opened the vault.
+async fn with_vault_files<T: Send + 'static>(
+    state: &AppState,
+    work: impl FnOnce(PathBuf) -> horus_core::Result<T> + Send + 'static,
+) -> IpcResult<T> {
+    state.with_workspace(|_| Ok(()))?;
+    let dir = state.data_dir.clone();
+    match tauri::async_runtime::spawn_blocking(move || work(dir)).await {
+        Ok(result) => Ok(result?),
+        Err(_) => Err(IpcError::internal()),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn vault_change_passphrase(
+    state: State<'_, AppState>,
+    current: String,
+    next: String,
+) -> IpcResult<()> {
+    let current = SecretString::from(current);
+    let next = SecretString::from(next);
+    with_vault_files(&state, move |dir| {
+        vault::change_passphrase(&dir, &current, &next)
+    })
+    .await
+}
+
+/// Issue a new recovery key (the old one stops working). Asks for the
+/// passphrase again, so an unattended unlocked app cannot be used to mint one.
+#[tauri::command]
+#[specta::specta]
+pub async fn vault_new_recovery_key(
+    state: State<'_, AppState>,
+    passphrase: String,
+) -> IpcResult<String> {
+    let passphrase = SecretString::from(passphrase);
+    with_vault_files(&state, move |dir| {
+        Ok(vault::new_recovery_key(&dir, &passphrase)?
+            .to_text()
+            .to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn vault_has_recovery_key(state: State<'_, AppState>) -> IpcResult<bool> {
+    Ok(vault::has_recovery_key(&state.data_dir)?)
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct BackupDto {
+    pub name: String,
+    /// Unix milliseconds.
+    pub created_at: f64,
+    pub size_bytes: f64,
+}
+
+impl From<BackupInfo> for BackupDto {
+    fn from(b: BackupInfo) -> Self {
+        Self {
+            name: b.name,
+            created_at: b.created_at as f64,
+            size_bytes: b.size_bytes as f64,
+        }
+    }
+}
+
+/// Backups on this device, newest first. Works while locked, so a backup can
+/// be restored from the unlock screen; it reveals only dates and sizes.
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_list(state: State<'_, AppState>) -> IpcResult<Vec<BackupDto>> {
+    Ok(domain::list_backups(&state.data_dir)?
+        .into_iter()
+        .map(BackupDto::from)
+        .collect())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_now(state: State<'_, AppState>) -> IpcResult<BackupDto> {
+    let dir = state.data_dir.clone();
+    state.with_workspace(|ws| Ok(ws.backup(&dir)?.into()))
+}
+
+/// Replace the vault with a backup. Only while locked; the files replaced are
+/// kept in `backups/replaced-<time>/`.
+#[tauri::command]
+#[specta::specta]
+pub async fn backup_restore(state: State<'_, AppState>, name: String) -> IpcResult<()> {
+    // Holding the unlock slot keeps an unlock from opening the database
+    // while its files are being swapped.
+    let ticket = match state.session.begin() {
+        Ok((Begin::Started, Some(ticket))) => ticket,
+        Ok((Begin::AlreadyUnlocked, _)) => {
+            return Err(IpcError::new(
+                ErrorCode::InvalidInput,
+                "lock the vault before restoring a backup",
+            ))
+        }
+        _ => return Err(IpcError::new(ErrorCode::Busy, "an unlock is in progress")),
+    };
+    let dir = state.data_dir.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || domain::restore_backup(&dir, &name)).await;
+    state.session.finish(ticket, None);
+    match result {
+        Ok(restored) => Ok(restored?),
+        Err(_) => Err(IpcError::internal()),
+    }
 }
 
 #[tauri::command]
@@ -234,7 +396,12 @@ pub async fn vault_unlock(state: State<'_, AppState>, passphrase: String) -> Ipc
     state
         .open_session(
             || Ok(()),
-            move |dir| Workspace::open(vault::unlock(&dir, &passphrase)?),
+            move |dir| {
+                let workspace = Workspace::open(vault::unlock(&dir, &passphrase)?)?;
+                // A failed backup must never keep the owner out of the vault.
+                let _ = workspace.backup_if_due(&dir);
+                Ok(workspace)
+            },
         )
         .await
 }

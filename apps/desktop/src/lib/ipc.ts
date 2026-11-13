@@ -35,6 +35,13 @@ export interface Project {
   available: boolean;
 }
 
+export interface Backup {
+  /** Identifies the backup when restoring it. */
+  name: string;
+  createdAt: number;
+  sizeBytes: number;
+}
+
 export interface FileEntry {
   name: string;
   /** Relative to the project folder, `/` separated. */
@@ -87,12 +94,27 @@ function toPage(dto: PageDto_Serialize): Page {
   };
 }
 
+function toBackup(dto: { name: string; created_at: number | null; size_bytes: number | null }): Backup {
+  return { name: dto.name, createdAt: dto.created_at ?? 0, sizeBytes: dto.size_bytes ?? 0 };
+}
+
 const done = (): undefined => undefined;
 
 export const ipc = {
   vaultStatus: (): Promise<VaultStatus> => call(commands.vaultStatus()),
-  vaultCreate: (passphrase: string): Promise<void> =>
-    call(commands.vaultCreate(passphrase)).then(() => undefined),
+  /** Resolves to the new vault's recovery key, to show once. */
+  vaultCreate: (passphrase: string): Promise<string> => call(commands.vaultCreate(passphrase)),
+  vaultRecover: (recoveryKey: string, newPassphrase: string): Promise<void> =>
+    call(commands.vaultRecover(recoveryKey, newPassphrase)).then(done),
+  vaultChangePassphrase: (current: string, next: string): Promise<void> =>
+    call(commands.vaultChangePassphrase(current, next)).then(done),
+  /** Resolves to a new recovery key; the previous one stops working. */
+  vaultNewRecoveryKey: (passphrase: string): Promise<string> =>
+    call(commands.vaultNewRecoveryKey(passphrase)),
+  vaultHasRecoveryKey: (): Promise<boolean> => call(commands.vaultHasRecoveryKey()),
+  backupList: async (): Promise<Backup[]> => (await call(commands.backupList())).map(toBackup),
+  backupNow: async (): Promise<Backup> => toBackup(await call(commands.backupNow())),
+  backupRestore: (name: string): Promise<void> => call(commands.backupRestore(name)).then(done),
   vaultUnlock: (passphrase: string): Promise<void> =>
     call(commands.vaultUnlock(passphrase)).then(() => undefined),
   vaultLock: (): Promise<void> => call(commands.vaultLock()).then(() => undefined),

@@ -14,10 +14,12 @@ use yrs::updates::decoder::Decode;
 use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
 use crate::store::Store;
-use crate::vault::{self, KdfParams, UnlockedVault};
+use crate::vault::{self, KdfParams, RecoveryKey, UnlockedVault};
 use crate::{Error, Result};
 
+mod backup;
 mod projects;
+pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
 pub use projects::{FileEntry, ProjectSummary, MAX_DIR_ENTRIES};
 
 /// Pending updates are folded into `page_docs` once a page reaches this many.
@@ -111,9 +113,16 @@ pub struct Workspace {
     store: Store,
     device_id: Uuid,
     clock: Hlc,
+    /// Set by creation until the caller takes it to show the user.
+    recovery_key: Option<RecoveryKey>,
 }
 
 impl Workspace {
+    /// The recovery key of a vault that was just created. Returns it once.
+    pub fn take_recovery_key(&mut self) -> Option<RecoveryKey> {
+        self.recovery_key.take()
+    }
+
     /// Create a new vault in `dir` (header plus database, see
     /// [`vault::create_with_params`]) and return it unlocked.
     pub fn create(dir: &Path, passphrase: &SecretString) -> Result<Self> {
@@ -125,10 +134,12 @@ impl Workspace {
         passphrase: &SecretString,
         params: KdfParams,
     ) -> Result<Self> {
-        let (unlocked, store) = vault::create_with_params(dir, passphrase, params, |u| {
+        let (mut unlocked, store) = vault::create_with_params(dir, passphrase, params, |u| {
             Store::open(&u.database_path, &u.database_key)
         })?;
-        Self::from_store(store, unlocked.device_id)
+        let mut workspace = Self::from_store(store, unlocked.device_id)?;
+        workspace.recovery_key = unlocked.recovery_key.take();
+        Ok(workspace)
     }
 
     /// Open the database of an unlocked vault. A missing database is an
@@ -159,6 +170,7 @@ impl Workspace {
             store,
             device_id,
             clock,
+            recovery_key: None,
         };
         workspace.purge_expired_trash(now_ms())?;
         Ok(workspace)

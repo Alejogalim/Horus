@@ -1481,6 +1481,254 @@ body {
   box-shadow: inset 0 0 0 1.5px var(--faint);
 }
 
+
+/* ---------- Vault: recovery key, settings panel, backups ---------- */
+
+.gate-panel[data-wide] {
+  width: min(100%, 27rem);
+}
+.gate-links {
+  display: flex;
+  justify-content: center;
+  gap: 1.25rem;
+  margin-top: 1.1rem;
+  animation: fade 0.8s ease-out 0.8s both;
+}
+.link {
+  color: var(--muted);
+  font-size: 0.88rem;
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 4px;
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    text-decoration-color 0.15s;
+}
+.link:hover:not(:disabled) {
+  color: var(--text);
+  text-decoration-color: var(--red);
+}
+.gate-confirm {
+  color: var(--muted);
+  text-wrap: pretty;
+}
+.gate-confirm strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.field-key {
+  resize: none;
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  line-height: 1.6;
+  text-transform: uppercase;
+}
+.field-key::placeholder {
+  color: var(--faint);
+}
+
+.keycard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  width: 100%;
+  text-align: left;
+  animation: settle 0.6s var(--ease) both;
+}
+.gate .keycard {
+  margin-top: 1rem;
+}
+.keycard-lede,
+.keycard-rules {
+  color: var(--muted);
+  font-size: 0.92rem;
+  text-wrap: pretty;
+}
+.keycard-key {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 0.4rem;
+  padding: 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, var(--line));
+  border-radius: 8px;
+  background: var(--panel);
+  font-family: var(--font-mono);
+  font-size: 0.92rem;
+  letter-spacing: 0.04em;
+  text-align: center;
+  user-select: all;
+}
+.keycard-rules {
+  display: grid;
+  gap: 0.25rem;
+  padding-left: 1.1rem;
+  list-style: square;
+}
+.keycard-rules li::marker {
+  color: var(--red);
+}
+.keycard .btn:disabled {
+  cursor: not-allowed;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  cursor: pointer;
+}
+.check input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--red);
+}
+
+.panel {
+  width: min(100%, 34rem);
+  max-height: 78vh;
+}
+.panel-body {
+  display: grid;
+  gap: 1.6rem;
+  padding: 1.2rem;
+}
+.panel-section {
+  display: grid;
+  gap: 0.7rem;
+}
+.panel-section + .panel-section {
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+}
+.panel-form {
+  display: grid;
+  gap: 0.7rem;
+  justify-items: start;
+}
+.panel-form .field {
+  width: 100%;
+}
+.panel-text {
+  color: var(--muted);
+  font-size: 0.92rem;
+  text-wrap: pretty;
+}
+.panel-path {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--faint);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.panel-ok {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  color: var(--text);
+  font-size: 0.92rem;
+  animation: settle 0.35s var(--ease) both;
+}
+.panel-ok .icon {
+  color: var(--red);
+}
+.panel-section > .btn {
+  justify-self: start;
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.choice {
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    color 0.15s;
+}
+.choice:hover {
+  color: var(--text);
+}
+.choice[aria-checked="true"] {
+  border-color: var(--red);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--red);
+}
+.backup-list {
+  display: grid;
+  gap: 1px;
+  max-height: 14rem;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.backup-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.45rem 0.65rem;
+  border-radius: 5px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  text-align: left;
+}
+button.backup-row {
+  cursor: pointer;
+}
+button.backup-row:hover {
+  background: var(--hover);
+  box-shadow: inset 2px 0 0 var(--red);
+  color: var(--text);
+}
+.backup-row-static {
+  padding-left: 0;
+}
+.backup-size {
+  color: var(--faint);
+}
+
+.confirm {
+  width: min(100%, 26rem);
+  display: grid;
+  gap: 0.8rem;
+  padding: 1.3rem;
+}
+.confirm-title {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.confirm-actions {
+  display: flex;
+  gap: 0.6rem;
+  margin-top: 0.4rem;
+}
+
+/* Shown while a folder is dragged over the window. */
+.dropzone {
+  position: fixed;
+  inset: 0.75rem;
+  z-index: 12;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--red);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--base) 86%, transparent);
+  pointer-events: none;
+  animation: fade 0.15s ease-out both;
+}
+.dropzone p {
+  padding: 0.6rem 1rem;
+  border-radius: 6px;
+  background: var(--raised);
+  font-weight: 550;
+}
+
 /* ---------- Motion ---------- */
 
 @keyframes draw {

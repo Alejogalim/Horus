@@ -114,14 +114,19 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
     if (nodeId && node) toggle(nodeId, node);
   };
 
-  // Open the first few projects once, so the screen does not start as bare dots.
-  const autoOpened = useRef(false);
+  // Open the first few projects when the screen loads, and any project that
+  // appears later (added by the button or dropped on the window).
+  const seen = useRef<Set<string> | null>(null);
   useEffect(() => {
-    if (!loaded || autoOpened.current) return;
-    autoOpened.current = true;
-    const first = projects.filter((candidate) => candidate.available).slice(0, AUTO_OPEN);
+    if (!loaded) return;
+    const first = seen.current === null;
+    const known = (seen.current ??= new Set());
+    const fresh = projects.filter((candidate) => candidate.available && !known.has(candidate.id));
+    for (const project of projects) known.add(project.id);
+    const toOpen = first ? fresh.slice(0, AUTO_OPEN) : fresh;
+    if (toOpen.length === 0) return;
     void Promise.all(
-      first.map((project) =>
+      toOpen.map((project) =>
         ipc
           .projectEntries(project.id, "")
           .then((entries) => [projectNode(project.id), entries] as const)
@@ -142,7 +147,6 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
     setAdding(false);
     if (!project) return;
     setSelected(projectNode(project.id));
-    void expand(projectNode(project.id), project, "");
   };
 
   const remove = async (project: Project) => {
@@ -224,7 +228,7 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
             <HorusMark />
             <h1 className="blank-title">Map your first project</h1>
             <p className="blank-text">
-              Choose a folder and Horus draws its files as a graph you can explore. Only the project's name and
+              Choose a folder, or drag one onto this window, and Horus draws its files as a graph you can explore. Only the project's name and
               your notes are stored in the vault; file names are read fresh each time.
             </p>
             <button className="btn btn-primary" onClick={() => void add()} disabled={adding}>

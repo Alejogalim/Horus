@@ -5,8 +5,11 @@ import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 /** Commands */
 export const commands = {
 	vaultStatus: () => __TAURI_INVOKE<VaultStatus>("vault_status"),
-	/**  Create the vault and leave it unlocked. */
-	vaultCreate: (passphrase: string) => __TAURI_INVOKE<null>("vault_create", { passphrase }),
+	/**
+	 *  Create the vault and leave it unlocked. Returns the recovery key, which
+	 *  is shown to the user once and stored nowhere.
+	 */
+	vaultCreate: (passphrase: string) => __TAURI_INVOKE<string>("vault_create", { passphrase }),
 	vaultUnlock: (passphrase: string) => __TAURI_INVOKE<null>("vault_unlock", { passphrase }),
 	/**
 	 *  Drop the workspace: closes the database and zeroes the keys. Also cancels
@@ -46,6 +49,29 @@ export const commands = {
 	/**  Where the vault lives on this device, so the user can see and back it up. */
 	vaultLocation: () => __TAURI_INVOKE<string>("vault_location"),
 	/**
+	 *  Forgotten passphrase: open the vault with the recovery key and set a new
+	 *  passphrase. Leaves the vault unlocked.
+	 */
+	vaultRecover: (recoveryKey: string, newPassphrase: string) => __TAURI_INVOKE<null>("vault_recover", { recoveryKey, newPassphrase }),
+	vaultChangePassphrase: (current: string, next: string) => __TAURI_INVOKE<null>("vault_change_passphrase", { current, next }),
+	/**
+	 *  Issue a new recovery key (the old one stops working). Asks for the
+	 *  passphrase again, so an unattended unlocked app cannot be used to mint one.
+	 */
+	vaultNewRecoveryKey: (passphrase: string) => __TAURI_INVOKE<string>("vault_new_recovery_key", { passphrase }),
+	vaultHasRecoveryKey: () => __TAURI_INVOKE<boolean>("vault_has_recovery_key"),
+	/**
+	 *  Backups on this device, newest first. Works while locked, so a backup can
+	 *  be restored from the unlock screen; it reveals only dates and sizes.
+	 */
+	backupList: () => __TAURI_INVOKE<BackupDto[]>("backup_list"),
+	backupNow: () => __TAURI_INVOKE<BackupDto>("backup_now"),
+	/**
+	 *  Replace the vault with a backup. Only while locked; the files replaced are
+	 *  kept in `backups/replaced-<time>/`.
+	 */
+	backupRestore: (name: string) => __TAURI_INVOKE<null>("backup_restore", { name }),
+	/**
 	 *  The webview's answer to a window close request: `saved` is false if its
 	 *  edits could not be saved, in which case the window stays open.
 	 */
@@ -53,11 +79,18 @@ export const commands = {
 };
 
 /* Types */
+export type BackupDto = {
+	name: string,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	size_bytes: number | null,
+};
+
 /**
  *  Stable, machine-readable error codes. The UI branches on these strings;
  *  never rename one.
  */
-export type ErrorCode = "locked" | "wrong_passphrase" | "passphrase_too_short" | "vault_exists" | "vault_not_found" | "invalid_input" | "not_found" | "unavailable" | "corrupt" | "busy" | "internal";
+export type ErrorCode = "locked" | "wrong_passphrase" | "passphrase_too_short" | "vault_exists" | "vault_not_found" | "invalid_input" | "not_found" | "unavailable" | "recovery_key_invalid" | "no_recovery_key" | "corrupt" | "busy" | "internal";
 
 export type FileEntryDto = {
 	name: string,

@@ -22,6 +22,13 @@ const COMMANDS: &[&str] = &[
     "project_remove",
     "project_entries",
     "vault_location",
+    "vault_recover",
+    "vault_change_passphrase",
+    "vault_new_recovery_key",
+    "vault_has_recovery_key",
+    "backup_list",
+    "backup_now",
+    "backup_restore",
     "app_close_ready",
 ];
 

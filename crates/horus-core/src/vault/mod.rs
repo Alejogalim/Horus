@@ -4,6 +4,10 @@
 //! Argon2 parameters, device ID and the wrapped DEK. All of those fields are
 //! bound to the wrapped DEK as associated data, so changing any of them makes
 //! unlock fail.
+//!
+//! The header can also hold the DEK wrapped a second time, under the recovery
+//! key (see [`recovery`]). Changing the passphrase or recovering re-wraps the
+//! DEK only: the DEK itself, and so the database, never changes.
 
 use std::fs;
 use std::io::Write;
@@ -23,6 +27,9 @@ use zeroize::Zeroizing;
 
 use crate::{Error, Result};
 
+mod recovery;
+pub use recovery::RecoveryKey;
+
 pub const HEADER_FILE: &str = "header.json";
 pub const DATABASE_FILE: &str = "vault.db";
 pub const FORMAT_VERSION: u32 = 1;
@@ -32,6 +39,7 @@ const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 24;
 const KEY_LEN: usize = 32;
 const AAD_DOMAIN: &[u8] = b"horus/vault-header/v1";
+const RECOVERY_AAD_DOMAIN: &[u8] = b"horus/vault-header/recovery/v1";
 const DB_KEY_INFO: &[u8] = b"horus/v1/database-key";
 
 /// Argon2id parameters, stored in the header.
@@ -84,6 +92,9 @@ struct Header {
     device_id: Uuid,
     kdf: KdfHeader,
     wrapped_dek: WrappedDek,
+    /// The same data key wrapped under the recovery key, if one was issued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery: Option<WrappedDek>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -94,7 +105,7 @@ struct KdfHeader {
     salt: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct WrappedDek {
     algorithm: String,
     nonce: String,
@@ -127,6 +138,8 @@ pub struct UnlockedVault {
     pub device_id: Uuid,
     pub database_key: DatabaseKey,
     pub database_path: PathBuf,
+    /// Set only by creation: the new vault's recovery key, to show once.
+    pub recovery_key: Option<RecoveryKey>,
 }
 
 pub fn header_path(dir: &Path) -> PathBuf {
@@ -254,25 +267,11 @@ fn create_steps<T>(
 
     let mut salt = [0u8; SALT_LEN];
     rand::fill(&mut salt[..]);
-    let mut nonce = [0u8; NONCE_LEN];
-    rand::fill(&mut nonce[..]);
     let mut dek = Zeroizing::new([0u8; KEY_LEN]);
     rand::fill(&mut dek[..]);
     let device_id = Uuid::now_v7();
 
-    let kek = derive_kek(passphrase, &salt, params)?;
-    let aad = header_aad(FORMAT_VERSION, &device_id, params, &salt);
-    let ciphertext = XChaCha20Poly1305::new_from_slice(&kek[..])
-        .map_err(|_| Error::Crypto("invalid key length"))?
-        .encrypt(
-            &XNonce::from(nonce),
-            Payload {
-                msg: &dek[..],
-                aad: &aad,
-            },
-        )
-        .map_err(|_| Error::Crypto("failed to wrap the data key"))?;
-
+    let recovery_key = RecoveryKey::generate();
     let header = Header {
         format_version: FORMAT_VERSION,
         device_id,
@@ -281,16 +280,22 @@ fn create_steps<T>(
             params,
             salt: B64.encode(salt),
         },
-        wrapped_dek: WrappedDek {
-            algorithm: "xchacha20poly1305".into(),
-            nonce: B64.encode(nonce),
-            ciphertext: B64.encode(ciphertext),
-        },
+        wrapped_dek: wrap_dek(
+            &derive_kek(passphrase, &salt, params)?,
+            &dek,
+            &header_aad(FORMAT_VERSION, &device_id, params, &salt),
+        )?,
+        recovery: Some(wrap_dek(
+            &recovery_key.wrap_key()?,
+            &dek,
+            &recovery_aad(&device_id),
+        )?),
     };
     let unlocked = UnlockedVault {
         device_id,
         database_key: derive_database_key(&dek)?,
         database_path: database_path(dir),
+        recovery_key: Some(recovery_key),
     };
 
     let value = prepare(&unlocked)?;
@@ -322,13 +327,72 @@ fn exists_or_io(e: std::io::Error) -> Error {
 /// Unlock the vault in `dir`.
 pub fn unlock(dir: &Path, passphrase: &SecretString) -> Result<UnlockedVault> {
     let header = read_header(dir)?;
-    let salt = decode_fixed::<SALT_LEN>(&header.kdf.salt, "salt")?;
-    let nonce = decode_fixed::<NONCE_LEN>(&header.wrapped_dek.nonce, "nonce")?;
-    let ciphertext = B64
-        .decode(&header.wrapped_dek.ciphertext)
-        .map_err(|_| Error::HeaderInvalid("ciphertext is not valid base64".into()))?;
-    header.kdf.params.validate()?;
+    let dek = unwrap_with_passphrase(&header, passphrase)?;
+    unlocked(dir, &header, &dek)
+}
 
+/// Whether the vault has a recovery key. Vaults made before recovery keys
+/// existed have none until one is issued with [`new_recovery_key`].
+pub fn has_recovery_key(dir: &Path) -> Result<bool> {
+    Ok(read_header(dir)?.recovery.is_some())
+}
+
+/// Replace the passphrase. The recovery key keeps working.
+pub fn change_passphrase(dir: &Path, current: &SecretString, new: &SecretString) -> Result<()> {
+    let mut header = read_header(dir)?;
+    let dek = unwrap_with_passphrase(&header, current)?;
+    rewrap_under_passphrase(&mut header, &dek, new)?;
+    replace_header(dir, &header)
+}
+
+/// Forgotten passphrase: unwrap the data key with the recovery key, set a new
+/// passphrase and return the vault unlocked. The recovery key stays valid.
+pub fn recover(
+    dir: &Path,
+    recovery_key: &RecoveryKey,
+    new: &SecretString,
+) -> Result<UnlockedVault> {
+    let mut header = read_header(dir)?;
+    let slot = header.recovery.as_ref().ok_or(Error::NoRecoveryKey)?;
+    let dek = unwrap_dek(
+        &recovery_key.wrap_key()?,
+        slot,
+        &recovery_aad(&header.device_id),
+    )?;
+    rewrap_under_passphrase(&mut header, &dek, new)?;
+    replace_header(dir, &header)?;
+    unlocked(dir, &header, &dek)
+}
+
+/// Issue a new recovery key, proving ownership with the passphrase. Any
+/// earlier recovery key stops working.
+pub fn new_recovery_key(dir: &Path, passphrase: &SecretString) -> Result<RecoveryKey> {
+    let mut header = read_header(dir)?;
+    let dek = unwrap_with_passphrase(&header, passphrase)?;
+    let recovery_key = RecoveryKey::generate();
+    header.recovery = Some(wrap_dek(
+        &recovery_key.wrap_key()?,
+        &dek,
+        &recovery_aad(&header.device_id),
+    )?);
+    replace_header(dir, &header)?;
+    Ok(recovery_key)
+}
+
+type Dek = Zeroizing<[u8; KEY_LEN]>;
+
+fn unlocked(dir: &Path, header: &Header, dek: &Dek) -> Result<UnlockedVault> {
+    Ok(UnlockedVault {
+        device_id: header.device_id,
+        database_key: derive_database_key(dek)?,
+        database_path: database_path(dir),
+        recovery_key: None,
+    })
+}
+
+fn unwrap_with_passphrase(header: &Header, passphrase: &SecretString) -> Result<Dek> {
+    let salt = decode_fixed::<SALT_LEN>(&header.kdf.salt, "salt")?;
+    header.kdf.params.validate()?;
     let kek = derive_kek(passphrase, &salt, header.kdf.params)?;
     let aad = header_aad(
         header.format_version,
@@ -336,28 +400,72 @@ pub fn unlock(dir: &Path, passphrase: &SecretString) -> Result<UnlockedVault> {
         header.kdf.params,
         &salt,
     );
-    let dek_bytes = XChaCha20Poly1305::new_from_slice(&kek[..])
+    unwrap_dek(&kek, &header.wrapped_dek, &aad)
+}
+
+/// Wrap `dek` under a new passphrase with a fresh salt, keeping the vault's
+/// Argon2 parameters.
+fn rewrap_under_passphrase(header: &mut Header, dek: &Dek, new: &SecretString) -> Result<()> {
+    if new.expose_secret().chars().count() < MIN_PASSPHRASE_CHARS {
+        return Err(Error::PassphraseTooShort {
+            min: MIN_PASSPHRASE_CHARS,
+        });
+    }
+    let params = header.kdf.params;
+    params.validate()?;
+    let mut salt = [0u8; SALT_LEN];
+    rand::fill(&mut salt[..]);
+    header.wrapped_dek = wrap_dek(
+        &derive_kek(new, &salt, params)?,
+        dek,
+        &header_aad(header.format_version, &header.device_id, params, &salt),
+    )?;
+    header.kdf.salt = B64.encode(salt);
+    Ok(())
+}
+
+fn wrap_dek(key: &Dek, dek: &Dek, aad: &[u8]) -> Result<WrappedDek> {
+    let mut nonce = [0u8; NONCE_LEN];
+    rand::fill(&mut nonce[..]);
+    let ciphertext = XChaCha20Poly1305::new_from_slice(&key[..])
+        .map_err(|_| Error::Crypto("invalid key length"))?
+        .encrypt(&XNonce::from(nonce), Payload { msg: &dek[..], aad })
+        .map_err(|_| Error::Crypto("failed to wrap the data key"))?;
+    Ok(WrappedDek {
+        algorithm: "xchacha20poly1305".into(),
+        nonce: B64.encode(nonce),
+        ciphertext: B64.encode(ciphertext),
+    })
+}
+
+/// A failed decryption means a wrong key or a modified header; the two
+/// cannot be told apart by design.
+fn unwrap_dek(key: &Dek, wrapped: &WrappedDek, aad: &[u8]) -> Result<Dek> {
+    if wrapped.algorithm != "xchacha20poly1305" {
+        return Err(Error::HeaderInvalid("unknown algorithm".into()));
+    }
+    let nonce = decode_fixed::<NONCE_LEN>(&wrapped.nonce, "nonce")?;
+    let ciphertext = B64
+        .decode(&wrapped.ciphertext)
+        .map_err(|_| Error::HeaderInvalid("ciphertext is not valid base64".into()))?;
+    let plain = XChaCha20Poly1305::new_from_slice(&key[..])
         .map_err(|_| Error::Crypto("invalid key length"))?
         .decrypt(
             &XNonce::from(nonce),
             Payload {
                 msg: &ciphertext,
-                aad: &aad,
+                aad,
             },
         )
         .map_err(|_| Error::WrongPassphrase)?;
-    let dek_bytes = Zeroizing::new(dek_bytes);
-    let dek: Zeroizing<[u8; KEY_LEN]> = Zeroizing::new(
-        dek_bytes[..]
-            .try_into()
-            .map_err(|_| Error::HeaderInvalid("data key has the wrong length".into()))?,
-    );
+    let plain = Zeroizing::new(plain);
+    Ok(Zeroizing::new(plain[..].try_into().map_err(|_| {
+        Error::HeaderInvalid("data key has the wrong length".into())
+    })?))
+}
 
-    Ok(UnlockedVault {
-        device_id: header.device_id,
-        database_key: derive_database_key(&dek)?,
-        database_path: database_path(dir),
-    })
+fn recovery_aad(device_id: &Uuid) -> Vec<u8> {
+    [RECOVERY_AAD_DOMAIN, device_id.as_bytes()].concat()
 }
 
 fn derive_kek(
@@ -449,6 +557,28 @@ fn publish_header(dir: &Path, header: &Header, created: &mut Created) -> Result<
     fs::remove_file(&tmp)?;
     created.header_tmp = false;
     fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+/// Replace an existing header: write a temp file, fsync it, rename it over the
+/// header (atomic, so a crash leaves either the old or the new one), and fsync
+/// the directory.
+fn replace_header(dir: &Path, header: &Header) -> Result<()> {
+    let json = serde_json::to_vec_pretty(header)
+        .map_err(|e| Error::HeaderInvalid(format!("cannot encode header ({e})")))?;
+    let tmp = header_tmp_path(dir);
+    let mut file = fs::File::create(&tmp)?;
+    file.write_all(&json)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&tmp, header_path(dir))?;
+    fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+/// Copy the header as it is now (used by backups).
+pub(crate) fn copy_header(dir: &Path, to: &Path) -> Result<()> {
+    fs::copy(header_path(dir), to)?;
     Ok(())
 }
 
@@ -626,5 +756,134 @@ mod tests {
             unlock(dir.path(), &pass(good)),
             Err(Error::HeaderInvalid(_))
         ));
+    }
+
+    #[test]
+    fn changing_the_passphrase_keeps_the_same_database_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let created = fast_create(dir.path(), "first passphrase").unwrap();
+        assert!(matches!(
+            change_passphrase(
+                dir.path(),
+                &pass("not the passphrase"),
+                &pass("second passphrase")
+            ),
+            Err(Error::WrongPassphrase)
+        ));
+        assert!(matches!(
+            change_passphrase(dir.path(), &pass("first passphrase"), &pass("short")),
+            Err(Error::PassphraseTooShort { .. })
+        ));
+        // Failed attempts changed nothing.
+        unlock(dir.path(), &pass("first passphrase")).unwrap();
+
+        change_passphrase(
+            dir.path(),
+            &pass("first passphrase"),
+            &pass("second passphrase"),
+        )
+        .unwrap();
+        assert!(matches!(
+            unlock(dir.path(), &pass("first passphrase")),
+            Err(Error::WrongPassphrase)
+        ));
+        let reopened = unlock(dir.path(), &pass("second passphrase")).unwrap();
+        assert_eq!(
+            reopened.database_key.expose(),
+            created.database_key.expose()
+        );
+        assert!(!header_tmp_path(dir.path()).exists());
+    }
+
+    #[test]
+    fn the_recovery_key_sets_a_new_passphrase_and_survives_a_passphrase_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut created = fast_create(dir.path(), "forgotten passphrase").unwrap();
+        let key = created
+            .recovery_key
+            .take()
+            .expect("creation issues a recovery key");
+        assert!(has_recovery_key(dir.path()).unwrap());
+        // Unlocking never hands the recovery key out again.
+        assert!(unlock(dir.path(), &pass("forgotten passphrase"))
+            .unwrap()
+            .recovery_key
+            .is_none());
+
+        let typed = RecoveryKey::parse(&key.to_text()).unwrap();
+        let recovered = recover(dir.path(), &typed, &pass("brand new passphrase")).unwrap();
+        assert_eq!(
+            recovered.database_key.expose(),
+            created.database_key.expose()
+        );
+        assert!(matches!(
+            unlock(dir.path(), &pass("forgotten passphrase")),
+            Err(Error::WrongPassphrase)
+        ));
+        unlock(dir.path(), &pass("brand new passphrase")).unwrap();
+
+        // Still valid after recovering and after a normal passphrase change.
+        change_passphrase(
+            dir.path(),
+            &pass("brand new passphrase"),
+            &pass("third passphrase"),
+        )
+        .unwrap();
+        recover(dir.path(), &typed, &pass("fourth passphrase")).unwrap();
+
+        let stranger = RecoveryKey::generate();
+        assert!(matches!(
+            recover(dir.path(), &stranger, &pass("attacker passphrase")),
+            Err(Error::WrongPassphrase)
+        ));
+        unlock(dir.path(), &pass("fourth passphrase")).unwrap();
+    }
+
+    #[test]
+    fn a_new_recovery_key_replaces_the_old_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut created = fast_create(dir.path(), "correct horse battery").unwrap();
+        let old = created.recovery_key.take().unwrap();
+        assert!(matches!(
+            new_recovery_key(dir.path(), &pass("wrong passphrase")),
+            Err(Error::WrongPassphrase)
+        ));
+        let new = new_recovery_key(dir.path(), &pass("correct horse battery")).unwrap();
+        assert!(matches!(
+            recover(dir.path(), &old, &pass("another passphrase")),
+            Err(Error::WrongPassphrase)
+        ));
+        recover(dir.path(), &new, &pass("another passphrase")).unwrap();
+    }
+
+    #[test]
+    fn a_vault_from_before_recovery_keys_still_opens_and_can_get_one() {
+        let dir = tempfile::tempdir().unwrap();
+        fast_create(dir.path(), "correct horse battery").unwrap();
+        tamper(dir.path(), |h| {
+            h.as_object_mut().unwrap().remove("recovery");
+        });
+        unlock(dir.path(), &pass("correct horse battery")).unwrap();
+        assert!(!has_recovery_key(dir.path()).unwrap());
+        assert!(matches!(
+            recover(
+                dir.path(),
+                &RecoveryKey::generate(),
+                &pass("another passphrase")
+            ),
+            Err(Error::NoRecoveryKey)
+        ));
+        let key = new_recovery_key(dir.path(), &pass("correct horse battery")).unwrap();
+        recover(dir.path(), &key, &pass("another passphrase")).unwrap();
+    }
+
+    #[test]
+    fn the_header_never_contains_the_recovery_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut created = fast_create(dir.path(), "correct horse battery").unwrap();
+        let text = created.recovery_key.take().unwrap().to_text();
+        let header = fs::read_to_string(header_path(dir.path())).unwrap();
+        assert!(!header.contains(text.as_str()));
+        assert!(!header.contains(&text.replace('-', "")));
     }
 }

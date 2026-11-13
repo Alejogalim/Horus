@@ -24,6 +24,13 @@
     "allow-project-remove",
     "allow-project-entries",
     "allow-vault-location",
+    "allow-vault-recover",
+    "allow-vault-change-passphrase",
+    "allow-vault-new-recovery-key",
+    "allow-vault-has-recovery-key",
+    "allow-backup-list",
+    "allow-backup-now",
+    "allow-backup-restore",
     "allow-app-close-ready"
   ]
 }
