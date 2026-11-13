@@ -5,6 +5,7 @@ import { Icon } from "../components/Icon";
 import { ShortcutSheet } from "../components/ShortcutSheet";
 import { LifeScreen } from "../features/life/LifeScreen";
 import { ProjectsScreen } from "../features/projects/ProjectsScreen";
+import { sameProjects } from "../features/projects/graphModel";
 import { VaultPanel } from "../features/vault/VaultPanel";
 import { autoLockMinutes, shouldLock } from "../lib/autoLock";
 import { ipc, type Page, type Project } from "../lib/ipc";
@@ -35,6 +36,8 @@ export interface Workspace {
   reloadPages: () => Promise<void>;
   addProject: () => Promise<Project | null>;
   removeProject: (projectId: string) => Promise<void>;
+  /** Re-reads the project list, to notice a folder that moved on disk. */
+  reloadProjects: () => Promise<void>;
   /** Shows a short message at the bottom of the window. */
   report: (message: string) => void;
 }
@@ -169,6 +172,16 @@ export function Shell() {
     window.addEventListener(OPEN_PAGE, onOpen);
     return () => window.removeEventListener(OPEN_PAGE, onOpen);
   }, [openPage]);
+
+  const reloadProjects = useCallback(async () => {
+    try {
+      const loadedProjects = await ipc.projectList();
+      // Kept identical when nothing changed, so the graph does not re-layout.
+      setProjects((current) => (sameProjects(current, loadedProjects) ? current : loadedProjects));
+    } catch {
+      // A failed poll keeps the list that is already on screen.
+    }
+  }, []);
 
   const addProject = useCallback(async () => {
     try {
@@ -419,6 +432,7 @@ export function Shell() {
     reloadPages,
     addProject,
     removeProject,
+    reloadProjects,
     report,
   };
 

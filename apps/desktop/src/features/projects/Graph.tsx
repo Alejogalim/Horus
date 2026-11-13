@@ -1,31 +1,29 @@
 import { useEffect, useRef } from "react";
+import { matchesLabel, type GraphEdge, type GraphNode, type NodeKind } from "./graphModel";
 import { step, type SimLink, type SimNode } from "./graphSim";
 
-export type NodeKind = "project" | "dir" | "file" | "note" | "more";
-
-export interface GraphNode {
+/** Where a node to centre on came from; the nonce makes repeats re-centre. */
+export interface FocusTarget {
   id: string;
-  label: string;
-  kind: NodeKind;
-  /** A folder or project whose contents are showing. */
-  open?: boolean;
-  /** Drawn faded: a project whose folder is missing. */
-  faded?: boolean;
+  nonce: number;
 }
-
-export type GraphEdge = [source: string, target: string];
 
 interface Props {
   nodes: GraphNode[];
   edges: GraphEdge[];
   selected: string | null;
+  /** Search text: nodes whose label does not contain it are dimmed. */
+  query: string;
+  focus: FocusTarget | null;
   /** A node was clicked (null: the background). */
   onPick: (id: string | null) => void;
 }
 
-const RADIUS: Record<NodeKind, number> = { project: 9, dir: 5, note: 4.5, file: 3, more: 2 };
-const MASS: Record<NodeKind, number> = { project: 6, dir: 2, note: 1, file: 1, more: 1 };
-const LINK_LENGTH: Record<NodeKind, number> = { project: 150, dir: 120, note: 100, file: 84, more: 60 };
+const RADIUS: Record<NodeKind, number> = { project: 9, dir: 5, note: 4.5, tag: 3.5, file: 3, more: 2 };
+const MASS: Record<NodeKind, number> = { project: 6, dir: 2, note: 1, tag: 1, file: 1, more: 1 };
+const LINK_LENGTH: Record<NodeKind, number> = { project: 150, dir: 120, note: 100, tag: 70, file: 84, more: 60 };
+/** Resting lengths of the edges that are not part of the folder tree. */
+const EDGE_LENGTH = { link: 190, tag: 74 };
 const LABEL_ZOOM = 0.85;
 const DRAG_THRESHOLD = 4;
 
@@ -33,12 +31,14 @@ interface Body extends SimNode {
   node: GraphNode;
 }
 
+const isTree = (edge: GraphEdge) => edge[2] === undefined || edge[2] === "tree";
+
 /**
  * The graph canvas: drag a node to move it, drag the background to pan,
  * scroll to zoom. The layout only animates while something is moving, so an
  * idle graph costs nothing.
  */
-export function Graph({ nodes, edges, selected, onPick }: Props) {
+export function Graph({ nodes, edges, selected, query, focus, onPick }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   /** Everything the animation loop needs, kept out of React state. */
   const world = useRef({
@@ -49,9 +49,11 @@ export function Graph({ nodes, edges, selected, onPick }: Props) {
     alpha: 1,
     hover: null as string | null,
     selected: null as string | null,
+    query: "",
     wake: () => {},
   });
   const pick = useRef(onPick);
+
   useEffect(() => {
     pick.current = onPick;
   });
@@ -61,7 +63,9 @@ export function Graph({ nodes, edges, selected, onPick }: Props) {
   useEffect(() => {
     const state = world.current;
     const next = new Map<string, Body>();
-    const parentOf = new Map(edges.map(([source, target]) => [target, source]));
+    // Only the folder tree places nodes; links and tags pull on nodes that
+    // are already there and must not decide where a new one appears.
+    const parentOf = new Map(edges.filter(isTree).map(([source, target]) => [target, source]));
     for (const node of nodes) {
       const existing = state.bodies.get(node.id);
       if (existing) {
@@ -92,11 +96,12 @@ export function Graph({ nodes, edges, selected, onPick }: Props) {
     state.bodies = next;
     state.links = [];
     state.neighbours = new Map();
-    for (const [source, target] of edges) {
+    for (const [source, target, kind] of edges) {
       const a = next.get(source);
       const b = next.get(target);
       if (!a || !b) continue;
-      state.links.push({ a, b, length: LINK_LENGTH[b.node.kind] });
+      const length = kind === "link" || kind === "tag" ? EDGE_LENGTH[kind] : LINK_LENGTH[b.node.kind];
+      state.links.push({ a, b, length, kind: kind ?? "tree" });
       (state.neighbours.get(source) ?? state.neighbours.set(source, new Set()).get(source)!).add(target);
       (state.neighbours.get(target) ?? state.neighbours.set(target, new Set()).get(target)!).add(source);
     }
@@ -108,6 +113,24 @@ export function Graph({ nodes, edges, selected, onPick }: Props) {
     world.current.selected = selected;
     world.current.wake();
   }, [selected]);
+
+  useEffect(() => {
+    world.current.query = query;
+    world.current.wake();
+  }, [query]);
+
+  // Enter in the search field asks for the first match to be brought to the
+  // middle of the view.
+  useEffect(() => {
+    if (!focus) return;
+    const state = world.current;
+    const body = state.bodies.get(focus.id);
+    if (!body) return;
+    state.camera.x = -body.x;
+    state.camera.y = -body.y;
+    state.camera.k = Math.max(state.camera.k, 1);
+    state.wake();
+  }, [focus]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -169,13 +192,14 @@ export function Graph({ nodes, edges, selected, onPick }: Props) {
     };
 
     const draw = () => {
-      const { camera, bodies, links, neighbours } = state;
+      const { camera, bodies, links, neighbours, query: currentQuery } = state;
       // Hovering dims everything that is not connected; a selection only
       // marks its own node and links, so the rest stays readable.
-      const focus = state.hover;
-      const near = focus ? neighbours.get(focus) : undefined;
-      const lit = (id: string) => !focus || id === focus || near?.has(id) === true;
-      const marked = (id: string) => id === focus || id === state.selected;
+      const focusId = state.hover;
+      const near = focusId ? neighbours.get(focusId) : undefined;
+      const lit = (id: string, label: string) =>
+        (!focusId || id === focusId || near?.has(id) === true) && matchesLabel(label, currentQuery);
+      const marked = (id: string) => id === focusId || id === state.selected;
 
       ctx.clearRect(0, 0, width, height);
       ctx.save();
@@ -184,19 +208,35 @@ export function Graph({ nodes, edges, selected, onPick }: Props) {
       ctx.translate(camera.x, camera.y);
 
       ctx.lineWidth = 1 / camera.k;
-      for (const pass of [false, true]) {
-        ctx.beginPath();
-        for (const { a, b } of links) {
-          const strong = marked(a.id) || marked(b.id);
-          if (strong !== pass) continue;
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
+      // Link and tag edges get their own dash and tint, so a page's links
+      // never read as folder structure.
+      const styles = {
+        tree: { dash: [] as number[], color: colors.line },
+        link: { dash: [4 / camera.k, 4 / camera.k], color: colors.muted },
+        tag: { dash: [1.5 / camera.k, 3.5 / camera.k], color: colors.red },
+      };
+      for (const kind of ["tree", "link", "tag"] as const) {
+        for (const pass of [false, true]) {
+          ctx.setLineDash(styles[kind].dash);
+          ctx.beginPath();
+          let any = false;
+          for (const link of links) {
+            if ((link.kind ?? "tree") !== kind) continue;
+            const strong = marked(link.a.id) || marked(link.b.id);
+            if (strong !== pass) continue;
+            ctx.moveTo(link.a.x, link.a.y);
+            ctx.lineTo(link.b.x, link.b.y);
+            any = true;
+          }
+          if (!any) continue;
+          ctx.strokeStyle = pass ? colors.red : styles[kind].color;
+          ctx.globalAlpha = pass ? 0.7 : kind === "tree" ? (focusId ? 0.5 : 1) : focusId ? 0.35 : 0.6;
+          ctx.stroke();
         }
-        ctx.strokeStyle = pass ? colors.red : colors.line;
-        ctx.globalAlpha = pass ? 0.7 : focus ? 0.5 : 1;
-        ctx.stroke();
       }
+      ctx.setLineDash([]);
 
+      const searching = currentQuery.trim() !== "";
       const showLabels = camera.k >= LABEL_ZOOM;
       ctx.font = `${11 / camera.k}px "Geist Mono Variable", ui-monospace, monospace`;
       ctx.textBaseline = "middle";
@@ -204,7 +244,9 @@ export function Graph({ nodes, edges, selected, onPick }: Props) {
         const { node } = body;
         const radius = RADIUS[node.kind];
         const isFocus = marked(node.id);
-        ctx.globalAlpha = (lit(node.id) ? 1 : 0.22) * (node.faded ? 0.45 : 1);
+        const matched = lit(node.id, node.label);
+        const alpha = (matched ? 1 : 0.16) * (node.faded ? 0.45 : 1);
+        ctx.globalAlpha = alpha;
 
         ctx.beginPath();
         ctx.arc(body.x, body.y, radius, 0, Math.PI * 2);
@@ -215,6 +257,12 @@ export function Graph({ nodes, edges, selected, onPick }: Props) {
           ctx.lineWidth = 1.6;
           ctx.strokeStyle = isFocus ? colors.red : colors.text;
           ctx.stroke();
+        } else if (node.kind === "tag") {
+          // Tags are small and tinted: a mark that is not a file on disk.
+          ctx.globalAlpha = alpha * 0.85;
+          ctx.fillStyle = colors.red;
+          ctx.fill();
+          ctx.globalAlpha = alpha;
         } else {
           ctx.fillStyle =
             node.kind === "project" || isFocus ? colors.red : node.kind === "dir" ? colors.muted : colors.faint;
@@ -228,7 +276,10 @@ export function Graph({ nodes, edges, selected, onPick }: Props) {
           ctx.stroke();
         }
 
-        const labelled = node.kind === "project" || isFocus || (focus ? near?.has(node.id) : showLabels && node.kind !== "more");
+        const labelled =
+          node.kind === "project" ||
+          isFocus ||
+          (focusId ? near?.has(node.id) : searching ? matched : showLabels && node.kind !== "more");
         if (labelled || node.kind === "more") {
           ctx.fillStyle = node.kind === "project" || isFocus ? colors.text : colors.muted;
           ctx.fillText(node.label, body.x + radius + 6 / camera.k, body.y);

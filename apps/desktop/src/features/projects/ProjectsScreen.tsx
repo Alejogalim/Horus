@@ -1,67 +1,84 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Workspace } from "../../app/Shell";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
-import { IpcCallError, ipc, type FileEntry, type Page, type Project } from "../../lib/ipc";
-import { Graph, type GraphEdge, type GraphNode } from "./Graph";
+import { IpcCallError, ipc, type FileEntry, type PageGraph, type Project } from "../../lib/ipc";
+import { Graph, type FocusTarget } from "./Graph";
+import {
+  buildGraph,
+  firstMatch,
+  foldersIn,
+  pageSignature,
+  pagesOfTag,
+  projectNode,
+  sameEntries,
+  samePageGraph,
+  type Show,
+  type Target,
+} from "./graphModel";
 
-/** A folder shows at most this many children; the rest collapse into one node. */
-const MAX_CHILDREN = 60;
 /** Projects opened automatically when the screen loads. */
 const AUTO_OPEN = 4;
+/** How often the open folders are read again while the screen is watched. */
+const FOLDER_POLL_MS = 4000;
+/** How often the project list is read again, to notice a missing folder. */
+const PROJECT_POLL_MS = 12_000;
 
-const projectNode = (projectId: string) => `p:${projectId}`;
-const entryNode = (projectId: string, relPath: string) => `f:${projectId}:${relPath}`;
-const noteNode = (pageId: string) => `n:${pageId}`;
+const NO_GRAPH: PageGraph = { links: [], tags: [] };
 
-/** What a graph node stands for, worked out from its id. */
-type Target =
-  | { kind: "project"; project: Project }
-  | { kind: "entry"; project: Project; entry: FileEntry }
-  | { kind: "note"; page: Page };
+const failOpen = (error: unknown, name?: string) =>
+  error instanceof IpcCallError && error.code === "unavailable"
+    ? `The folder${name ? ` of ${name}` : ""} isn't on this device right now.`
+    : "That couldn't be opened with another program.";
 
-interface Built {
-  nodes: GraphNode[];
-  edges: GraphEdge[];
-  targets: Map<string, Target>;
-}
+/** A project's name, editable in place. Saves when it loses focus or Enter is pressed. */
+function NameField({ value, onSave }: { value: string; onSave: (name: string) => Promise<boolean> }) {
+  const [draft, setDraft] = useState(value);
+  // A rename from elsewhere (another window, a re-read of the project list)
+  // replaces the draft unless it is what was just typed.
+  const [shown, setShown] = useState(value);
+  /** Set by Escape, so blurring after it does not save the discarded text. */
+  const skip = useRef(false);
+  if (shown !== value) {
+    setShown(value);
+    if (draft.trim() === shown.trim()) setDraft(value);
+  }
 
-function build(projects: Project[], pages: Page[], open: Map<string, FileEntry[]>): Built {
-  const nodes: GraphNode[] = [];
-  const edges: GraphEdge[] = [];
-  const targets = new Map<string, Target>();
-
-  const addChildren = (project: Project, parentId: string) => {
-    const entries = open.get(parentId);
-    if (!entries) return;
-    for (const entry of entries.slice(0, MAX_CHILDREN)) {
-      const id = entryNode(project.id, entry.relPath);
-      nodes.push({ id, label: entry.name, kind: entry.isDir ? "dir" : "file", open: open.has(id) });
-      edges.push([parentId, id]);
-      targets.set(id, { kind: "entry", project, entry });
-      if (entry.isDir) addChildren(project, id);
+  const commit = () => {
+    if (skip.current) {
+      skip.current = false;
+      return;
     }
-    if (entries.length > MAX_CHILDREN) {
-      const id = `m:${parentId}`;
-      nodes.push({ id, label: `+${entries.length - MAX_CHILDREN} more`, kind: "more" });
-      edges.push([parentId, id]);
+    const next = draft.replace(/\s+/g, " ").trim();
+    if (!next || next === value) {
+      setDraft(value);
+      return;
     }
+    void onSave(next).then((saved) => {
+      if (!saved) setDraft(value);
+    });
   };
 
-  for (const project of projects) {
-    const id = projectNode(project.id);
-    nodes.push({ id, label: project.name, kind: "project", open: open.has(id), faded: !project.available });
-    targets.set(id, { kind: "project", project });
-    addChildren(project, id);
-    for (const page of pages) {
-      if (page.projectId !== project.id) continue;
-      const note = noteNode(page.id);
-      nodes.push({ id: note, label: page.title || "Untitled", kind: "note" });
-      edges.push([id, note]);
-      targets.set(note, { kind: "note", page });
-    }
-  }
-  return { nodes, edges, targets };
+  return (
+    <input
+      className="inspector-name"
+      value={draft}
+      aria-label="Project name"
+      spellCheck={false}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
+        } else if (event.key === "Escape") {
+          skip.current = true;
+          setDraft(value);
+          event.currentTarget.blur();
+        }
+      }}
+    />
+  );
 }
 
 export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
@@ -70,9 +87,43 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
   const [open, setOpen] = useState<Map<string, FileEntry[]>>(new Map());
   const [selected, setSelected] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [show, setShow] = useState<Show>({ files: true, notes: true, tags: true });
+  const [query, setQuery] = useState("");
+  const [focus, setFocus] = useState<FocusTarget | null>(null);
+  const [pageGraph, setPageGraph] = useState<PageGraph>(NO_GRAPH);
 
-  const graph = useMemo(() => build(projects, pages, open), [projects, pages, open]);
+  const graph = useMemo(() => buildGraph(projects, pages, open, pageGraph, show), [projects, pages, open, pageGraph, show]);
   const target = selected ? graph.targets.get(selected) : undefined;
+
+  // Links and tags live in the page documents, so they are read back whenever
+  // the page list changes (and once when the screen opens).
+  const pageKey = useMemo(() => pageSignature(pages), [pages]);
+
+  const applyGraph = useCallback((next: PageGraph) => {
+    // Only a real change replaces the state, so the layout stays put.
+    setPageGraph((current) => (samePageGraph(current, next) ? current : next));
+  }, []);
+  const readGraph = useCallback(
+    () => ipc.pageGraph().then(applyGraph, () => report("The links between your pages couldn't be read.")),
+    [applyGraph, report],
+  );
+
+  useEffect(() => {
+    // The page list is the cheap signal that a note (and so its links and
+    // tags) may have changed.
+    void readGraph();
+  }, [pageKey, readGraph]);
+
+  const loadEntries = useCallback(
+    async (projectId: string, relDir: string): Promise<FileEntry[] | null> => {
+      try {
+        return await ipc.projectEntries(projectId, relDir);
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
 
   const expand = useCallback(
     async (nodeId: string, project: Project, relDir: string) => {
@@ -102,7 +153,7 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
   };
 
   const toggle = (nodeId: string, node: Target) => {
-    if (node.kind === "note") return;
+    if (node.kind === "note" || node.kind === "tag") return;
     if (node.kind === "entry" && !node.entry.isDir) return;
     if (open.has(nodeId)) collapse(nodeId);
     else void expand(nodeId, node.project, node.kind === "entry" ? node.entry.relPath : "");
@@ -115,14 +166,17 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
   };
 
   // Open the first few projects when the screen loads, and any project that
-  // appears later (added by the button or dropped on the window).
-  const seen = useRef<Set<string> | null>(null);
+  // becomes available later (added, dropped on the window, or re-linked).
+  /** The projects seen so far, and whether their folder was there. */
+  const seen = useRef<Map<string, boolean> | null>(null);
   useEffect(() => {
     if (!loaded) return;
     const first = seen.current === null;
-    const known = (seen.current ??= new Set());
-    const fresh = projects.filter((candidate) => candidate.available && !known.has(candidate.id));
-    for (const project of projects) known.add(project.id);
+    const known = (seen.current ??= new Map());
+    const fresh = projects.filter(
+      (candidate) => candidate.available && (first || known.get(candidate.id) !== true),
+    );
+    for (const project of projects) known.set(project.id, project.available);
     const toOpen = first ? fresh.slice(0, AUTO_OPEN) : fresh;
     if (toOpen.length === 0) return;
     void Promise.all(
@@ -141,6 +195,97 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
     );
   }, [loaded, projects]);
 
+  // Follow the disk: re-read every expanded folder, and the project list. Each
+  // update only happens when something actually differs, so an idle graph
+  // keeps its settled layout.
+  const openNow = useRef(open);
+  useEffect(() => {
+    openNow.current = open;
+  }, [open]);
+  const reloadProjects = workspace.reloadProjects;
+  useEffect(() => {
+    let folderTimer: number | undefined;
+    let projectTimer: number | undefined;
+
+    const recheckFolders = async () => {
+      const folders = foldersIn(openNow.current);
+      if (folders.length === 0) return;
+      const results = await Promise.all(
+        folders.map(async (folder) => {
+          const entries = await loadEntries(folder.projectId, folder.relDir);
+          return [folder.nodeId, entries] as const;
+        }),
+      );
+      setOpen((current) => {
+        let changed = false;
+        const next = new Map(current);
+        for (const [nodeId, entries] of results) {
+          if (!entries) {
+            // A folder that can no longer be read closes: showing what it
+            // used to hold would be a lie.
+            if (!next.delete(nodeId)) continue;
+            changed = true;
+            continue;
+          }
+          const before = next.get(nodeId);
+          if (before && sameEntries(before, entries)) continue;
+          next.set(nodeId, entries);
+          changed = true;
+        }
+        return changed ? next : current;
+      });
+    };
+
+    // Every four seconds: the contents of every folder on screen. The links
+    // and tags are read when the page list changes, not on this timer, so the
+    // index is not rebuilt over and over.
+    const recheck = () => void recheckFolders();
+    // The screen is only mounted while it is the visible section, so this
+    // tracks the window's focus and the tab's visibility only.
+    let focused = document.hasFocus();
+    const watching = () => focused && document.visibilityState === "visible";
+    const start = () => {
+      if (folderTimer !== undefined) return;
+      folderTimer = window.setInterval(recheck, FOLDER_POLL_MS);
+      projectTimer = window.setInterval(() => void reloadProjects(), PROJECT_POLL_MS);
+    };
+    const stop = () => {
+      if (folderTimer === undefined) return;
+      window.clearInterval(folderTimer);
+      window.clearInterval(projectTimer);
+      folderTimer = undefined;
+      projectTimer = undefined;
+    };
+    const sync = () => (watching() ? start() : stop());
+    const onFocus = () => {
+      focused = true;
+      // Read once on return, so a change made while away shows at once.
+      recheck();
+      void reloadProjects();
+      sync();
+    };
+    const onBlur = () => {
+      focused = false;
+      sync();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") onFocus();
+      else sync();
+    };
+
+    sync();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [loadEntries, reloadProjects]);
+
   const add = async () => {
     setAdding(true);
     const project = await workspace.addProject();
@@ -155,7 +300,56 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
     await workspace.removeProject(project.id);
   };
 
+  const openInSystem = async (project: Project, relPath: string) => {
+    try {
+      await ipc.projectOpen(project.id, relPath);
+    } catch (error) {
+      report(failOpen(error, project.name));
+    }
+  };
+
+  const rename = async (project: Project, name: string): Promise<boolean> => {
+    try {
+      await ipc.projectRename(project.id, name);
+    } catch {
+      report("The new name couldn't be saved.");
+      return false;
+    }
+    await workspace.reloadProjects();
+    return true;
+  };
+
+  const relink = async (project: Project) => {
+    try {
+      if (!(await ipc.projectRelink(project.id))) return;
+    } catch {
+      report("The folder couldn't be linked to this project.");
+      return;
+    }
+    await workspace.reloadProjects();
+    // The old folder's contents are stale: forget every open node below the
+    // project, then show its new root again if it was open.
+    const root = projectNode(project.id);
+    const wasOpen = open.has(root);
+    collapse(root);
+    if (wasOpen) await expand(root, project, "");
+  };
+
   const notesOf = (project: Project) => pages.filter((page) => page.projectId === project.id);
+
+  const search = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      const id = firstMatch(graph.nodes, query);
+      if (id) {
+        setSelected(id);
+        setFocus({ id, nonce: (focus?.nonce ?? 0) + 1 });
+      }
+    } else if (event.key === "Escape") {
+      setQuery("");
+    }
+  };
+
+  const toggleShow = (key: keyof Show) => setShow((current) => ({ ...current, [key]: !current[key] }));
 
   return (
     <>
@@ -206,7 +400,7 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
           </button>
           <p className="crumbs">
             <span>projects</span>
-            {target && target.kind !== "note" && (
+            {target && target.kind !== "note" && target.kind !== "tag" && (
               <>
                 <span className="crumbs-sep" aria-hidden="true">
                   /
@@ -218,6 +412,37 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
               </>
             )}
           </p>
+
+          <div className="graph-tools">
+            <label className="search-field">
+              <Icon name="search" />
+              <input
+                type="text"
+                value={query}
+                placeholder="Find a node"
+                aria-label="Search the graph"
+                spellCheck={false}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={search}
+              />
+            </label>
+            {(["files", "notes", "tags"] as const).map((key) => (
+              <button
+                key={key}
+                className="toggle"
+                aria-pressed={show[key]}
+                onClick={() => toggleShow(key)}
+                // Tags join notes, so they need notes on screen to mean anything.
+                disabled={key === "tags" && !show.notes}
+                title={
+                  key === "tags" && !show.notes ? "Tags appear with notes" : `Show ${key}`
+                }
+              >
+                {key}
+              </button>
+            ))}
+          </div>
+
           <p className="save">
             {graph.nodes.length} {graph.nodes.length === 1 ? "node" : "nodes"}
           </p>
@@ -238,7 +463,14 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
           </div>
         ) : (
           <div className="graph-wrap">
-            <Graph nodes={graph.nodes} edges={graph.edges} selected={selected} onPick={pick} />
+            <Graph
+              nodes={graph.nodes}
+              edges={graph.edges}
+              selected={selected}
+              query={query}
+              focus={focus}
+              onPick={pick}
+            />
 
             <aside className="inspector" aria-label="Selection" aria-live="polite">
               {!target && (
@@ -248,15 +480,38 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
                     <li>
                       <span className="legend-dot legend-project" /> project
                     </li>
-                    <li>
-                      <span className="legend-dot legend-dir" /> folder
-                    </li>
-                    <li>
-                      <span className="legend-dot legend-file" /> file
-                    </li>
-                    <li>
-                      <span className="legend-dot legend-note" /> your note
-                    </li>
+                    {show.files && (
+                      <>
+                        <li>
+                          <span className="legend-dot legend-dir" /> folder
+                        </li>
+                        <li>
+                          <span className="legend-dot legend-file" /> file
+                        </li>
+                      </>
+                    )}
+                    {show.notes && (
+                      <li>
+                        <span className="legend-dot legend-note" /> note
+                      </li>
+                    )}
+                    {show.tags && show.notes && (
+                      <li>
+                        <span className="legend-dot legend-tag" /> tag
+                      </li>
+                    )}
+                    {show.notes && (
+                      <>
+                        <li>
+                          <span className="legend-line" /> link
+                        </li>
+                        {show.tags && (
+                          <li>
+                            <span className="legend-line legend-line-tag" /> tag edge
+                          </li>
+                        )}
+                      </>
+                    )}
                   </ul>
                   <p className="inspector-text">
                     Click a project or folder to open or close it. Drag to move things, scroll to zoom.
@@ -266,10 +521,26 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
 
               {target?.kind === "project" && (
                 <>
-                  <h3 className="inspector-title">{target.project.name}</h3>
+                  <NameField key={target.project.id} value={target.project.name} onSave={(name) => rename(target.project, name)} />
                   <p className="inspector-path">{target.project.path ?? "No folder on this device"}</p>
-                  {!target.project.available && (
-                    <p className="inspector-text">This folder can't be found right now. Its notes are still here.</p>
+                  {target.project.available ? (
+                    <>
+                      <button className="btn btn-quiet btn-wide" onClick={() => void openInSystem(target.project, "")}>
+                        Open folder
+                      </button>
+                      <button className="btn btn-quiet btn-wide" onClick={() => void relink(target.project)}>
+                        Choose folder again
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="inspector-missing">
+                        This folder can't be found right now, so its files aren't shown. Its notes are still here.
+                      </p>
+                      <button className="btn btn-primary btn-wide" onClick={() => void relink(target.project)}>
+                        Choose folder again
+                      </button>
+                    </>
                   )}
                   <p className="inspector-label">Notes</p>
                   <ul className="inspector-list">
@@ -300,6 +571,12 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
                   <p className="inspector-text">
                     {target.entry.isDir ? "Folder" : "File"} in {target.project.name}
                   </p>
+                  <button
+                    className="btn btn-primary btn-wide"
+                    onClick={() => void openInSystem(target.project, target.entry.relPath)}
+                  >
+                    Open
+                  </button>
                 </>
               )}
 
@@ -310,6 +587,23 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
                   <button className="btn btn-primary btn-wide" onClick={() => workspace.openPage(target.page.id)}>
                     Open in Life
                   </button>
+                </>
+              )}
+
+              {target?.kind === "tag" && (
+                <>
+                  <h3 className="inspector-title">#{target.tag}</h3>
+                  <p className="inspector-label">Pages</p>
+                  <ul className="inspector-list">
+                    {pagesOfTag(pages, pageGraph, target.tag).map((page) => (
+                      <li key={page.id}>
+                        <button className="inspector-link" onClick={() => workspace.openPage(page.id)}>
+                          {page.title || "Untitled"}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="inspector-foot">A tag is written in a note's text, as #name.</p>
                 </>
               )}
             </aside>
