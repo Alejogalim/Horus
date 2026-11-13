@@ -1,0 +1,372 @@
+import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
+import { CommandPalette, type PaletteItem } from "../components/CommandPalette";
+import { HorusMark } from "../components/HorusMark";
+import { Icon } from "../components/Icon";
+import { ShortcutSheet } from "../components/ShortcutSheet";
+import { LifeScreen } from "../features/life/LifeScreen";
+import { ProjectsScreen } from "../features/projects/ProjectsScreen";
+import { ipc, type Page, type Project } from "../lib/ipc";
+import { saveAll } from "../lib/saveRegistry";
+import { currentTheme, setTheme, type Theme } from "../lib/theme";
+import { revealTheme } from "../lib/transition";
+
+export type Section = "life" | "projects";
+
+/** What the sections can read and do. Owned here so both share one copy. */
+export interface Workspace {
+  pages: Page[];
+  projects: Project[];
+  loaded: boolean;
+  selected: string | null;
+  sidebarOpen: boolean;
+  toggleSidebar: () => void;
+  /** Opens a page in Life, from anywhere. */
+  openPage: (pageId: string) => void;
+  newPage: (projectId?: string | null) => Promise<void>;
+  renamePage: (pageId: string, title: string) => void;
+  pinPage: (pageId: string, pinned: boolean) => void;
+  trashPage: (pageId: string) => Promise<void>;
+  reloadPages: () => Promise<void>;
+  addProject: () => Promise<Project | null>;
+  removeProject: (projectId: string) => Promise<void>;
+  /** Shows a short message at the bottom of the window. */
+  report: (message: string) => void;
+}
+
+/** Pinned first, then oldest first: the order the backend lists them in. */
+function sortPages(pages: Page[]): Page[] {
+  return [...pages].sort(
+    (a, b) => Number(b.pinned) - Number(a.pinned) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+}
+
+const TOAST_MS = 6000;
+
+export function Shell() {
+  const [section, setSection] = useState<Section>("life");
+  const [pages, setPages] = useState<Page[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [theme, setThemeState] = useState<Theme>(currentTheme);
+  const [locking, setLocking] = useState(false);
+  const [overlay, setOverlay] = useState<"palette" | "shortcuts" | null>(null);
+  const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
+
+  const report = useCallback((message: string) => setToast({ message, id: Date.now() }), []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const reloadPages = useCallback(async () => {
+    setPages(await ipc.pageList());
+  }, []);
+
+  useEffect(() => {
+    Promise.all([ipc.pageList(), ipc.projectList()])
+      .then(([loadedPages, loadedProjects]) => {
+        setPages(loadedPages);
+        setProjects(loadedProjects);
+      })
+      .catch(() => report("Your vault's contents couldn't be loaded. Lock it and unlock it again."))
+      .finally(() => setLoaded(true));
+  }, [report]);
+
+  const openPage = useCallback((pageId: string) => {
+    setSection("life");
+    setSelected(pageId);
+  }, []);
+
+  const newPage = useCallback(
+    async (projectId: string | null = null) => {
+      try {
+        const page = await ipc.pageCreate("", projectId);
+        setPages((current) => sortPages([...current, page]));
+        openPage(page.id);
+      } catch {
+        report("The page couldn't be created. Try again.");
+      }
+    },
+    [openPage, report],
+  );
+
+  const renamePage = useCallback(
+    (pageId: string, title: string) => {
+      setPages((current) => current.map((page) => (page.id === pageId ? { ...page, title } : page)));
+      ipc.pageRename(pageId, title).catch(() => {
+        report("The new name couldn't be saved.");
+        void reloadPages();
+      });
+    },
+    [reloadPages, report],
+  );
+
+  const pinPage = useCallback(
+    (pageId: string, pinned: boolean) => {
+      setPages((current) =>
+        sortPages(current.map((page) => (page.id === pageId ? { ...page, pinned } : page))),
+      );
+      ipc.pageSetPinned(pageId, pinned).catch(() => {
+        report("The pin couldn't be saved.");
+        void reloadPages();
+      });
+    },
+    [reloadPages, report],
+  );
+
+  const trashPage = useCallback(
+    async (pageId: string) => {
+      try {
+        // An open editor must finish saving before its page goes to the trash.
+        if (pageId === selected) {
+          await saveAll();
+          setSelected(null);
+        }
+        await ipc.pageTrash(pageId);
+        setPages((current) => current.filter((page) => page.id !== pageId));
+      } catch {
+        report("The page couldn't be moved to the trash.");
+      }
+    },
+    [report, selected],
+  );
+
+  const addProject = useCallback(async () => {
+    try {
+      const project = await ipc.projectAdd();
+      if (project) {
+        setProjects((current) =>
+          current.some((existing) => existing.id === project.id) ? current : [...current, project],
+        );
+      }
+      return project;
+    } catch {
+      report("That folder couldn't be added as a project.");
+      return null;
+    }
+  }, [report]);
+
+  const removeProject = useCallback(
+    async (projectId: string) => {
+      try {
+        await ipc.projectRemove(projectId);
+        setProjects((current) => current.filter((project) => project.id !== projectId));
+        await reloadPages();
+      } catch {
+        report("The project couldn't be removed.");
+      }
+    },
+    [reloadPages, report],
+  );
+
+  const toggleSidebar = useCallback(() => setSidebarOpen((open) => !open), []);
+
+  const lock = useCallback(async () => {
+    setLocking(true);
+    try {
+      // Never lock while an edit is unsaved: locking discards the editor.
+      await saveAll();
+    } catch {
+      setLocking(false);
+      report("Your latest changes couldn't be saved, so the vault is still open.");
+      return;
+    }
+    try {
+      await ipc.vaultLock();
+    } catch {
+      setLocking(false);
+      report("The vault couldn't be locked. Try again.");
+      return;
+    }
+    // Reloading discards every decrypted value held in the webview.
+    window.location.reload();
+  }, [report]);
+
+  const applyTheme = useCallback(
+    (origin: { x: number; y: number }) => {
+      const next: Theme = theme === "dark" ? "light" : "dark";
+      revealTheme(next, origin, () => {
+        setTheme(next);
+        setThemeState(next);
+      });
+    },
+    [theme],
+  );
+
+  // The new theme spreads out from the button that was pressed.
+  const switchTheme = (event: MouseEvent<HTMLButtonElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    applyTheme({ x: box.left + box.width / 2, y: box.top + box.height / 2 });
+  };
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && overlay) {
+        setOverlay(null);
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      const actions: Record<string, () => void> = {
+        k: () => setOverlay((current) => (current === "palette" ? null : "palette")),
+        p: () => setOverlay((current) => (current === "palette" ? null : "palette")),
+        "/": () => setOverlay((current) => (current === "shortcuts" ? null : "shortcuts")),
+        n: () => void newPage(),
+        "\\": toggleSidebar,
+        "1": () => setSection("life"),
+        "2": () => setSection("projects"),
+      };
+      const action = event.shiftKey ? (key === "l" ? () => void lock() : undefined) : actions[key];
+      if (!action) return;
+      event.preventDefault();
+      action();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lock, newPage, overlay, toggleSidebar]);
+
+  const paletteItems = useMemo<PaletteItem[]>(() => {
+    const centre = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    const actions: PaletteItem[] = [
+      { id: "new", group: "Actions", label: "New page", keys: "Ctrl N", run: () => void newPage() },
+      { id: "life", group: "Actions", label: "Go to Life", keys: "Ctrl 1", run: () => setSection("life") },
+      {
+        id: "projects",
+        group: "Actions",
+        label: "Go to Projects",
+        keys: "Ctrl 2",
+        run: () => setSection("projects"),
+      },
+      {
+        id: "add-project",
+        group: "Actions",
+        label: "Add a project folder",
+        run: () => {
+          setSection("projects");
+          void addProject();
+        },
+      },
+      {
+        id: "theme",
+        group: "Actions",
+        label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme",
+        run: () => applyTheme(centre),
+      },
+      { id: "sidebar", group: "Actions", label: "Show or hide the side panel", keys: "Ctrl \\", run: toggleSidebar },
+      {
+        id: "shortcuts",
+        group: "Actions",
+        label: "Keyboard shortcuts",
+        keys: "Ctrl /",
+        run: () => setOverlay("shortcuts"),
+      },
+      { id: "lock", group: "Actions", label: "Lock vault", keys: "Ctrl Shift L", run: () => void lock() },
+    ];
+    const recent = [...pages]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map<PaletteItem>((page) => ({
+        id: page.id,
+        group: "Pages",
+        label: page.title || "Untitled",
+        run: () => openPage(page.id),
+      }));
+    return [...recent, ...actions];
+  }, [addProject, applyTheme, lock, newPage, openPage, pages, theme, toggleSidebar]);
+
+  const workspace: Workspace = {
+    pages,
+    projects,
+    loaded,
+    selected,
+    sidebarOpen,
+    toggleSidebar,
+    openPage,
+    newPage,
+    renamePage,
+    pinPage,
+    trashPage,
+    reloadPages,
+    addProject,
+    removeProject,
+    report,
+  };
+
+  const themeLabel = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
+
+  return (
+    <div className="shell" data-sidebar={sidebarOpen ? "open" : "closed"}>
+      <nav className="ribbon" aria-label="Sections">
+        <div className="ribbon-mark">
+          <HorusMark variant="glyph" />
+        </div>
+        <button
+          className="ribbon-btn"
+          aria-current={section === "life" ? "true" : undefined}
+          onClick={() => setSection("life")}
+          title="Life (Ctrl+1)"
+        >
+          <Icon name="life" />
+          <span className="sr-only">Life</span>
+        </button>
+        <button
+          className="ribbon-btn"
+          aria-current={section === "projects" ? "true" : undefined}
+          onClick={() => setSection("projects")}
+          title="Projects (Ctrl+2)"
+        >
+          <Icon name="projects" />
+          <span className="sr-only">Projects</span>
+        </button>
+        <button className="ribbon-btn" disabled title="Organizer (not built yet)">
+          <Icon name="organizer" />
+          <span className="sr-only">Organizer, not built yet</span>
+        </button>
+        <div className="ribbon-spacer" />
+        <button className="ribbon-btn" onClick={() => setOverlay("palette")} title="Search and commands (Ctrl+K)">
+          <Icon name="search" />
+          <span className="sr-only">Search and commands</span>
+        </button>
+        <button className="ribbon-btn" onClick={() => setOverlay("shortcuts")} title="Keyboard shortcuts (Ctrl+/)">
+          <Icon name="keyboard" />
+          <span className="sr-only">Keyboard shortcuts</span>
+        </button>
+        <button className="ribbon-btn" onClick={switchTheme} title={themeLabel}>
+          <Icon name={theme === "dark" ? "sun" : "moon"} />
+          <span className="sr-only">{themeLabel}</span>
+        </button>
+        <button
+          className="ribbon-btn ribbon-lock"
+          onClick={() => void lock()}
+          disabled={locking}
+          title="Lock vault (Ctrl+Shift+L)"
+        >
+          <Icon name="lock" />
+          <span className="sr-only">Lock vault</span>
+        </button>
+      </nav>
+
+      {section === "life" ? <LifeScreen workspace={workspace} /> : <ProjectsScreen workspace={workspace} />}
+
+      {overlay === "palette" && <CommandPalette items={paletteItems} onClose={() => setOverlay(null)} />}
+      {overlay === "shortcuts" && <ShortcutSheet onClose={() => setOverlay(null)} />}
+
+      {toast && (
+        <p key={toast.id} role="alert" className="toast">
+          <Icon name="alert" />
+          {toast.message}
+        </p>
+      )}
+
+      {locking && (
+        <div className="veil" role="status">
+          <HorusMark state="closed" />
+          <p>Locking your vault…</p>
+        </div>
+      )}
+    </div>
+  );
+}

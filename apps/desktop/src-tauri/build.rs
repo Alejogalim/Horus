@@ -11,6 +11,17 @@ const COMMANDS: &[&str] = &[
     "page_load",
     "page_append_update",
     "page_close",
+    "page_rename",
+    "page_set_pinned",
+    "page_trash",
+    "page_restore",
+    "page_purge",
+    "page_trash_list",
+    "project_list",
+    "project_add",
+    "project_remove",
+    "project_entries",
+    "vault_location",
     "app_close_ready",
 ];
 

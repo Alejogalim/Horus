@@ -1,26 +1,15 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MouseEvent,
-} from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import type { Workspace } from "../../app/Shell";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
 import { ipc, type Page } from "../../lib/ipc";
-import { saveAll } from "../../lib/saveRegistry";
-import { currentTheme, setTheme, type Theme } from "../../lib/theme";
-import { revealTheme } from "../../lib/transition";
 import type { SaveState } from "./PageEditor";
 // The editor (Tiptap, ProseMirror, Yjs) is the heaviest part; load it on demand.
 const PageEditor = lazy(() => import("./PageEditor").then((m) => ({ default: m.PageEditor })));
 
-const TITLE_MAX = 200;
-
 const SHORT_DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
+const DAY_MS = 24 * 60 * 60 * 1000;
+const TRASH_DAYS = 30;
 
 const SAVE_LABEL: Record<SaveState, string> = {
   idle: "",
@@ -40,100 +29,61 @@ function EditorSkeleton() {
   );
 }
 
-export function LifeScreen() {
-  const [pages, setPages] = useState<Page[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+function daysLeft(page: Page): string {
+  const left = TRASH_DAYS - Math.floor((Date.now() - (page.deletedAt ?? Date.now())) / DAY_MS);
+  return left <= 1 ? "last day" : `${left} days left`;
+}
+
+export function LifeScreen({ workspace }: { workspace: Workspace }) {
+  const { pages, projects, loaded, selected, sidebarOpen } = workspace;
   const [saveState, setSaveState] = useState<SaveState>("idle");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [theme, setThemeState] = useState<Theme>(currentTheme);
-  const [locking, setLocking] = useState(false);
+  /** The trash, while its view is open. */
+  const [trash, setTrash] = useState<Page[] | null>(null);
 
-  useEffect(() => {
-    ipc
-      .pageList()
-      .then(setPages)
-      .catch(() => setError("Your pages couldn't be loaded. Lock the vault and unlock it again."))
-      .finally(() => setLoaded(true));
-  }, []);
-
-  const select = (id: string) => {
-    if (id === selected) return;
+  // A different page starts with a clean save indicator.
+  const [shown, setShown] = useState(selected);
+  if (shown !== selected) {
+    setShown(selected);
     setSaveState("idle");
-    setSelected(id);
-  };
+  }
 
-  const startDraft = useCallback(() => {
-    setSidebarOpen(true);
-    setDraft((current) => current ?? "");
-  }, []);
-
-  const commitDraft = async () => {
-    if (draft === null) return;
-    const title = draft.trim() || "Untitled";
-    setDraft(null);
+  const openTrash = async () => {
     try {
-      const page = await ipc.pageCreate(title);
-      setPages((current) => [...current, page]);
-      setSaveState("idle");
-      setSelected(page.id);
+      setTrash(await ipc.pageTrashList());
     } catch {
-      setError("The page couldn't be created. Try again.");
+      workspace.report("The trash couldn't be opened.");
     }
   };
 
-  const lock = async () => {
-    setLocking(true);
-    try {
-      // Never lock while an edit is unsaved: locking discards the editor.
-      await saveAll();
-    } catch {
-      setLocking(false);
-      setError("Your latest changes couldn't be saved, so the vault is still open.");
-      return;
-    }
-    try {
-      await ipc.vaultLock();
-    } catch {
-      setLocking(false);
-      setError("The vault couldn't be locked. Try again.");
-      return;
-    }
-    // Reloading discards every decrypted value held in the webview.
-    window.location.reload();
+  const moveToTrash = async (pageId: string) => {
+    await workspace.trashPage(pageId);
+    if (trash) await openTrash();
   };
 
-  // The new theme spreads out from the button that was pressed.
-  const switchTheme = (event: MouseEvent<HTMLButtonElement>) => {
-    const next: Theme = theme === "dark" ? "light" : "dark";
-    const box = event.currentTarget.getBoundingClientRect();
-    revealTheme(next, { x: box.left + box.width / 2, y: box.top + box.height / 2 }, () => {
-      setTheme(next);
-      setThemeState(next);
-    });
+  const restore = async (pageId: string) => {
+    try {
+      await ipc.pageRestore(pageId);
+      await workspace.reloadPages();
+      await openTrash();
+    } catch {
+      workspace.report("The page couldn't be restored.");
+    }
   };
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-      if (event.key === "n") {
-        event.preventDefault();
-        startDraft();
-      } else if (event.key === "\\") {
-        event.preventDefault();
-        setSidebarOpen((open) => !open);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [startDraft]);
+  const purge = async (pageId: string) => {
+    try {
+      await ipc.pagePurge(pageId);
+      await openTrash();
+    } catch {
+      workspace.report("The page couldn't be deleted.");
+    }
+  };
 
   // The selection marker is one element that slides to the selected row.
   const listRef = useRef<HTMLUListElement>(null);
   const pillRef = useRef<HTMLSpanElement>(null);
   const pillPlaced = useRef(false);
+  const order = pages.map((page) => page.id).join();
   useLayoutEffect(() => {
     const pill = pillRef.current;
     const row = listRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
@@ -143,115 +93,135 @@ export function LifeScreen() {
       pillPlaced.current = false;
       return;
     }
-    const item = row.parentElement ?? row;
+    const list = listRef.current;
+    if (!list) return;
+    // Measured from the list itself: offsetTop would be relative to the row's
+    // own animated list item.
+    const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
     // First placement appears in place; later ones slide.
     if (!pillPlaced.current) pill.style.transition = "none";
-    pill.style.transform = `translateY(${item.offsetTop}px)`;
-    pill.style.height = `${item.offsetHeight}px`;
+    pill.style.transform = `translateY(${top}px)`;
+    pill.style.height = `${row.offsetHeight}px`;
     pill.style.opacity = "1";
     if (!pillPlaced.current) {
       void pill.offsetHeight;
       pill.style.transition = "";
       pillPlaced.current = true;
     }
-  }, [selected, pages.length]);
+  }, [selected, order, trash]);
 
   const page = pages.find((candidate) => candidate.id === selected) ?? null;
+  const projectName = (id: string | null) => projects.find((project) => project.id === id)?.name;
+  const firstUnpinned = pages.findIndex((candidate) => !candidate.pinned);
 
   return (
-    <div className="shell" data-sidebar={sidebarOpen ? "open" : "closed"}>
-      <nav className="ribbon" aria-label="Sections">
-        <div className="ribbon-mark">
-          <HorusMark variant="glyph" />
-        </div>
-        <button className="ribbon-btn" aria-current="true" title="Life">
-          <Icon name="life" />
-          <span className="sr-only">Life</span>
-        </button>
-        <button className="ribbon-btn" disabled title="Projects (not built yet)">
-          <Icon name="projects" />
-          <span className="sr-only">Projects, not built yet</span>
-        </button>
-        <button className="ribbon-btn" disabled title="Organizer (not built yet)">
-          <Icon name="organizer" />
-          <span className="sr-only">Organizer, not built yet</span>
-        </button>
-        <div className="ribbon-spacer" />
-        <button
-          className="ribbon-btn"
-          onClick={switchTheme}
-          title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-        >
-          <Icon name={theme === "dark" ? "sun" : "moon"} />
-          <span className="sr-only">
-            {theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-          </span>
-        </button>
-        <button className="ribbon-btn ribbon-lock" onClick={lock} disabled={locking} title="Lock vault">
-          <Icon name="lock" />
-          <span className="sr-only">Lock vault</span>
-        </button>
-      </nav>
-
+    <>
       <aside className="sidebar" aria-label="Pages" inert={!sidebarOpen}>
         <div className="sidebar-inner">
           <header className="sidebar-head">
-            <h2 className="sidebar-title">Life</h2>
-            {loaded && (
-              <span className="sidebar-count">
-                {pages.length}
-              </span>
-            )}
+            <h2 className="sidebar-title">{trash ? "Trash" : "Life"}</h2>
+            {loaded && <span className="sidebar-count">{trash ? trash.length : pages.length}</span>}
           </header>
-          <button className="btn btn-primary btn-wide" onClick={startDraft}>
-            <Icon name="plus" />
-            New page
-          </button>
-          {error && (
-            <p role="alert" className="notice">
-              <Icon name="alert" />
-              {error}
-            </p>
-          )}
-          <ul className="pages" ref={listRef}>
-            <li className="page-pill" aria-hidden="true">
-              <span ref={pillRef} />
-            </li>
-            {pages.map((item) => (
-              <li key={item.id} className="pages-item">
-                <button
-                  onClick={() => select(item.id)}
-                  aria-current={item.id === selected ? "page" : undefined}
-                  className="page-row"
-                >
-                  <span className="page-name">{item.title || "Untitled"}</span>
-                  {item.updatedAt > 0 && (
-                    <span className="page-date">{SHORT_DATE.format(new Date(item.updatedAt))}</span>
-                  )}
+
+          {trash ? (
+            <>
+              <button className="btn btn-quiet btn-wide" onClick={() => setTrash(null)}>
+                Back to pages
+              </button>
+              <p className="sidebar-empty">
+                {trash.length === 0
+                  ? "The trash is empty."
+                  : `Pages here are deleted for good after ${TRASH_DAYS} days.`}
+              </p>
+              <ul className="pages">
+                {trash.map((item) => (
+                  <li key={item.id} className="pages-item">
+                    <div className="page-row page-row-static">
+                      <span className="page-name">{item.title || "Untitled"}</span>
+                      <span className="page-date">{daysLeft(item)}</span>
+                      <span className="row-actions">
+                        <button className="row-btn" title="Restore" onClick={() => void restore(item.id)}>
+                          <Icon name="restore" />
+                          <span className="sr-only">Restore {item.title || "Untitled"}</span>
+                        </button>
+                        <button
+                          className="row-btn row-btn-danger"
+                          title="Delete for good"
+                          onClick={() => void purge(item.id)}
+                        >
+                          <Icon name="close" />
+                          <span className="sr-only">Delete {item.title || "Untitled"} for good</span>
+                        </button>
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <>
+              <button className="btn btn-primary btn-wide" onClick={() => void workspace.newPage()}>
+                <Icon name="plus" />
+                New page
+              </button>
+              <ul className="pages" ref={listRef}>
+                <li className="page-pill" aria-hidden="true">
+                  <span ref={pillRef} />
+                </li>
+                {pages.map((item, index) => (
+                  <li key={item.id} className="pages-item">
+                    {index === 0 && item.pinned && <p className="pages-label">Pinned</p>}
+                    {index === firstUnpinned && firstUnpinned > 0 && <p className="pages-label">Pages</p>}
+                    <div className="page-row-wrap">
+                      <button
+                        onClick={() => workspace.openPage(item.id)}
+                        aria-current={item.id === selected ? "page" : undefined}
+                        className="page-row"
+                      >
+                        <span className="page-name">{item.title || "Untitled"}</span>
+                        {item.projectId ? (
+                          <span className="page-tag">{projectName(item.projectId) ?? "project"}</span>
+                        ) : (
+                          item.updatedAt > 0 && (
+                            <span className="page-date">{SHORT_DATE.format(new Date(item.updatedAt))}</span>
+                          )
+                        )}
+                      </button>
+                      <span className="row-actions">
+                        <button
+                          className="row-btn"
+                          aria-pressed={item.pinned}
+                          title={item.pinned ? "Unpin" : "Pin to the top"}
+                          onClick={() => workspace.pinPage(item.id, !item.pinned)}
+                        >
+                          <Icon name="pin" />
+                          <span className="sr-only">
+                            {item.pinned ? "Unpin" : "Pin"} {item.title || "Untitled"}
+                          </span>
+                        </button>
+                        <button
+                          className="row-btn row-btn-danger"
+                          title="Move to trash"
+                          onClick={() => void moveToTrash(item.id)}
+                        >
+                          <Icon name="trash" />
+                          <span className="sr-only">Move {item.title || "Untitled"} to trash</span>
+                        </button>
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {loaded && pages.length === 0 && (
+                <p className="sidebar-empty">No pages yet. Start one and give it a name.</p>
+              )}
+              <div className="sidebar-foot">
+                <button className="foot-btn" onClick={() => void openTrash()}>
+                  <Icon name="trash" />
+                  Trash
                 </button>
-              </li>
-            ))}
-            {draft !== null && (
-              <li className="pages-item pages-draft">
-                <input
-                  className="draft-input"
-                  autoFocus
-                  value={draft}
-                  maxLength={TITLE_MAX}
-                  placeholder="Name this page"
-                  aria-label="Name of the new page"
-                  onChange={(event) => setDraft(event.target.value)}
-                  onBlur={() => (draft.trim() ? void commitDraft() : setDraft(null))}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") void commitDraft();
-                    if (event.key === "Escape") setDraft(null);
-                  }}
-                />
-              </li>
-            )}
-          </ul>
-          {loaded && pages.length === 0 && draft === null && (
-            <p className="sidebar-empty">No pages yet. Your first one starts with a name.</p>
+              </div>
+            </>
           )}
         </div>
       </aside>
@@ -260,7 +230,7 @@ export function LifeScreen() {
         <header className="topbar">
           <button
             className="icon-btn"
-            onClick={() => setSidebarOpen((open) => !open)}
+            onClick={workspace.toggleSidebar}
             aria-expanded={sidebarOpen}
             title={sidebarOpen ? "Hide pages (Ctrl+\\)" : "Show pages (Ctrl+\\)"}
           >
@@ -287,7 +257,7 @@ export function LifeScreen() {
         <div className="stage-scroll">
           {page ? (
             <Suspense fallback={<EditorSkeleton />}>
-              <PageEditor key={page.id} page={page} onSaveState={setSaveState} />
+              <PageEditor key={page.id} page={page} onSaveState={setSaveState} onRename={workspace.renamePage} />
             </Suspense>
           ) : (
             <div className="blank">
@@ -300,27 +270,26 @@ export function LifeScreen() {
                   ? "Notes, plans, anything you want to keep. It is encrypted before it touches the disk."
                   : "Choose a page from the list, or start a new one."}
               </p>
-              <button className="btn btn-primary" onClick={startDraft}>
+              <button className="btn btn-primary" onClick={() => void workspace.newPage()}>
                 <Icon name="plus" />
                 New page
               </button>
               <p className="blank-keys">
-                <kbd>Ctrl</kbd>
-                <kbd>N</kbd> new page
-                <kbd>Ctrl</kbd>
-                <kbd>\</kbd> hide the list
+                <span className="keys">
+                  <kbd>Ctrl</kbd>
+                  <kbd>K</kbd>
+                </span>
+                find anything
+                <span className="keys">
+                  <kbd>Ctrl</kbd>
+                  <kbd>/</kbd>
+                </span>
+                all shortcuts
               </p>
             </div>
           )}
         </div>
       </main>
-
-      {locking && (
-        <div className="veil" role="status">
-          <HorusMark state="closed" />
-          <p>Locking your vault…</p>
-        </div>
-      )}
-    </div>
+    </>
   );
 }

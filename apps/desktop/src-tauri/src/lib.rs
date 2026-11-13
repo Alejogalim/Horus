@@ -18,6 +18,17 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::page_load,
         commands::page_append_update,
         commands::page_close,
+        commands::page_rename,
+        commands::page_set_pinned,
+        commands::page_trash,
+        commands::page_restore,
+        commands::page_purge,
+        commands::page_trash_list,
+        commands::project_list,
+        commands::project_add,
+        commands::project_remove,
+        commands::project_entries,
+        commands::vault_location,
         commands::app_close_ready,
     ])
 }
@@ -27,6 +38,8 @@ pub fn run() {
     let builder = specta_builder();
 
     let result = tauri::Builder::default()
+        // Used from Rust only (the folder picker); the webview gets no dialog permission.
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(builder.invoke_handler())
         .on_window_event(on_window_event)
         .setup(|app| {

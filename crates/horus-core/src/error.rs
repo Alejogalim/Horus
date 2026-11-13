@@ -26,6 +26,10 @@ pub enum Error {
     InvalidInput(String),
     #[error("page {0} not found")]
     PageNotFound(Uuid),
+    #[error("project {0} not found")]
+    ProjectNotFound(Uuid),
+    #[error("the project folder is not available on this device")]
+    FolderUnavailable,
     #[error("cryptography error: {0}")]
     Crypto(&'static str),
     #[error("document error: {0}")]

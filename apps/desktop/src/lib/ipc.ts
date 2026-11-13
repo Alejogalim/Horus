@@ -3,7 +3,13 @@
  * bindings (bindings.ts, produced by tauri-specta), turns rejections into
  * `IpcCallError`s with a stable `code`, and converts base64 to bytes.
  */
-import { commands, type ErrorCode, type IpcError, type VaultStatus } from "./bindings";
+import {
+  commands,
+  type ErrorCode,
+  type IpcError,
+  type PageDto_Serialize,
+  type VaultStatus,
+} from "./bindings";
 import { base64ToBytes, bytesToBase64 } from "./base64";
 
 export type { ErrorCode, VaultStatus };
@@ -13,6 +19,27 @@ export interface Page {
   title: string;
   createdAt: number;
   updatedAt: number;
+  pinned: boolean;
+  /** Set when the page is a note of a project. */
+  projectId: string | null;
+  /** Set while the page is in the trash. */
+  deletedAt: number | null;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  /** The folder on this device, if one is linked. */
+  path: string | null;
+  /** Whether that folder exists right now. */
+  available: boolean;
+}
+
+export interface FileEntry {
+  name: string;
+  /** Relative to the project folder, `/` separated. */
+  relPath: string;
+  isDir: boolean;
 }
 
 export interface PageState {
@@ -48,19 +75,19 @@ async function call<T>(promise: Promise<T>): Promise<T> {
   }
 }
 
-function toPage(dto: {
-  id: string;
-  title: string;
-  created_at: number | null;
-  updated_at: number | null;
-}): Page {
+function toPage(dto: PageDto_Serialize): Page {
   return {
     id: dto.id,
     title: dto.title,
     createdAt: dto.created_at ?? 0,
     updatedAt: dto.updated_at ?? 0,
+    pinned: dto.pinned,
+    projectId: dto.project_id,
+    deletedAt: dto.deleted_at,
   };
 }
+
+const done = (): undefined => undefined;
 
 export const ipc = {
   vaultStatus: (): Promise<VaultStatus> => call(commands.vaultStatus()),
@@ -70,7 +97,28 @@ export const ipc = {
     call(commands.vaultUnlock(passphrase)).then(() => undefined),
   vaultLock: (): Promise<void> => call(commands.vaultLock()).then(() => undefined),
   pageList: async (): Promise<Page[]> => (await call(commands.pageList())).map(toPage),
-  pageCreate: async (title: string): Promise<Page> => toPage(await call(commands.pageCreate(title))),
+  vaultLocation: (): Promise<string> => call(commands.vaultLocation()),
+  pageCreate: async (title: string, projectId: string | null = null): Promise<Page> =>
+    toPage(await call(commands.pageCreate(title, projectId))),
+  pageRename: (pageId: string, title: string): Promise<void> =>
+    call(commands.pageRename(pageId, title)).then(done),
+  pageSetPinned: (pageId: string, pinned: boolean): Promise<void> =>
+    call(commands.pageSetPinned(pageId, pinned)).then(done),
+  pageTrash: (pageId: string): Promise<void> => call(commands.pageTrash(pageId)).then(done),
+  pageRestore: (pageId: string): Promise<void> => call(commands.pageRestore(pageId)).then(done),
+  pagePurge: (pageId: string): Promise<void> => call(commands.pagePurge(pageId)).then(done),
+  pageTrashList: async (): Promise<Page[]> => (await call(commands.pageTrashList())).map(toPage),
+  projectList: (): Promise<Project[]> => call(commands.projectList()),
+  /** Opens the system folder dialog. Resolves to null if it was cancelled. */
+  projectAdd: (): Promise<Project | null> => call(commands.projectAdd()),
+  projectRemove: (projectId: string): Promise<void> =>
+    call(commands.projectRemove(projectId)).then(done),
+  projectEntries: async (projectId: string, relDir: string): Promise<FileEntry[]> =>
+    (await call(commands.projectEntries(projectId, relDir))).map((entry) => ({
+      name: entry.name,
+      relPath: entry.rel_path,
+      isDir: entry.is_dir,
+    })),
   pageLoad: async (pageId: string): Promise<PageState> => {
     const loaded = await call(commands.pageLoad(pageId));
     return { page: toPage(loaded.page), state: base64ToBytes(loaded.state) };

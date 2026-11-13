@@ -8,7 +8,10 @@ use crate::vault::DatabaseKey;
 use crate::{Error, Result};
 
 /// Numbered, forward-only migrations. Never edit an applied entry; append.
-const MIGRATIONS: &[(u32, &str)] = &[(1, include_str!("migrations/0001_init.sql"))];
+const MIGRATIONS: &[(u32, &str)] = &[
+    (1, include_str!("migrations/0001_init.sql")),
+    (2, include_str!("migrations/0002_organise.sql")),
+];
 
 /// One open, keyed connection. M0 uses a single connection; the writer
 /// thread and read pool from the plan arrive with the first real load.
@@ -117,7 +120,7 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(v, 1);
+            assert_eq!(v, MIGRATIONS.len() as u32);
             let fk: i64 = store
                 .conn()
                 .query_row("PRAGMA foreign_keys", [], |r| r.get(0))

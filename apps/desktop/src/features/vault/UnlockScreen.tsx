@@ -1,4 +1,4 @@
-import { useState, type SubmitEventHandler } from "react";
+import { useEffect, useState, type SubmitEventHandler } from "react";
 import { ParticleField } from "../../components/ParticleField";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
@@ -36,6 +36,11 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const creating = mode === "create";
+  const [location, setLocation] = useState<string | null>(null);
+
+  useEffect(() => {
+    ipc.vaultLocation().then(setLocation, () => undefined);
+  }, []);
 
   const fail = (message: string) =>
     setFailure((previous) => ({ message, attempt: (previous?.attempt ?? 0) + 1 }));
@@ -124,6 +129,11 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
                 : "Unlock vault"}
           </button>
         </form>
+        {location && (
+          <p className="gate-where">
+            {creating ? "Will be stored on this device in" : "Stored on this device in"} <span>{location}</span>
+          </p>
+        )}
       </div>
     </main>
   );

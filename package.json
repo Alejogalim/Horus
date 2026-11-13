@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "pnpm --filter @horus/desktop tauri dev",
     "build": "pnpm --filter @horus/desktop build",
-    "typecheck": "pnpm --filter @horus/desktop typecheck",
-    "lint": "pnpm --filter @horus/desktop lint",
-    "test": "pnpm --filter @horus/desktop test"
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test"
   }
 }

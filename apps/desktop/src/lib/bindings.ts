@@ -13,9 +13,9 @@ export const commands = {
 	 *  an unlock still in flight. The webview reloads itself afterwards.
 	 */
 	vaultLock: () => __TAURI_INVOKE<null>("vault_lock"),
-	pageList: () => __TAURI_INVOKE<PageDto[]>("page_list"),
-	pageCreate: (title: string) => __TAURI_INVOKE<PageDto>("page_create", { title }),
-	pageLoad: (pageId: string) => __TAURI_INVOKE<PageStateDto>("page_load", { pageId }),
+	pageList: () => __TAURI_INVOKE<PageDto_Serialize[]>("page_list"),
+	pageCreate: (title: string, projectId: string | null) => __TAURI_INVOKE<PageDto_Serialize>("page_create", { title, projectId }),
+	pageLoad: (pageId: string) => __TAURI_INVOKE<PageStateDto_Serialize>("page_load", { pageId }),
 	/**  Append one Yjs update (base64) to a page. */
 	pageAppendUpdate: (pageId: string, update: string) => __TAURI_INVOKE<null>("page_append_update", { pageId, update }),
 	/**
@@ -23,6 +23,28 @@ export const commands = {
 	 *  folds the page's pending updates into the compacted state.
 	 */
 	pageClose: (pageId: string) => __TAURI_INVOKE<null>("page_close", { pageId }),
+	pageRename: (pageId: string, title: string) => __TAURI_INVOKE<null>("page_rename", { pageId, title }),
+	pageSetPinned: (pageId: string, pinned: boolean) => __TAURI_INVOKE<null>("page_set_pinned", { pageId, pinned }),
+	/**  Move a page to the trash; it can be restored for 30 days. */
+	pageTrash: (pageId: string) => __TAURI_INVOKE<null>("page_trash", { pageId }),
+	pageRestore: (pageId: string) => __TAURI_INVOKE<null>("page_restore", { pageId }),
+	/**  Remove a trashed page's content for good. */
+	pagePurge: (pageId: string) => __TAURI_INVOKE<null>("page_purge", { pageId }),
+	pageTrashList: () => __TAURI_INVOKE<PageDto_Serialize[]>("page_trash_list"),
+	projectList: () => __TAURI_INVOKE<ProjectDto_Serialize[]>("project_list"),
+	/**
+	 *  Ask the user for a folder with the system's own dialog and add it as a
+	 *  project. The webview never supplies a path, so a compromised page cannot
+	 *  point Horus at an arbitrary folder. Returns `None` if the dialog was
+	 *  cancelled.
+	 */
+	projectAdd: () => __TAURI_INVOKE<ProjectDto_Serialize | null>("project_add"),
+	/**  Remove a project from Horus. Nothing on disk is touched. */
+	projectRemove: (projectId: string) => __TAURI_INVOKE<null>("project_remove", { projectId }),
+	/**  The contents of one folder of a project ("" is the project folder itself). */
+	projectEntries: (projectId: string, relDir: string) => __TAURI_INVOKE<FileEntryDto[]>("project_entries", { projectId, relDir }),
+	/**  Where the vault lives on this device, so the user can see and back it up. */
+	vaultLocation: () => __TAURI_INVOKE<string>("vault_location"),
 	/**
 	 *  The webview's answer to a window close request: `saved` is false if its
 	 *  edits could not be saved, in which case the window stays open.
@@ -35,7 +57,14 @@ export const commands = {
  *  Stable, machine-readable error codes. The UI branches on these strings;
  *  never rename one.
  */
-export type ErrorCode = "locked" | "wrong_passphrase" | "passphrase_too_short" | "vault_exists" | "vault_not_found" | "invalid_input" | "not_found" | "corrupt" | "busy" | "internal";
+export type ErrorCode = "locked" | "wrong_passphrase" | "passphrase_too_short" | "vault_exists" | "vault_not_found" | "invalid_input" | "not_found" | "unavailable" | "corrupt" | "busy" | "internal";
+
+export type FileEntryDto = {
+	name: string,
+	/**  Relative to the project folder, `/` separated. */
+	rel_path: string,
+	is_dir: boolean,
+};
 
 /**  The single error type that crosses the IPC boundary. */
 export type IpcError = {
@@ -43,19 +72,66 @@ export type IpcError = {
 	message: string,
 };
 
-export type PageDto = {
+export type PageDto = PageDto_Serialize | PageDto_Deserialize;
+
+export type PageDto_Deserialize = {
 	id: string,
 	title: string,
 	/**  Unix milliseconds. */
 	created_at: number | null,
 	/**  Unix milliseconds. */
 	updated_at: number | null,
+	pinned: boolean,
+	project_id?: string | null,
+	/**  Unix milliseconds; set while the page is in the trash. */
+	deleted_at?: number | null,
 };
 
-export type PageStateDto = {
-	page: PageDto,
+export type PageDto_Serialize = {
+	id: string,
+	title: string,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	/**  Unix milliseconds. */
+	updated_at: number | null,
+	pinned: boolean,
+	project_id: string | null,
+	/**  Unix milliseconds; set while the page is in the trash. */
+	deleted_at: number | null,
+};
+
+export type PageStateDto = PageStateDto_Serialize | PageStateDto_Deserialize;
+
+export type PageStateDto_Deserialize = {
+	page: PageDto_Deserialize,
 	/**  Full Yjs state, base64 (standard alphabet). */
 	state: string,
+};
+
+export type PageStateDto_Serialize = {
+	page: PageDto_Serialize,
+	/**  Full Yjs state, base64 (standard alphabet). */
+	state: string,
+};
+
+export type ProjectDto = ProjectDto_Serialize | ProjectDto_Deserialize;
+
+export type ProjectDto_Deserialize = {
+	id: string,
+	name: string,
+	/**  The folder on this device, if one is linked. */
+	path?: string | null,
+	/**  Whether that folder exists right now. */
+	available: boolean,
+};
+
+export type ProjectDto_Serialize = {
+	id: string,
+	name: string,
+	/**  The folder on this device, if one is linked. */
+	path: string | null,
+	/**  Whether that folder exists right now. */
+	available: boolean,
 };
 
 export type VaultStatus = "no_vault" | "locked" | "unlocked";
