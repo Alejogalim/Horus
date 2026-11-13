@@ -24,6 +24,19 @@ export interface Page {
   projectId: string | null;
   /** Set while the page is in the trash. */
   deletedAt: number | null;
+  /** The page this one sits inside, if any. */
+  parentId: string | null;
+}
+
+export interface SearchHit {
+  page: Page;
+  /** Text around the match, split into plain and matched pieces. */
+  snippet: { text: string; match: boolean }[];
+}
+
+export interface PageGraph {
+  links: { source: string; target: string }[];
+  tags: { pageId: string; tag: string }[];
 }
 
 export interface Project {
@@ -91,11 +104,29 @@ function toPage(dto: PageDto_Serialize): Page {
     pinned: dto.pinned,
     projectId: dto.project_id,
     deletedAt: dto.deleted_at,
+    parentId: dto.parent_id,
   };
 }
 
 function toBackup(dto: { name: string; created_at: number | null; size_bytes: number | null }): Backup {
   return { name: dto.name, createdAt: dto.created_at ?? 0, sizeBytes: dto.size_bytes ?? 0 };
+}
+
+/** The backend marks matched words with U+0002 … U+0003. */
+function toSnippet(raw: string): SearchHit["snippet"] {
+  const START = String.fromCharCode(2);
+  const END = String.fromCharCode(3);
+  const pieces: SearchHit["snippet"] = [];
+  const plain = (text: string) => {
+    if (text) pieces.push({ text: text.replace(/\s+/g, " "), match: false });
+  };
+  raw.split(START).forEach((part, index) => {
+    if (index === 0) return plain(part);
+    const [match = "", rest = ""] = part.split(END);
+    if (match) pieces.push({ text: match, match: true });
+    plain(rest);
+  });
+  return pieces;
 }
 
 const done = (): undefined => undefined;
@@ -120,8 +151,39 @@ export const ipc = {
   vaultLock: (): Promise<void> => call(commands.vaultLock()).then(() => undefined),
   pageList: async (): Promise<Page[]> => (await call(commands.pageList())).map(toPage),
   vaultLocation: (): Promise<string> => call(commands.vaultLocation()),
-  pageCreate: async (title: string, projectId: string | null = null): Promise<Page> =>
-    toPage(await call(commands.pageCreate(title, projectId))),
+  pageCreate: async (
+    title: string,
+    projectId: string | null = null,
+    parentId: string | null = null,
+  ): Promise<Page> => toPage(await call(commands.pageCreate(title, projectId, parentId))),
+  /** Puts a page inside another one, or at the top level with null. */
+  pageMove: (pageId: string, parentId: string | null): Promise<void> =>
+    call(commands.pageMove(pageId, parentId)).then(done),
+  search: async (query: string): Promise<SearchHit[]> =>
+    (await call(commands.search(query))).map((hit) => ({
+      page: toPage(hit.page),
+      snippet: toSnippet(hit.snippet),
+    })),
+  pageBacklinks: async (pageId: string): Promise<Page[]> =>
+    (await call(commands.pageBacklinks(pageId))).map(toPage),
+  pageGraph: async (): Promise<PageGraph> => {
+    const graph = await call(commands.pageGraph());
+    return {
+      links: graph.links,
+      tags: graph.tags.map((entry) => ({ pageId: entry.page_id, tag: entry.tag })),
+    };
+  },
+  /** Opens a web or mail link in the system browser. */
+  openExternal: (url: string): Promise<void> => call(commands.openExternal(url)).then(done),
+  projectOpen: (projectId: string, relPath: string): Promise<void> =>
+    call(commands.projectOpen(projectId, relPath)).then(done),
+  projectRename: (projectId: string, name: string): Promise<void> =>
+    call(commands.projectRename(projectId, name)).then(done),
+  /** Opens the system folder dialog. Resolves to false if it was cancelled. */
+  projectRelink: (projectId: string): Promise<boolean> => call(commands.projectRelink(projectId)),
+  /** Opens the system save dialog. Resolves to false if it was cancelled. */
+  exportMarkdown: (suggestedName: string, markdown: string): Promise<boolean> =>
+    call(commands.exportMarkdown(suggestedName, markdown)),
   pageRename: (pageId: string, title: string): Promise<void> =>
     call(commands.pageRename(pageId, title)).then(done),
   pageSetPinned: (pageId: string, pinned: boolean): Promise<void> =>

@@ -23,3 +23,16 @@ test("commands are found by label or by other words for them", () => {
   expect(filterCommands("").length).toBeGreaterThan(10);
   expect(filterCommands("zzz")).toEqual([]);
 });
+
+test("table commands are only offered inside a table, and come first there", () => {
+  expect(filterCommands("delete")).toEqual([]);
+  expect(filterCommands("table").map((command) => command.id)).toEqual(["table"]);
+  const inside = filterCommands("", true);
+  expect(inside[0]?.id).toBe("row");
+  expect(inside.some((command) => command.id === "table")).toBe(false);
+  expect(filterCommands("delete", true).map((command) => command.id)).toEqual([
+    "delete-row",
+    "delete-column",
+    "delete-table",
+  ]);
+});

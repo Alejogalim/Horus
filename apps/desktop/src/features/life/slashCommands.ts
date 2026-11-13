@@ -9,6 +9,8 @@ export interface SlashCommand {
   /** What you can type instead of opening the menu. */
   shortcut?: string;
   run: (editor: Editor) => void;
+  /** Only offered while the cursor is inside a table. */
+  inTable?: boolean;
 }
 
 const DATE = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -108,6 +110,69 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     run: (editor) => editor.chain().focus().toggleCallout("warning").run(),
   },
   {
+    id: "image",
+    label: "Image",
+    hint: "A picture from this computer",
+    keywords: "picture photo screenshot",
+    // The editor listens for this and opens the file chooser.
+    run: (editor) => editor.view.dom.dispatchEvent(new CustomEvent("horus:pick-image", { bubbles: true })),
+  },
+  {
+    id: "link",
+    label: "Link to a page",
+    hint: "Or type [[",
+    keywords: "reference mention backlink",
+    shortcut: "[[",
+    run: (editor) => editor.chain().focus().insertContent("[[").run(),
+  },
+  {
+    id: "table",
+    label: "Table",
+    hint: "3 by 3, with a header row",
+    keywords: "grid rows columns",
+    run: (editor) => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+  },
+  {
+    id: "row",
+    label: "Add row",
+    hint: "Below this one",
+    keywords: "table insert",
+    inTable: true,
+    run: (editor) => editor.chain().focus().addRowAfter().run(),
+  },
+  {
+    id: "column",
+    label: "Add column",
+    hint: "To the right",
+    keywords: "table insert",
+    inTable: true,
+    run: (editor) => editor.chain().focus().addColumnAfter().run(),
+  },
+  {
+    id: "delete-row",
+    label: "Delete row",
+    hint: "The row the cursor is in",
+    keywords: "table remove",
+    inTable: true,
+    run: (editor) => editor.chain().focus().deleteRow().run(),
+  },
+  {
+    id: "delete-column",
+    label: "Delete column",
+    hint: "The column the cursor is in",
+    keywords: "table remove",
+    inTable: true,
+    run: (editor) => editor.chain().focus().deleteColumn().run(),
+  },
+  {
+    id: "delete-table",
+    label: "Delete table",
+    hint: "The whole table",
+    keywords: "remove",
+    inTable: true,
+    run: (editor) => editor.chain().focus().deleteTable().run(),
+  },
+  {
     id: "divider",
     label: "Divider",
     hint: "Line across the page",
@@ -131,13 +196,19 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   },
 ];
 
-/** Commands whose label or keywords contain every word of `query`. */
-export function filterCommands(query: string): SlashCommand[] {
+/**
+ * Commands whose label or keywords contain every word of `query`. Inside a
+ * table the table commands come first; outside one they are left out.
+ */
+export function filterCommands(query: string, inTable = false): SlashCommand[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return SLASH_COMMANDS.filter((command) => {
+  const matching = SLASH_COMMANDS.filter((command) => {
+    if (command.inTable && !inTable) return false;
+    if (command.id === "table" && inTable) return false;
     const haystack = `${command.label} ${command.keywords}`.toLowerCase();
     return words.every((word) => haystack.includes(word));
   });
+  return [...matching.filter((command) => command.inTable), ...matching.filter((command) => !command.inTable)];
 }
 
 /** The "/query" being typed right before the cursor, if any. */

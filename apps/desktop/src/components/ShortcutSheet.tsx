@@ -2,11 +2,12 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
   {
     title: "Anywhere",
     rows: [
-      ["Ctrl K", "Find a page or run a command"],
+      ["Ctrl K", "Find a page, search inside pages, run a command"],
       ["Ctrl N", "New page"],
       ["Ctrl 1", "Life"],
       ["Ctrl 2", "Projects"],
       ["Ctrl \\", "Show or hide the side panel"],
+      ["Ctrl Shift E", "Export the open page as Markdown"],
       ["Ctrl Shift L", "Lock the vault"],
       ["Ctrl /", "This list"],
     ],
@@ -15,6 +16,8 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
     title: "Writing",
     rows: [
       ["/", "Open the insert menu"],
+      ["[[", "Link to another page"],
+      ["Ctrl V", "Paste a picture"],
       ["Ctrl B", "Bold"],
       ["Ctrl I", "Italic"],
       ["Ctrl U", "Underline"],
@@ -47,6 +50,7 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
       ["*text*", "Italic"],
       ["`text`", "Inline code"],
       ["==text==", "Highlight"],
+      ["#tag", "Tag the page"],
       ["->", "Arrow →"],
     ],
   },

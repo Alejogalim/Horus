@@ -192,10 +192,12 @@ mod tests {
     fn a_backup_restores_the_vault_as_it_was() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = create(dir.path());
-        ws.create_page("BackupMarkerTitle-51ce", None).unwrap();
+        ws.create_page("BackupMarkerTitle-51ce", None, None)
+            .unwrap();
         let backup = ws.backup(dir.path()).unwrap();
         assert!(backup.size_bytes > 0);
-        ws.create_page("Written after the backup", None).unwrap();
+        ws.create_page("Written after the backup", None, None)
+            .unwrap();
 
         // The backup is encrypted like the vault itself.
         let bytes = fs::read(

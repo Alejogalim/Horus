@@ -120,6 +120,33 @@ pub struct PageDto {
     pub project_id: Option<String>,
     /// Unix milliseconds; set while the page is in the trash.
     pub deleted_at: Option<f64>,
+    /// The page this one sits inside, if any.
+    pub parent_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct SearchHitDto {
+    pub page: PageDto,
+    /// Text around the match. Matched words sit between U+0002 and U+0003.
+    pub snippet: String,
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct PageLinkDto {
+    pub source: String,
+    pub target: String,
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct PageTagDto {
+    pub page_id: String,
+    pub tag: String,
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct PageGraphDto {
+    pub links: Vec<PageLinkDto>,
+    pub tags: Vec<PageTagDto>,
 }
 
 #[derive(Debug, Serialize, Type)]
@@ -179,6 +206,7 @@ impl From<PageSummary> for PageDto {
             pinned: p.pinned,
             project_id: p.project_id.map(|id| id.to_string()),
             deleted_at: p.deleted_at.map(|ms| ms as f64),
+            parent_id: p.parent_id.map(|id| id.to_string()),
         }
     }
 }
@@ -427,10 +455,244 @@ pub async fn page_create(
     state: State<'_, AppState>,
     title: String,
     project_id: Option<String>,
+    parent_id: Option<String>,
 ) -> IpcResult<PageDto> {
     state.with_workspace(|_| Ok(()))?;
     let project = project_id.as_deref().map(parse_project_id).transpose()?;
-    state.with_workspace(|ws| Ok(ws.create_page(&title, project)?.into()))
+    let parent = parent_id.as_deref().map(parse_page_id).transpose()?;
+    state.with_workspace(|ws| Ok(ws.create_page(&title, project, parent)?.into()))
+}
+
+/// Put a page inside another page, or at the top level when `parent_id` is null.
+#[tauri::command]
+#[specta::specta]
+pub async fn page_move(
+    state: State<'_, AppState>,
+    page_id: String,
+    parent_id: Option<String>,
+) -> IpcResult<()> {
+    state.with_workspace(|_| Ok(()))?;
+    let parent = parent_id.as_deref().map(parse_page_id).transpose()?;
+    state.with_page(&page_id, |ws, id| ws.move_page(id, parent))
+}
+
+/// Full-text search over page titles and content.
+#[tauri::command]
+#[specta::specta]
+pub async fn search(state: State<'_, AppState>, query: String) -> IpcResult<Vec<SearchHitDto>> {
+    state.with_workspace(|ws| {
+        Ok(ws
+            .search(&query)?
+            .into_iter()
+            .map(|hit| SearchHitDto {
+                page: hit.page.into(),
+                snippet: hit.snippet,
+            })
+            .collect())
+    })
+}
+
+/// Pages that link to this one.
+#[tauri::command]
+#[specta::specta]
+pub async fn page_backlinks(
+    state: State<'_, AppState>,
+    page_id: String,
+) -> IpcResult<Vec<PageDto>> {
+    state.with_page(&page_id, |ws, id| {
+        Ok(ws.backlinks(id)?.into_iter().map(PageDto::from).collect())
+    })
+}
+
+/// Links between pages and their tags, for the graph.
+#[tauri::command]
+#[specta::specta]
+pub async fn page_graph(state: State<'_, AppState>) -> IpcResult<PageGraphDto> {
+    state.with_workspace(|ws| {
+        let graph = ws.page_graph()?;
+        Ok(PageGraphDto {
+            links: graph
+                .links
+                .into_iter()
+                .map(|(source, target)| PageLinkDto {
+                    source: source.to_string(),
+                    target: target.to_string(),
+                })
+                .collect(),
+            tags: graph
+                .tags
+                .into_iter()
+                .map(|(page, tag)| PageTagDto {
+                    page_id: page.to_string(),
+                    tag,
+                })
+                .collect(),
+        })
+    })
+}
+
+const MAX_URL_CHARS: usize = 2048;
+const MAX_EXPORT_BYTES: usize = 20 * 1024 * 1024;
+
+/// Hand a path or URL to the system's default program for it.
+fn open_with_system(target: &std::ffi::OsStr) -> IpcResult<()> {
+    #[cfg(target_os = "linux")]
+    let mut command = std::process::Command::new("xdg-open");
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        // Not `cmd /C start`: that would let the target be parsed as a command.
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    };
+    let mut child = command
+        .arg(target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| IpcError::new(ErrorCode::Unavailable, "no program could open that"))?;
+    // Reap the helper when it exits, without blocking the command.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// Whether `url` is a web or mail address that is safe to pass to the system.
+fn is_external_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let scheme_ok = ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme) && url.len() > scheme.len());
+    scheme_ok && url.len() <= MAX_URL_CHARS && !url.chars().any(char::is_control)
+}
+
+/// Open a web link from a note in the system browser. Only http, https and
+/// mailto addresses are accepted, so a note cannot launch a local file.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_external(state: State<'_, AppState>, url: String) -> IpcResult<()> {
+    state.with_workspace(|_| Ok(()))?;
+    if !is_external_url(&url) {
+        return Err(IpcError::new(
+            ErrorCode::InvalidInput,
+            "only web and mail links can be opened",
+        ));
+    }
+    open_with_system(std::ffi::OsStr::new(&url))
+}
+
+/// Open a file or folder of a project with the system's default program.
+#[tauri::command]
+#[specta::specta]
+pub async fn project_open(
+    state: State<'_, AppState>,
+    project_id: String,
+    rel_path: String,
+) -> IpcResult<()> {
+    state.with_workspace(|_| Ok(()))?;
+    let id = parse_project_id(&project_id)?;
+    let path = state.with_workspace(|ws| ws.project_path(id, &rel_path))?;
+    open_with_system(path.as_os_str())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn project_rename(
+    state: State<'_, AppState>,
+    project_id: String,
+    name: String,
+) -> IpcResult<()> {
+    state.with_workspace(|_| Ok(()))?;
+    let id = parse_project_id(&project_id)?;
+    state.with_workspace(|ws| ws.rename_project(id, &name))
+}
+
+/// Choose the project's folder again with the system dialog (it was moved or
+/// renamed on disk). Returns false if the dialog was cancelled.
+#[tauri::command]
+#[specta::specta]
+pub async fn project_relink(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    project_id: String,
+) -> IpcResult<bool> {
+    state.with_workspace(|_| Ok(()))?;
+    let id = parse_project_id(&project_id)?;
+    let Some(folder) = pick_folder(app).await? else {
+        return Ok(false);
+    };
+    state.with_workspace(|ws| ws.relink_project(id, &folder))?;
+    Ok(true)
+}
+
+/// Save a page as a Markdown file where the user chooses, with the system's
+/// save dialog. The file is a plain, unencrypted copy: that is the point of
+/// exporting. Returns false if the dialog was cancelled.
+#[tauri::command]
+#[specta::specta]
+pub async fn export_markdown(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    suggested_name: String,
+    markdown: String,
+) -> IpcResult<bool> {
+    state.with_workspace(|_| Ok(()))?;
+    if markdown.len() > MAX_EXPORT_BYTES {
+        return Err(IpcError::new(
+            ErrorCode::InvalidInput,
+            "the page is too large to export",
+        ));
+    }
+    let name = export_file_name(&suggested_name);
+    let chosen = tauri::async_runtime::spawn_blocking(move || -> Option<PathBuf> {
+        // Debug builds can skip the dialog, so the flow can be tested unattended.
+        #[cfg(debug_assertions)]
+        if let Some(dir) = std::env::var_os("HORUS_SAVE_DIR") {
+            return Some(PathBuf::from(dir).join(&name));
+        }
+        app.dialog()
+            .file()
+            .set_title("Export page as Markdown")
+            .set_file_name(&name)
+            .add_filter("Markdown", &["md"])
+            .blocking_save_file()
+            .and_then(|file| file.into_path().ok())
+    })
+    .await
+    .map_err(|_| IpcError::internal())?;
+    let Some(path) = chosen else {
+        return Ok(false);
+    };
+    std::fs::write(&path, markdown).map_err(|_| {
+        IpcError::new(
+            ErrorCode::Unavailable,
+            "the file could not be written there",
+        )
+    })?;
+    Ok(true)
+}
+
+/// A safe file name for an export: no path separators or control characters.
+fn export_file_name(title: &str) -> String {
+    let cleaned: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:*?\"<>|".contains(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    // No leading dots either: the file should not come out hidden.
+    let stem = cleaned.trim_matches(|c| c == '.' || c == ' ');
+    let stem: String = stem.chars().take(80).collect();
+    format!("{}.md", if stem.is_empty() { "Untitled" } else { &stem })
 }
 
 #[tauri::command]
@@ -632,6 +894,43 @@ mod tests {
             vault_status_of(&state).unwrap(),
             VaultStatus::NoVault
         ));
+    }
+
+    #[test]
+    fn only_web_and_mail_links_are_opened() {
+        for ok in [
+            "https://example.com/a?b=1#c",
+            "http://x.y",
+            "mailto:a@b.se",
+            "HTTPS://EXAMPLE.COM",
+        ] {
+            assert!(is_external_url(ok), "{ok}");
+        }
+        for bad in [
+            "file:///etc/passwd",
+            "/etc/passwd",
+            "javascript:alert(1)",
+            "-flag",
+            "https://",
+            "https://a\nb",
+            "smb://server/share",
+            " https://example.com",
+        ] {
+            assert!(!is_external_url(bad), "{bad}");
+        }
+        assert!(!is_external_url(&format!(
+            "https://{}",
+            "a".repeat(MAX_URL_CHARS)
+        )));
+    }
+
+    #[test]
+    fn export_names_cannot_leave_the_chosen_folder() {
+        assert_eq!(export_file_name("Chemistry IA"), "Chemistry IA.md");
+        assert_eq!(export_file_name("../../etc/passwd"), "etc passwd.md");
+        assert_eq!(export_file_name("a/b\\c:d"), "a b c d.md");
+        assert_eq!(export_file_name("  ..  "), "Untitled.md");
+        assert_eq!(export_file_name(""), "Untitled.md");
     }
 
     #[test]

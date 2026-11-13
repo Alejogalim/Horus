@@ -36,6 +36,15 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::backup_list,
         commands::backup_now,
         commands::backup_restore,
+        commands::page_move,
+        commands::search,
+        commands::page_backlinks,
+        commands::page_graph,
+        commands::open_external,
+        commands::project_open,
+        commands::project_rename,
+        commands::project_relink,
+        commands::export_markdown,
         commands::app_close_ready,
     ])
 }

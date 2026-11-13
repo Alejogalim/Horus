@@ -8,6 +8,8 @@ import { ProjectsScreen } from "../features/projects/ProjectsScreen";
 import { VaultPanel } from "../features/vault/VaultPanel";
 import { autoLockMinutes, shouldLock } from "../lib/autoLock";
 import { ipc, type Page, type Project } from "../lib/ipc";
+import { EXPORT_PAGE, OPEN_PAGE, setPageTitles } from "../lib/pageTitles";
+import { withDescendants } from "../lib/pageTree";
 import { CLOSE_BLOCKED, saveAll } from "../lib/saveRegistry";
 import { currentTheme, setTheme, type Theme } from "../lib/theme";
 import { revealTheme } from "../lib/transition";
@@ -24,7 +26,9 @@ export interface Workspace {
   toggleSidebar: () => void;
   /** Opens a page in Life, from anywhere. */
   openPage: (pageId: string) => void;
-  newPage: (projectId?: string | null) => Promise<void>;
+  newPage: (projectId?: string | null, parentId?: string | null) => Promise<void>;
+  /** Opens the picker for choosing which page this one goes inside. */
+  chooseParent: (pageId: string) => void;
   renamePage: (pageId: string, title: string) => void;
   pinPage: (pageId: string, pinned: boolean) => void;
   trashPage: (pageId: string) => Promise<void>;
@@ -55,6 +59,8 @@ export function Shell() {
   const [locking, setLocking] = useState(false);
   const [overlay, setOverlay] = useState<"palette" | "shortcuts" | "vault" | "close-blocked" | null>(null);
   const [dragging, setDragging] = useState(false);
+  /** The page being moved, while the "move inside" picker is open. */
+  const [moving, setMoving] = useState<string | null>(null);
   const [lockAfter, setLockAfter] = useState(autoLockMinutes);
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
 
@@ -86,9 +92,9 @@ export function Shell() {
   }, []);
 
   const newPage = useCallback(
-    async (projectId: string | null = null) => {
+    async (projectId: string | null = null, parentId: string | null = null) => {
       try {
-        const page = await ipc.pageCreate("", projectId);
+        const page = await ipc.pageCreate("", projectId, parentId);
         setPages((current) => sortPages([...current, page]));
         openPage(page.id);
       } catch {
@@ -130,14 +136,39 @@ export function Shell() {
           await saveAll();
           setSelected(null);
         }
+        // Subpages go to the trash with their parent.
+        const gone = withDescendants(pages, pageId);
+        if (selected && gone.has(selected)) {
+          await saveAll();
+          setSelected(null);
+        }
         await ipc.pageTrash(pageId);
-        setPages((current) => current.filter((page) => page.id !== pageId));
+        setPages((current) => current.filter((page) => !gone.has(page.id)));
       } catch {
         report("The page couldn't be moved to the trash.");
       }
     },
-    [report, selected],
+    [pages, report, selected],
   );
+
+  const movePage = useCallback(
+    (pageId: string, parentId: string | null) => {
+      setPages((current) => current.map((page) => (page.id === pageId ? { ...page, parentId } : page)));
+      ipc.pageMove(pageId, parentId).catch(() => {
+        report("The page couldn't be moved.");
+        void reloadPages();
+      });
+    },
+    [reloadPages, report],
+  );
+
+  // Page links inside the editor read titles from here and ask to open pages.
+  useEffect(() => setPageTitles(pages), [pages]);
+  useEffect(() => {
+    const onOpen = (event: Event) => openPage((event as CustomEvent<string>).detail);
+    window.addEventListener(OPEN_PAGE, onOpen);
+    return () => window.removeEventListener(OPEN_PAGE, onOpen);
+  }, [openPage]);
 
   const addProject = useCallback(async () => {
     try {
@@ -255,8 +286,9 @@ export function Shell() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && overlay) {
+      if (event.key === "Escape" && (overlay || moving)) {
         setOverlay(null);
+        setMoving(null);
         return;
       }
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
@@ -270,14 +302,18 @@ export function Shell() {
         "1": () => setSection("life"),
         "2": () => setSection("projects"),
       };
-      const action = event.shiftKey ? (key === "l" ? () => void lock() : undefined) : actions[key];
+      const shifted: Record<string, () => void> = {
+        l: () => void lock(),
+        e: () => window.dispatchEvent(new Event(EXPORT_PAGE)),
+      };
+      const action = event.shiftKey ? shifted[key] : actions[key];
       if (!action) return;
       event.preventDefault();
       action();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [lock, newPage, overlay, toggleSidebar]);
+  }, [lock, moving, newPage, overlay, toggleSidebar]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const centre = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
@@ -306,6 +342,24 @@ export function Shell() {
         label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme",
         run: () => applyTheme(centre),
       },
+      ...(section === "life" && selected
+        ? [
+            {
+              id: "export",
+              group: "Actions",
+              label: "Export this page as Markdown",
+              keys: "Ctrl Shift E",
+              run: () => window.dispatchEvent(new Event(EXPORT_PAGE)),
+            },
+            {
+              id: "subpage",
+              group: "Actions",
+              label: "New page inside this one",
+              run: () => void newPage(null, selected),
+            },
+            { id: "move", group: "Actions", label: "Move this page inside another", run: () => setMoving(selected) },
+          ]
+        : []),
       { id: "sidebar", group: "Actions", label: "Show or hide the side panel", keys: "Ctrl \\", run: toggleSidebar },
       {
         id: "shortcuts",
@@ -331,7 +385,23 @@ export function Shell() {
         run: () => openPage(page.id),
       }));
     return [...recent, ...actions];
-  }, [addProject, applyTheme, lock, newPage, openPage, pages, theme, toggleSidebar]);
+  }, [addProject, applyTheme, lock, newPage, openPage, pages, section, selected, theme, toggleSidebar]);
+
+  const moveItems = useMemo<PaletteItem[]>(() => {
+    if (!moving) return [];
+    const blocked = withDescendants(pages, moving);
+    return [
+      { id: "top", group: "Move to", label: "Top level (not inside any page)", run: () => movePage(moving, null) },
+      ...pages
+        .filter((page) => !blocked.has(page.id))
+        .map<PaletteItem>((page) => ({
+          id: page.id,
+          group: "Inside",
+          label: page.title || "Untitled",
+          run: () => movePage(moving, page.id),
+        })),
+    ];
+  }, [movePage, moving, pages]);
 
   const workspace: Workspace = {
     pages,
@@ -342,6 +412,7 @@ export function Shell() {
     toggleSidebar,
     openPage,
     newPage,
+    chooseParent: setMoving,
     renamePage,
     pinPage,
     trashPage,
@@ -411,7 +482,22 @@ export function Shell() {
 
       {section === "life" ? <LifeScreen workspace={workspace} /> : <ProjectsScreen workspace={workspace} />}
 
-      {overlay === "palette" && <CommandPalette items={paletteItems} onClose={() => setOverlay(null)} />}
+      {overlay === "palette" && (
+        <CommandPalette
+          items={paletteItems}
+          onClose={() => setOverlay(null)}
+          search={ipc.search}
+          onOpenPage={openPage}
+        />
+      )}
+      {moving && (
+        <CommandPalette
+          items={moveItems}
+          onClose={() => setMoving(null)}
+          showAll
+          placeholder={`Move “${pages.find((page) => page.id === moving)?.title || "Untitled"}” inside…`}
+        />
+      )}
       {overlay === "shortcuts" && <ShortcutSheet onClose={() => setOverlay(null)} />}
       {overlay === "vault" && <VaultPanel onClose={() => setOverlay(null)} onAutoLockChange={setLockAfter} />}
       {overlay === "close-blocked" && (

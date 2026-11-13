@@ -1729,6 +1729,158 @@ button.backup-row:hover {
   font-weight: 550;
 }
 
+
+/* ---------- Life: page tree, links, images, tables ---------- */
+
+.page-row-wrap[data-tree] {
+  display: flex;
+  align-items: center;
+}
+.page-row-wrap[data-tree] .page-row {
+  flex: 1;
+  min-width: 0;
+  padding-left: 0.3rem;
+}
+.twisty {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.15rem;
+  height: 1.4rem;
+  color: var(--faint);
+  font-size: 0.7rem;
+}
+button.twisty {
+  cursor: pointer;
+  transition: color 0.15s;
+}
+button.twisty:hover {
+  color: var(--text);
+}
+.twisty .icon {
+  transition: rotate 0.2s var(--ease);
+}
+.twisty[aria-expanded="true"] .icon {
+  rotate: 90deg;
+}
+.page-row[data-pinned] .page-name::after {
+  content: "";
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin-left: 0.45rem;
+  border-radius: 50%;
+  background: var(--red);
+  vertical-align: middle;
+}
+.crumbs-up {
+  white-space: nowrap;
+}
+
+.page-link {
+  padding: 0.05em 0.3em;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  color: var(--text);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.editor a.page-link {
+  color: var(--text);
+  text-decoration: none;
+}
+.page-link::before {
+  content: "↗ ";
+  color: var(--red);
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+}
+.page-link:hover {
+  background: color-mix(in srgb, var(--red) 24%, transparent);
+}
+.page-link[data-missing] {
+  background: none;
+  color: var(--faint);
+  text-decoration: line-through;
+  cursor: default;
+}
+.editor a:not(.page-link) {
+  cursor: pointer;
+}
+.backlinks {
+  margin-top: 4rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+.backlinks-label {
+  margin-bottom: 0.6rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.backlinks ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.editor .doc-image {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.editor .doc-image.ProseMirror-selectednode {
+  outline: 1.5px solid var(--red);
+  outline-offset: 2px;
+}
+.editor table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.editor th,
+.editor td {
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--line);
+  vertical-align: top;
+  text-align: left;
+}
+.editor th {
+  background: var(--panel);
+  font-weight: 600;
+}
+.editor .selectedCell {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+.bubble-input {
+  width: 17rem;
+  padding: 0.3rem 0.5rem;
+  background: none;
+  color: var(--text);
+  font-size: 0.9rem;
+}
+.bubble-input:focus {
+  outline: none;
+}
+.palette-snippet {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: 0.84rem;
+}
+.palette-snippet mark {
+  background: none;
+  color: var(--red);
+}
+
 /* ---------- Motion ---------- */
 
 @keyframes draw {

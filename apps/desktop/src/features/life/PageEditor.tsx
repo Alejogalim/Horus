@@ -6,12 +6,25 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Collaboration from "@tiptap/extension-collaboration";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { TableKit } from "@tiptap/extension-table";
 import { Placeholder } from "@tiptap/extensions";
 import { Icon } from "../../components/Icon";
 import { ipc, type Page } from "../../lib/ipc";
 import { registerSaver } from "../../lib/saveRegistry";
 import { createUpdateBatcher } from "../../lib/updateBatcher";
-import { BlockKeys, Callout, Highlight, SmartText } from "./extensions";
+import { toMarkdown, type DocNode } from "../../lib/markdown";
+import { allPageTitles, EXPORT_PAGE, pageTitle, requestOpenPage } from "../../lib/pageTitles";
+import {
+  BlockKeys,
+  Callout,
+  Highlight,
+  Image,
+  normalizeUrl,
+  PageLink,
+  pageLinkQuery,
+  readImage,
+  SmartText,
+} from "./extensions";
 import { filterCommands, slashQuery, type SlashCommand } from "./slashCommands";
 
 const SAVE_DELAY_MS = 400;
@@ -26,6 +39,10 @@ interface Props {
   onSaveState: (state: SaveState) => void;
   /** Called with the new title when the person renames the page. */
   onRename: (pageId: string, title: string) => void;
+  /** Shows a short message to the person. Must be stable too. */
+  onReport: (message: string) => void;
+  /** Changes when pages are added or removed, so "Linked from" is re-read. */
+  pageCount: number;
 }
 
 const TITLE_MAX = 200;
@@ -43,11 +60,12 @@ const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
 });
 
-export const PageEditor = memo(function PageEditor({ page, onSaveState, onRename }: Props) {
+export const PageEditor = memo(function PageEditor({ page, onSaveState, onRename, onReport, pageCount }: Props) {
   const pageId = page.id;
   const [loaded, setLoaded] = useState<Y.Doc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [words, setWords] = useState<number | null>(null);
+  const [backlinks, setBacklinks] = useState<Page[]>([]);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const editorRef = useRef<Editor | null>(null);
 
@@ -57,6 +75,37 @@ export const PageEditor = memo(function PageEditor({ page, onSaveState, onRename
     // Only when the page opens, not on every rename.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    ipc.pageBacklinks(pageId).then(
+      (pages) => {
+        if (!cancelled) setBacklinks(pages);
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [pageId, pageCount]);
+
+  // "Export as Markdown" from the command palette or its shortcut.
+  const titleNow = page.title;
+  useEffect(() => {
+    const onExport = () => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      const markdown = toMarkdown(titleNow, editor.getJSON() as DocNode, pageTitle);
+      ipc.exportMarkdown(titleNow || "Untitled", markdown).then(
+        (saved) => {
+          if (saved) onReport("Exported. The file is a plain, unencrypted copy of this page.");
+        },
+        () => onReport("The page couldn't be exported there."),
+      );
+    };
+    window.addEventListener(EXPORT_PAGE, onExport);
+    return () => window.removeEventListener(EXPORT_PAGE, onExport);
+  }, [titleNow, onReport]);
 
   const commitTitle = () => {
     const element = titleRef.current;
@@ -183,13 +232,27 @@ export const PageEditor = memo(function PageEditor({ page, onSaveState, onRename
         </p>
       )}
       {loaded ? (
-        <Surface doc={loaded} editorRef={editorRef} onWords={setWords} />
+        <Surface doc={loaded} pageId={pageId} editorRef={editorRef} onWords={setWords} onReport={onReport} />
       ) : (
         <div className="skeleton" role="status" aria-label="Opening page">
           <span />
           <span />
           <span />
         </div>
+      )}
+      {backlinks.length > 0 && (
+        <footer className="backlinks">
+          <p className="backlinks-label">Linked from</p>
+          <ul>
+            {backlinks.map((source) => (
+              <li key={source.id}>
+                <button className="page-link" onClick={() => requestOpenPage(source.id)}>
+                  {source.title || "Untitled"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </footer>
       )}
     </article>
   );
@@ -224,23 +287,45 @@ function countWords(editor: Editor): number {
   return text.split(/\s+/).filter(Boolean).length;
 }
 
+const MAX_LINK_CHOICES = 8;
+
 function Surface({
   doc,
+  pageId,
   editorRef,
   onWords,
+  onReport,
 }: {
   doc: Y.Doc;
+  pageId: string;
   editorRef: RefObject<Editor | null>;
   onWords: (words: number) => void;
+  onReport: (message: string) => void;
 }) {
+  /** The "[[" menu: same shape as the slash menu, `from` is the first bracket. */
+  const [linkMenu, setLinkMenu] = useState<SlashState | null>(null);
+  const [inTable, setInTable] = useState(false);
+  /** The address being typed in the selection bar, while adding a web link. */
+  const [linkDraft, setLinkDraft] = useState<string | null>(null);
+  const linkEditing = useRef(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [slash, setSlash] = useState<SlashState | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const [bubble, setBubble] = useState<Floating | null>(null);
   /** Position of a "/" whose menu was closed with Escape. */
   const dismissed = useRef<number | null>(null);
 
-  const items = slash ? filterCommands(slash.query) : [];
-  const active = Math.min(slashIndex, Math.max(items.length - 1, 0));
+  const items = slash ? filterCommands(slash.query, inTable) : [];
+  const pageChoices = linkMenu
+    ? allPageTitles()
+        .filter(
+          (candidate) =>
+            candidate.id !== pageId && candidate.title.toLowerCase().includes(linkMenu.query.toLowerCase()),
+        )
+        .slice(0, MAX_LINK_CHOICES)
+    : [];
+  const menuLength = slash ? items.length : pageChoices.length;
+  const active = Math.min(slashIndex, Math.max(menuLength - 1, 0));
 
   // Works out, from the cursor, whether the slash menu or the selection bar
   // should be showing and where.
@@ -250,6 +335,8 @@ function Surface({
     const { $from, from, to, empty } = selection;
 
     let next: SlashState | null = null;
+    let nextLink: SlashState | null = null;
+    setInTable(editor.isActive("table"));
     if (empty && $from.parent.isTextblock && $from.parent.type.name !== "codeBlock") {
       const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
       const query = slashQuery(before);
@@ -261,12 +348,26 @@ function Surface({
           next = { from: start, query, left: box.left, top: above ? box.top : box.bottom, above };
         }
       } else {
-        dismissed.current = null;
+        const linkQuery = pageLinkQuery(before);
+        if (linkQuery !== null) {
+          const start = from - linkQuery.length - 2;
+          if (dismissed.current !== start) {
+            const box = view.coordsAtPos(start);
+            const above = box.bottom + SLASH_MENU_HEIGHT > window.innerHeight;
+            nextLink = { from: start, query: linkQuery, left: box.left, top: above ? box.top : box.bottom, above };
+          }
+        } else {
+          dismissed.current = null;
+        }
       }
     }
     setSlash((previous) => {
       if (previous?.query !== next?.query) setSlashIndex(0);
       return next;
+    });
+    setLinkMenu((previous) => {
+      if (previous?.query !== nextLink?.query) setSlashIndex(0);
+      return nextLink;
     });
 
     if (!empty && selection instanceof TextSelection && view.hasFocus()) {
@@ -284,6 +385,28 @@ function Surface({
     setSlash(null);
   };
 
+  const choosePage = (editor: Editor, target: { id: string; title: string }, state: SlashState) => {
+    editor
+      .chain()
+      .focus()
+      .deleteRange({ from: state.from, to: editor.state.selection.from })
+      .insertContent([
+        { type: "pageLink", attrs: { pageId: target.id, label: target.title } },
+        { type: "text", text: " " },
+      ])
+      .run();
+    setLinkMenu(null);
+  };
+
+  const addImages = (editor: Editor, files: File[]) => {
+    for (const file of files) {
+      readImage(file).then(
+        (src) => editor.chain().focus().insertImage(src, file.name).run(),
+        (error: Error) => onReport(error.message),
+      );
+    }
+  };
+
   // The key handler is created once by Tiptap, so it reads the latest menu
   // state through a ref.
   const menuKeys = useRef<(event: globalThis.KeyboardEvent) => boolean>(() => false);
@@ -292,7 +415,7 @@ function Surface({
     extensions: [
       // Collaboration brings its own undo manager. Links are never followed
       // inside the app window: a click must not navigate the webview away.
-      StarterKit.configure({ undoRedo: false, link: { openOnClick: false } }),
+      StarterKit.configure({ undoRedo: false, link: { openOnClick: false, defaultProtocol: "https" } }),
       Collaboration.configure({ document: doc }),
       TaskList,
       TaskItem.configure({ nested: true }),
@@ -304,10 +427,30 @@ function Surface({
       Callout,
       BlockKeys,
       SmartText,
+      PageLink,
+      Image,
+      TableKit.configure({ table: { resizable: false } }),
     ],
     // The production CSP forbids inline styles; editor CSS lives in index.css.
     injectCSS: false,
-    editorProps: { handleKeyDown: (_view, event) => menuKeys.current(event) },
+    editorProps: {
+      handleKeyDown: (_view, event) => menuKeys.current(event),
+      // A click on a web link opens it in the system browser, never in this window.
+      handleClick: (_view, _pos, event) => {
+        const anchor = (event.target as HTMLElement | null)?.closest("a[href]");
+        const href = anchor?.getAttribute("href");
+        if (!href) return false;
+        event.preventDefault();
+        ipc.openExternal(href).catch(() => onReport("That link couldn't be opened. Only web and mail links work."));
+        return true;
+      },
+      handlePaste: (_view, event) => {
+        const files = [...(event.clipboardData?.files ?? [])].filter((file) => file.type.startsWith("image/"));
+        if (files.length === 0 || !editorRef.current) return false;
+        addImages(editorRef.current, files);
+        return true;
+      },
+    },
     onCreate: ({ editor }) => onWords(countWords(editor)),
     onUpdate: ({ editor }) => {
       onWords(countWords(editor));
@@ -315,28 +458,38 @@ function Surface({
     },
     onSelectionUpdate: ({ editor }) => refresh(editor),
     onBlur: () => {
+      // Typing a link address moves focus to the selection bar on purpose.
+      if (linkEditing.current) return;
       setBubble(null);
       setSlash(null);
+      setLinkMenu(null);
     },
   });
 
   useEffect(() => {
     menuKeys.current = (event) => {
-      if (!slash || !editor) return false;
+      const menu = slash ?? linkMenu;
+      if (!menu || !editor) return false;
       if (event.key === "Escape") {
-        dismissed.current = slash.from;
+        dismissed.current = menu.from;
         setSlash(null);
+        setLinkMenu(null);
         return true;
       }
-      if (items.length === 0) return false;
+      if (menuLength === 0) return false;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         const step = event.key === "ArrowDown" ? 1 : -1;
-        setSlashIndex((active + step + items.length) % items.length);
+        setSlashIndex((active + step + menuLength) % menuLength);
         return true;
       }
       if (event.key === "Enter" || event.key === "Tab") {
-        const command = items[active];
-        if (command) choose(editor, command, slash);
+        if (slash) {
+          const command = items[active];
+          if (command) choose(editor, command, slash);
+        } else if (linkMenu) {
+          const target = pageChoices[active];
+          if (target) choosePage(editor, target, linkMenu);
+        }
         return true;
       }
       return false;
@@ -349,6 +502,31 @@ function Surface({
       editorRef.current = null;
     };
   }, [editor, editorRef]);
+
+  // The "Image" command asks for the file chooser through a DOM event.
+  useEffect(() => {
+    if (!editor) return;
+    const dom = editor.view.dom;
+    const pick = () => fileInput.current?.click();
+    dom.addEventListener("horus:pick-image", pick);
+    return () => dom.removeEventListener("horus:pick-image", pick);
+  }, [editor]);
+
+  const closeLinkDraft = () => {
+    linkEditing.current = false;
+    setLinkDraft(null);
+  };
+
+  const applyLink = (editor: Editor) => {
+    const href = normalizeUrl(linkDraft ?? "");
+    closeLinkDraft();
+    if (!href) {
+      onReport("That doesn't look like a web address.");
+      editor.commands.focus();
+      return;
+    }
+    editor.chain().focus().setLink({ href }).run();
+  };
 
   // Floating pieces are placed in window coordinates, so follow scrolling.
   useEffect(() => {
@@ -365,7 +543,66 @@ function Surface({
   return (
     <>
       <EditorContent editor={editor} className="editor" aria-label="Page content" />
-      {editor && bubble && !slash && (
+      <input
+        ref={fileInput}
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        hidden
+        onChange={(event) => {
+          if (editor) addImages(editor, [...(event.target.files ?? [])]);
+          event.target.value = "";
+        }}
+      />
+      {editor && linkMenu && (
+        <div
+          className="slash"
+          role="listbox"
+          aria-label="Link to a page"
+          data-above={linkMenu.above || undefined}
+          style={{ left: linkMenu.left, top: linkMenu.top }}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {pageChoices.length === 0 && (
+            <p className="slash-empty">
+              {linkMenu.query ? `No page called “${linkMenu.query}”` : "No other pages to link to yet"}
+            </p>
+          )}
+          {pageChoices.map((target, index) => (
+            <button
+              key={target.id}
+              role="option"
+              aria-selected={index === active}
+              className="slash-item"
+              onMouseEnter={() => setSlashIndex(index)}
+              onClick={() => choosePage(editor, target, linkMenu)}
+            >
+              <span className="slash-label">{target.title}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {editor && bubble && !slash && !linkMenu && linkDraft !== null && (
+        <div className="bubble" style={{ left: bubble.left, top: bubble.top }}>
+          <input
+            className="bubble-input"
+            autoFocus
+            value={linkDraft}
+            placeholder="Paste or type a web address"
+            aria-label="Web address"
+            spellCheck={false}
+            onChange={(event) => setLinkDraft(event.target.value)}
+            onBlur={closeLinkDraft}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") applyLink(editor);
+              if (event.key === "Escape") {
+                closeLinkDraft();
+                editor.commands.focus();
+              }
+            }}
+          />
+        </div>
+      )}
+      {editor && bubble && !slash && !linkMenu && linkDraft === null && (
         <div
           className="bubble"
           role="toolbar"
@@ -389,6 +626,22 @@ function Surface({
               {mark.label}
             </button>
           ))}
+          <button
+            className="bubble-btn"
+            title={editor.isActive("link") ? "Remove link" : "Add a web link"}
+            aria-pressed={editor.isActive("link")}
+            onClick={() => {
+              if (editor.isActive("link")) {
+                editor.chain().focus().unsetLink().run();
+                refresh(editor);
+              } else {
+                linkEditing.current = true;
+                setLinkDraft("");
+              }
+            }}
+          >
+            link
+          </button>
         </div>
       )}
       {editor && slash && (

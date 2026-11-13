@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-page-backlinks"
+description = "Enables the page_backlinks command without any pre-configured scope."
+commands.allow = ["page_backlinks"]
+
+[[permission]]
+identifier = "deny-page-backlinks"
+description = "Denies the page_backlinks command without any pre-configured scope."
+commands.deny = ["page_backlinks"]

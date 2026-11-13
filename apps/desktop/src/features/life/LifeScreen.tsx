@@ -3,6 +3,7 @@ import type { Workspace } from "../../app/Shell";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
 import { ipc, type Page } from "../../lib/ipc";
+import { treeRows } from "../../lib/pageTree";
 import type { SaveState } from "./PageEditor";
 // The editor (Tiptap, ProseMirror, Yjs) is the heaviest part; load it on demand.
 const PageEditor = lazy(() => import("./PageEditor").then((m) => ({ default: m.PageEditor })));
@@ -83,7 +84,21 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
   const listRef = useRef<HTMLUListElement>(null);
   const pillRef = useRef<HTMLSpanElement>(null);
   const pillPlaced = useRef(false);
-  const order = pages.map((page) => page.id).join();
+  // Collapsed pages hide their subpages, except on the way to the open page.
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const ancestors = new Set<string>();
+  for (let at = pages.find((p) => p.id === selected); at?.parentId && !ancestors.has(at.parentId); ) {
+    ancestors.add(at.parentId);
+    at = pages.find((p) => p.id === at?.parentId);
+  }
+  const rows = treeRows(pages, new Set([...collapsed].filter((id) => !ancestors.has(id))));
+  const toggle = (pageId: string) =>
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (!next.delete(pageId)) next.add(pageId);
+      return next;
+    });
+  const order = rows.map((row) => row.page.id).join();
   useLayoutEffect(() => {
     const pill = pillRef.current;
     const row = listRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
@@ -112,7 +127,6 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
 
   const page = pages.find((candidate) => candidate.id === selected) ?? null;
   const projectName = (id: string | null) => projects.find((project) => project.id === id)?.name;
-  const firstUnpinned = pages.findIndex((candidate) => !candidate.pinned);
 
   return (
     <>
@@ -168,14 +182,26 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
                 <li className="page-pill" aria-hidden="true">
                   <span ref={pillRef} />
                 </li>
-                {pages.map((item, index) => (
-                  <li key={item.id} className="pages-item">
-                    {index === 0 && item.pinned && <p className="pages-label">Pinned</p>}
-                    {index === firstUnpinned && firstUnpinned > 0 && <p className="pages-label">Pages</p>}
-                    <div className="page-row-wrap">
+                {rows.map(({ page: item, depth, hasChildren }) => (
+                  <li key={item.id} className="pages-item" style={{ paddingLeft: `${Math.min(depth, 6) * 0.85}rem` }}>
+                    <div className="page-row-wrap" data-tree>
+                      {hasChildren ? (
+                        <button
+                          className="twisty"
+                          aria-expanded={!collapsed.has(item.id) || ancestors.has(item.id)}
+                          title={collapsed.has(item.id) ? "Show subpages" : "Hide subpages"}
+                          onClick={() => toggle(item.id)}
+                        >
+                          <Icon name="chevron" />
+                          <span className="sr-only">Subpages of {item.title || "Untitled"}</span>
+                        </button>
+                      ) : (
+                        <span className="twisty" aria-hidden="true" />
+                      )}
                       <button
                         onClick={() => workspace.openPage(item.id)}
                         aria-current={item.id === selected ? "page" : undefined}
+                        data-pinned={item.pinned || undefined}
                         className="page-row"
                       >
                         <span className="page-name">{item.title || "Untitled"}</span>
@@ -188,6 +214,22 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
                         )}
                       </button>
                       <span className="row-actions">
+                        <button
+                          className="row-btn"
+                          title="New page inside this one"
+                          onClick={() => void workspace.newPage(null, item.id)}
+                        >
+                          <Icon name="plus" />
+                          <span className="sr-only">New page inside {item.title || "Untitled"}</span>
+                        </button>
+                        <button
+                          className="row-btn"
+                          title="Move inside another page"
+                          onClick={() => workspace.chooseParent(item.id)}
+                        >
+                          <Icon name="move" />
+                          <span className="sr-only">Move {item.title || "Untitled"}</span>
+                        </button>
                         <button
                           className="row-btn"
                           aria-pressed={item.pinned}
@@ -244,6 +286,11 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
                 <span className="crumbs-sep" aria-hidden="true">
                   /
                 </span>
+                {[...ancestors].reverse().map((id) => (
+                  <span key={id} className="crumbs-up">
+                    {pages.find((p) => p.id === id)?.title || "Untitled"} /
+                  </span>
+                ))}
                 <span className="crumbs-here">{page.title || "Untitled"}</span>
               </>
             )}
@@ -257,7 +304,10 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
         <div className="stage-scroll">
           {page ? (
             <Suspense fallback={<EditorSkeleton />}>
-              <PageEditor key={page.id} page={page} onSaveState={setSaveState} onRename={workspace.renamePage} />
+              <PageEditor key={page.id} page={page} onSaveState={setSaveState} onRename={workspace.renamePage}
+                onReport={workspace.report}
+                pageCount={pages.length}
+              />
             </Suspense>
           ) : (
             <div className="blank">

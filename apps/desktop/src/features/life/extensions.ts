@@ -5,6 +5,7 @@
  */
 import { Extension, Mark, Node, markInputRule, mergeAttributes, textInputRule } from "@tiptap/core";
 import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { onPageTitles, pageTitle, requestOpenPage } from "../../lib/pageTitles";
 
 export type CalloutTone = "note" | "idea" | "warning";
 
@@ -115,3 +116,131 @@ export const SmartText = Extension.create({
     ];
   },
 });
+
+/**
+ * A link to another page, written by typing `[[`. It stores the page's id, so
+ * renaming the target does not break it; the text shown is always the target's
+ * current title. `label` is the title at the time of linking, kept for search
+ * and for when the target is gone.
+ */
+export const PageLink = Node.create({
+  name: "pageLink",
+  group: "inline",
+  inline: true,
+  atom: true,
+  addAttributes() {
+    return {
+      pageId: {
+        default: "",
+        parseHTML: (element) => element.getAttribute("data-page-id") ?? "",
+        renderHTML: (attributes) => ({ "data-page-id": attributes.pageId as string }),
+      },
+      label: {
+        default: "",
+        parseHTML: (element) => element.textContent ?? "",
+        renderHTML: () => ({}),
+      },
+    };
+  },
+  parseHTML: () => [{ tag: "a[data-page-id]" }],
+  renderHTML: ({ node, HTMLAttributes }) => [
+    "a",
+    mergeAttributes(HTMLAttributes, { class: "page-link" }),
+    String(node.attrs.label),
+  ],
+  renderText: ({ node }) => `[[${String(node.attrs.label)}]]`,
+  addNodeView() {
+    return ({ node }) => {
+      const pageId = String(node.attrs.pageId);
+      const dom = document.createElement("a");
+      dom.className = "page-link";
+      const paint = () => {
+        const title = pageTitle(pageId);
+        dom.textContent = title ?? (String(node.attrs.label) || "Untitled");
+        dom.toggleAttribute("data-missing", title === undefined);
+        dom.title = title === undefined ? "This page no longer exists" : "Open page";
+      };
+      paint();
+      const stop = onPageTitles(paint);
+      dom.addEventListener("click", (event) => {
+        event.preventDefault();
+        if (pageTitle(pageId) !== undefined) requestOpenPage(pageId);
+      });
+      return { dom, destroy: stop };
+    };
+  },
+});
+
+/** The "[[query" being typed right before the cursor, if any. */
+export function pageLinkQuery(textBeforeCursor: string): string | null {
+  const match = /\[\[([^[\]\n]{0,40})$/.exec(textBeforeCursor);
+  return match ? (match[1] ?? "") : null;
+}
+
+/** What the person typed as a link target, as an address the system can open. */
+export function normalizeUrl(input: string): string | null {
+  const text = input.trim();
+  if (!text || /\s/.test(text)) return null;
+  if (/^(https?:\/\/|mailto:)/i.test(text)) return text;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(text)) return null; // some other scheme
+  if (/^[^@/]+@[^@/]+\.[^@/]+$/.test(text)) return `mailto:${text}`;
+  return text.includes(".") ? `https://${text}` : null;
+}
+
+const MAX_IMAGE_BYTES = 1_500_000;
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+declare module "@tiptap/core" {
+  interface Commands<ReturnType> {
+    image: { insertImage: (src: string, name: string) => ReturnType };
+  }
+}
+
+/**
+ * A picture stored inside the page itself (as a data URL), so it is encrypted
+ * and synced with the page and never loaded from the network.
+ */
+export const Image = Node.create({
+  name: "image",
+  group: "block",
+  atom: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      src: { default: "" },
+      name: { default: "image", parseHTML: (element) => element.getAttribute("alt") ?? "image" },
+    };
+  },
+  parseHTML: () => [{ tag: "img[src^='data:image/']" }],
+  renderHTML: ({ node }) => {
+    const src = String(node.attrs.src);
+    // Only embedded pictures: a remote address is never rendered.
+    return ["img", { src: src.startsWith("data:image/") ? src : "", alt: String(node.attrs.name), class: "doc-image" }];
+  },
+  addCommands() {
+    return {
+      insertImage:
+        (src, name) =>
+        ({ commands }) =>
+          commands.insertContent({ type: this.name, attrs: { src, name } }),
+    };
+  },
+});
+
+/** Reads a picture file as a data URL. Rejects with a message for the person. */
+export function readImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!IMAGE_TYPES.includes(file.type)) {
+      reject(new Error("Only PNG, JPEG, GIF and WebP pictures can be added."));
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      reject(new Error("That picture is larger than 1.5 MB. Make it smaller and try again."));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("The picture couldn't be read."));
+    reader.readAsDataURL(file);
+  });
+}

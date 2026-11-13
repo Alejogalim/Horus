@@ -17,7 +17,9 @@ export type IconName =
   | "trash"
   | "restore"
   | "close"
-  | "shield";
+  | "shield"
+  | "chevron"
+  | "move";
 
 const PATHS: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -77,6 +79,8 @@ const PATHS: Record<IconName, ReactNode> = {
   trash: <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v5M14 11v5" />,
   restore: <path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
+  chevron: <path d="M9 6l6 6-6 6" />,
+  move: <path d="M4 12h13M13 7l5 5-5 5M4 5v14" />,
   shield: <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.800-7-5.500-7-10V6zM9.200 12l2 2 3.600-4" />,
   alert: (
     <>
