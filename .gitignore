@@ -15,3 +15,6 @@ apps/desktop/src-tauri/gen/
 .env
 .env.*
 .DS_Store
+
+# Connector credentials used while developing (calendar links, tokens)
+connectors/.secrets/

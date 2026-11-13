@@ -1,4 +1,4 @@
-//! Pages and their Yjs documents.
+//! Pages, their Yjs documents, and projects.
 //!
 //! Page bodies are Yjs documents stored as a compacted state (`page_docs`)
 //! plus appended updates (`page_updates`). This module is the only place that
@@ -14,14 +14,23 @@ use yrs::updates::decoder::Decode;
 use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
 use crate::store::Store;
-use crate::vault::{self, KdfParams, UnlockedVault};
+use crate::vault::{self, KdfParams, RecoveryKey, UnlockedVault};
 use crate::{Error, Result};
+
+mod backup;
+mod projects;
+pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
+pub use projects::{FileEntry, ProjectSummary, MAX_DIR_ENTRIES};
 
 /// Pending updates are folded into `page_docs` once a page reaches this many.
 pub const COMPACT_AFTER_UPDATES: i64 = 200;
 /// Largest single Yjs update accepted from the webview.
 pub const MAX_UPDATE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TITLE_CHARS: usize = 200;
+/// Trashed pages are removed for good after this long.
+pub const TRASH_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+const PAGE_COLUMNS: &str = "id, title, created_at, updated_at, pinned, project_id, deleted_at";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PageSummary {
@@ -29,6 +38,10 @@ pub struct PageSummary {
     pub title: String,
     pub created_at: i64,
     pub updated_at: i64,
+    pub pinned: bool,
+    pub project_id: Option<Uuid>,
+    /// Set while the page is in the trash.
+    pub deleted_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -100,9 +113,16 @@ pub struct Workspace {
     store: Store,
     device_id: Uuid,
     clock: Hlc,
+    /// Set by creation until the caller takes it to show the user.
+    recovery_key: Option<RecoveryKey>,
 }
 
 impl Workspace {
+    /// The recovery key of a vault that was just created. Returns it once.
+    pub fn take_recovery_key(&mut self) -> Option<RecoveryKey> {
+        self.recovery_key.take()
+    }
+
     /// Create a new vault in `dir` (header plus database, see
     /// [`vault::create_with_params`]) and return it unlocked.
     pub fn create(dir: &Path, passphrase: &SecretString) -> Result<Self> {
@@ -114,10 +134,12 @@ impl Workspace {
         passphrase: &SecretString,
         params: KdfParams,
     ) -> Result<Self> {
-        let (unlocked, store) = vault::create_with_params(dir, passphrase, params, |u| {
+        let (mut unlocked, store) = vault::create_with_params(dir, passphrase, params, |u| {
             Store::open(&u.database_path, &u.database_key)
         })?;
-        Self::from_store(store, unlocked.device_id)
+        let mut workspace = Self::from_store(store, unlocked.device_id)?;
+        workspace.recovery_key = unlocked.recovery_key.take();
+        Ok(workspace)
     }
 
     /// Open the database of an unlocked vault. A missing database is an
@@ -136,54 +158,184 @@ impl Workspace {
             "SELECT MAX(h) FROM (
                  SELECT MAX(hlc) AS h FROM pages
                  UNION ALL SELECT MAX(hlc) FROM page_docs
-                 UNION ALL SELECT MAX(hlc) FROM page_updates)",
+                 UNION ALL SELECT MAX(hlc) FROM page_updates
+                 UNION ALL SELECT MAX(hlc) FROM projects)",
             [],
             |r| r.get(0),
         )?;
         if let Some(newest) = newest {
             clock.seed(&newest);
         }
-        Ok(Workspace {
+        let mut workspace = Workspace {
             store,
             device_id,
             clock,
-        })
+            recovery_key: None,
+        };
+        workspace.purge_expired_trash(now_ms())?;
+        Ok(workspace)
     }
 
     pub fn store(&self) -> &Store {
         &self.store
     }
 
-    pub fn create_page(&mut self, title: &str) -> Result<PageSummary> {
-        let title = title.trim();
-        if title.chars().count() > MAX_TITLE_CHARS {
-            return Err(Error::InvalidInput(format!(
-                "title is longer than {MAX_TITLE_CHARS} characters"
-            )));
+    /// Create a page, optionally as a note of a project.
+    pub fn create_page(&mut self, title: &str, project_id: Option<Uuid>) -> Result<PageSummary> {
+        let title = clean_title(title)?;
+        if let Some(project_id) = project_id {
+            projects::ensure_project(self.store.conn(), project_id)?;
         }
         let id = Uuid::now_v7();
         let (now, hlc) = self.clock.tick();
         self.store.conn().execute(
-            "INSERT INTO pages (id, title, created_at, updated_at, hlc, device_id)
-             VALUES (?1, ?2, ?3, ?3, ?4, ?5)",
-            params![id.to_string(), title, now, hlc, self.device_id.to_string()],
+            "INSERT INTO pages (id, title, project_id, created_at, updated_at, hlc, device_id)
+             VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)",
+            params![
+                id.to_string(),
+                title,
+                project_id.map(|p| p.to_string()),
+                now,
+                hlc,
+                self.device_id.to_string()
+            ],
         )?;
         Ok(PageSummary {
             id,
             title: title.to_owned(),
             created_at: now,
             updated_at: now,
+            pinned: false,
+            project_id,
+            deleted_at: None,
         })
     }
 
-    /// Live pages, oldest first (UUIDv7 order is creation order).
+    /// Live pages: pinned first, then oldest first (UUIDv7 order is creation order).
     pub fn list_pages(&self) -> Result<Vec<PageSummary>> {
-        let mut stmt = self.store.conn().prepare(
-            "SELECT id, title, created_at, updated_at FROM pages
-             WHERE deleted_at IS NULL ORDER BY id",
-        )?;
+        self.query_pages("deleted_at IS NULL ORDER BY pinned DESC, id")
+    }
+
+    /// Pages in the trash, most recently deleted first.
+    pub fn list_trash(&self) -> Result<Vec<PageSummary>> {
+        self.query_pages("deleted_at IS NOT NULL AND purged_at IS NULL ORDER BY deleted_at DESC")
+    }
+
+    fn query_pages(&self, filter: &str) -> Result<Vec<PageSummary>> {
+        let mut stmt = self
+            .store
+            .conn()
+            .prepare(&format!("SELECT {PAGE_COLUMNS} FROM pages WHERE {filter}"))?;
         let rows = stmt.query_map([], summary_from_row)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Run `sql` (whose ?1 is the page id, ?2 the time, ?3 the hlc, ?4 the
+    /// device) against one page, failing if it matched no row.
+    fn touch_page(&mut self, page_id: Uuid, sql: &str) -> Result<()> {
+        let (now, hlc) = self.clock.tick();
+        let changed = self.store.conn().execute(
+            sql,
+            params![page_id.to_string(), now, hlc, self.device_id.to_string()],
+        )?;
+        if changed == 0 {
+            return Err(Error::PageNotFound(page_id));
+        }
+        Ok(())
+    }
+
+    pub fn rename_page(&mut self, page_id: Uuid, title: &str) -> Result<()> {
+        let title = clean_title(title)?;
+        let (now, hlc) = self.clock.tick();
+        let changed = self.store.conn().execute(
+            "UPDATE pages SET title = ?2, updated_at = ?3, hlc = ?4, device_id = ?5
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![
+                page_id.to_string(),
+                title,
+                now,
+                hlc,
+                self.device_id.to_string()
+            ],
+        )?;
+        if changed == 0 {
+            return Err(Error::PageNotFound(page_id));
+        }
+        Ok(())
+    }
+
+    pub fn set_page_pinned(&mut self, page_id: Uuid, pinned: bool) -> Result<()> {
+        let (_, hlc) = self.clock.tick();
+        let changed = self.store.conn().execute(
+            "UPDATE pages SET pinned = ?2, hlc = ?3, device_id = ?4
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![page_id.to_string(), pinned, hlc, self.device_id.to_string()],
+        )?;
+        if changed == 0 {
+            return Err(Error::PageNotFound(page_id));
+        }
+        Ok(())
+    }
+
+    /// Move a page to the trash. It can be restored for [`TRASH_RETENTION_MS`].
+    pub fn trash_page(&mut self, page_id: Uuid) -> Result<()> {
+        self.touch_page(
+            page_id,
+            "UPDATE pages SET deleted_at = ?2, pinned = 0, hlc = ?3, device_id = ?4
+             WHERE id = ?1 AND deleted_at IS NULL",
+        )
+    }
+
+    pub fn restore_page(&mut self, page_id: Uuid) -> Result<()> {
+        self.touch_page(
+            page_id,
+            "UPDATE pages SET deleted_at = NULL, updated_at = ?2, hlc = ?3, device_id = ?4
+             WHERE id = ?1 AND deleted_at IS NOT NULL AND purged_at IS NULL",
+        )
+    }
+
+    /// Remove a trashed page's content for good. Only an empty tombstone row
+    /// stays, so the deletion can still sync.
+    pub fn purge_page(&mut self, page_id: Uuid) -> Result<()> {
+        let (now, hlc) = self.clock.tick();
+        let device = self.device_id.to_string();
+        let tx = self.store.conn_mut().transaction()?;
+        let changed = tx.execute(
+            "UPDATE pages SET purged_at = ?2, title = '', icon = NULL, hlc = ?3, device_id = ?4
+             WHERE id = ?1 AND deleted_at IS NOT NULL AND purged_at IS NULL",
+            params![page_id.to_string(), now, hlc, device],
+        )?;
+        if changed == 0 {
+            return Err(Error::PageNotFound(page_id));
+        }
+        tx.execute(
+            "DELETE FROM page_updates WHERE page_id = ?1",
+            [page_id.to_string()],
+        )?;
+        tx.execute(
+            "DELETE FROM page_docs WHERE page_id = ?1",
+            [page_id.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Purge every page that has been in the trash longer than the retention.
+    fn purge_expired_trash(&mut self, now: i64) -> Result<()> {
+        let expired: Vec<String> = {
+            let mut stmt = self.store.conn().prepare(
+                "SELECT id FROM pages
+                 WHERE deleted_at IS NOT NULL AND purged_at IS NULL AND deleted_at < ?1",
+            )?;
+            let rows = stmt.query_map([now - TRASH_RETENTION_MS], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for id in expired {
+            if let Ok(id) = Uuid::parse_str(&id) {
+                self.purge_page(id)?;
+            }
+        }
+        Ok(())
     }
 
     /// Append one Yjs update. Compacts when the page reaches
@@ -248,8 +400,7 @@ impl Workspace {
         let conn = self.store.conn();
         let page = conn
             .query_row(
-                "SELECT id, title, created_at, updated_at FROM pages
-                 WHERE id = ?1 AND deleted_at IS NULL",
+                &format!("SELECT {PAGE_COLUMNS} FROM pages WHERE id = ?1 AND deleted_at IS NULL"),
                 [page_id.to_string()],
                 summary_from_row,
             )
@@ -263,15 +414,37 @@ impl Workspace {
     }
 }
 
+fn clean_title(title: &str) -> Result<&str> {
+    let title = title.trim();
+    if title.chars().count() > MAX_TITLE_CHARS {
+        return Err(Error::InvalidInput(format!(
+            "title is longer than {MAX_TITLE_CHARS} characters"
+        )));
+    }
+    Ok(title)
+}
+
+fn parse_uuid(column: usize, text: &str) -> rusqlite::Result<Uuid> {
+    Uuid::parse_str(text).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, Box::new(e))
+    })
+}
+
+/// Reads a row selected with [`PAGE_COLUMNS`].
 fn summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PageSummary> {
     let id: String = r.get(0)?;
+    let project_id: Option<String> = r.get(5)?;
     Ok(PageSummary {
-        id: Uuid::parse_str(&id).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-        })?,
+        id: parse_uuid(0, &id)?,
         title: r.get(1)?,
         created_at: r.get(2)?,
         updated_at: r.get(3)?,
+        pinned: r.get(4)?,
+        project_id: project_id
+            .as_deref()
+            .map(|p| parse_uuid(5, p))
+            .transpose()?,
+        deleted_at: r.get(6)?,
     })
 }
 
@@ -390,7 +563,7 @@ mod tests {
     fn append_and_load_round_trip_including_compaction() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
-        let page = ws.create_page("Notes").unwrap();
+        let page = ws.create_page("Notes", None).unwrap();
 
         // An empty page loads as an empty document.
         assert_eq!(read_text(&ws.load_page(page.id).unwrap().state), "");
@@ -440,7 +613,7 @@ mod tests {
     fn auto_compacts_at_threshold() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
-        let page = ws.create_page("Many").unwrap();
+        let page = ws.create_page("Many", None).unwrap();
         let client = Doc::new();
         let mut expected = String::new();
         for i in 0..COMPACT_AFTER_UPDATES + 5 {
@@ -468,7 +641,7 @@ mod tests {
     fn clock_resumes_after_the_newest_stored_hlc() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
-        let page = ws.create_page("a").unwrap();
+        let page = ws.create_page("a", None).unwrap();
         // Pretend a previous session ran with a wall clock far in the future.
         let future = format!("9999999999999-0007-{}", ws.device_id.simple());
         ws.store()
@@ -481,7 +654,7 @@ mod tests {
         drop(ws);
 
         let mut ws = open(dir.path());
-        let next = ws.create_page("b").unwrap();
+        let next = ws.create_page("b", None).unwrap();
         let hlc: String = ws
             .store()
             .conn()
@@ -512,7 +685,7 @@ mod tests {
     fn rejects_bad_input() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
-        let page = ws.create_page("x").unwrap();
+        let page = ws.create_page("x", None).unwrap();
         assert!(matches!(
             ws.append_update(page.id, &[]),
             Err(Error::InvalidInput(_))
@@ -531,7 +704,7 @@ mod tests {
             Err(Error::PageNotFound(_))
         ));
         assert!(matches!(
-            ws.create_page(&"t".repeat(MAX_TITLE_CHARS + 1)),
+            ws.create_page(&"t".repeat(MAX_TITLE_CHARS + 1), None),
             Err(Error::InvalidInput(_))
         ));
     }
@@ -550,11 +723,11 @@ mod tests {
         const BODY: &str = "PlaintextBodyMarker-91bc";
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
-        let page = ws.create_page(TITLE).unwrap();
+        let page = ws.create_page(TITLE, None).unwrap();
         ws.append_update(page.id, &insert_update(&Doc::new(), 0, BODY))
             .unwrap();
         // Force the second storage path too: compacted state in page_docs.
-        let page2 = ws.create_page("second").unwrap();
+        let page2 = ws.create_page("second", None).unwrap();
         ws.append_update(page2.id, &insert_update(&Doc::new(), 0, BODY))
             .unwrap();
         ws.compact_page(page2.id).unwrap();
@@ -580,5 +753,88 @@ mod tests {
         .unwrap();
         drop(conn);
         assert!(dir_contains(plain.path(), TITLE.as_bytes()));
+    }
+
+    #[test]
+    fn rename_pin_trash_restore_and_purge() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let first = ws.create_page("First", None).unwrap();
+        let second = ws.create_page("Second", None).unwrap();
+        ws.append_update(second.id, &insert_update(&Doc::new(), 0, "body"))
+            .unwrap();
+
+        ws.rename_page(first.id, "  Renamed  ").unwrap();
+        ws.set_page_pinned(second.id, true).unwrap();
+        let titles: Vec<String> = ws
+            .list_pages()
+            .unwrap()
+            .into_iter()
+            .map(|p| p.title)
+            .collect();
+        assert_eq!(titles, ["Second", "Renamed"], "pinned pages come first");
+
+        ws.trash_page(second.id).unwrap();
+        assert_eq!(ws.list_pages().unwrap().len(), 1);
+        assert_eq!(ws.list_trash().unwrap()[0].id, second.id);
+        // A trashed page cannot be opened, edited or renamed.
+        assert!(matches!(
+            ws.load_page(second.id),
+            Err(Error::PageNotFound(_))
+        ));
+        assert!(matches!(
+            ws.rename_page(second.id, "x"),
+            Err(Error::PageNotFound(_))
+        ));
+
+        ws.restore_page(second.id).unwrap();
+        assert_eq!(read_text(&ws.load_page(second.id).unwrap().state), "body");
+        assert!(ws.list_trash().unwrap().is_empty());
+
+        // Purging needs the page to be in the trash first.
+        assert!(matches!(
+            ws.purge_page(second.id),
+            Err(Error::PageNotFound(_))
+        ));
+        ws.trash_page(second.id).unwrap();
+        ws.purge_page(second.id).unwrap();
+        assert!(ws.list_trash().unwrap().is_empty());
+        assert!(matches!(
+            ws.restore_page(second.id),
+            Err(Error::PageNotFound(_))
+        ));
+        let content_rows: i64 = ws
+            .store()
+            .conn()
+            .query_row(
+                "SELECT (SELECT count(*) FROM page_updates) + (SELECT count(*) FROM page_docs)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(content_rows, 0);
+    }
+
+    #[test]
+    fn old_trash_is_purged_when_the_vault_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let old = ws.create_page("Old", None).unwrap();
+        let recent = ws.create_page("Recent", None).unwrap();
+        ws.trash_page(old.id).unwrap();
+        ws.trash_page(recent.id).unwrap();
+        ws.store()
+            .conn()
+            .execute(
+                "UPDATE pages SET deleted_at = deleted_at - ?2 WHERE id = ?1",
+                params![old.id.to_string(), TRASH_RETENTION_MS + 1000],
+            )
+            .unwrap();
+        drop(ws);
+
+        let ws = open(dir.path());
+        let trash = ws.list_trash().unwrap();
+        assert_eq!(trash.len(), 1);
+        assert_eq!(trash[0].id, recent.id);
     }
 }

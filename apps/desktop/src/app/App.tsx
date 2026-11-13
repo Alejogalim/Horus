@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { HorusMark } from "../components/HorusMark";
 import { UnlockScreen } from "../features/vault/UnlockScreen";
-import { LifeScreen } from "../features/life/LifeScreen";
+import { Shell } from "./Shell";
 import { ipc, type VaultStatus } from "../lib/ipc";
 
 type View = VaultStatus | "loading" | "failed";
@@ -33,7 +33,7 @@ export function App() {
       </div>
     );
   }
-  if (view === "unlocked") return <LifeScreen />;
+  if (view === "unlocked") return <Shell />;
   return (
     <UnlockScreen
       mode={view === "no_vault" ? "create" : "unlock"}

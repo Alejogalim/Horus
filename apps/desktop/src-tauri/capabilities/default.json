@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: the Horus vault and page commands only. No plugins, no shell, no file system.",
+  "description": "Main window: the Horus vault, page and project commands only. No plugin, shell or file system permissions.",
   "windows": ["main"],
   "permissions": [
     "allow-vault-status",
@@ -13,6 +13,24 @@
     "allow-page-load",
     "allow-page-append-update",
     "allow-page-close",
+    "allow-page-rename",
+    "allow-page-set-pinned",
+    "allow-page-trash",
+    "allow-page-restore",
+    "allow-page-purge",
+    "allow-page-trash-list",
+    "allow-project-list",
+    "allow-project-add",
+    "allow-project-remove",
+    "allow-project-entries",
+    "allow-vault-location",
+    "allow-vault-recover",
+    "allow-vault-change-passphrase",
+    "allow-vault-new-recovery-key",
+    "allow-vault-has-recovery-key",
+    "allow-backup-list",
+    "allow-backup-now",
+    "allow-backup-restore",
     "allow-app-close-ready"
   ]
 }

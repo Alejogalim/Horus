@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vault-location"
+description = "Enables the vault_location command without any pre-configured scope."
+commands.allow = ["vault_location"]
+
+[[permission]]
+identifier = "deny-vault-location"
+description = "Denies the vault_location command without any pre-configured scope."
+commands.deny = ["vault_location"]

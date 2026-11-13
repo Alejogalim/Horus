@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-page-rename"
+description = "Enables the page_rename command without any pre-configured scope."
+commands.allow = ["page_rename"]
+
+[[permission]]
+identifier = "deny-page-rename"
+description = "Denies the page_rename command without any pre-configured scope."
+commands.deny = ["page_rename"]

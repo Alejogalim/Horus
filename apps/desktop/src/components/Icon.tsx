@@ -10,7 +10,14 @@ export type IconName =
   | "moon"
   | "sidebar"
   | "check"
-  | "alert";
+  | "alert"
+  | "search"
+  | "keyboard"
+  | "pin"
+  | "trash"
+  | "restore"
+  | "close"
+  | "shield";
 
 const PATHS: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -54,6 +61,23 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="M16 16l4.5 4.5" />
+    </>
+  ),
+  keyboard: (
+    <>
+      <rect x="3" y="6" width="18" height="12" rx="2" />
+      <path d="M7 10h.5M11 10h.5M15 10h.5M8 14h8" />
+    </>
+  ),
+  pin: <path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7" />,
+  trash: <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v5M14 11v5" />,
+  restore: <path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5" />,
+  close: <path d="M6 6l12 12M18 6L6 18" />,
+  shield: <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.800-7-5.500-7-10V6zM9.200 12l2 2 3.600-4" />,
   alert: (
     <>
       <circle cx="12" cy="12" r="9" />

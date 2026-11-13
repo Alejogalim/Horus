@@ -14,6 +14,9 @@ pub enum ErrorCode {
     VaultNotFound,
     InvalidInput,
     NotFound,
+    Unavailable,
+    RecoveryKeyInvalid,
+    NoRecoveryKey,
     Corrupt,
     Busy,
     Internal,
@@ -51,7 +54,12 @@ impl From<CoreError> for IpcError {
             CoreError::VaultExists => ErrorCode::VaultExists,
             CoreError::VaultNotFound => ErrorCode::VaultNotFound,
             CoreError::InvalidInput(_) => ErrorCode::InvalidInput,
-            CoreError::PageNotFound(_) => ErrorCode::NotFound,
+            CoreError::PageNotFound(_)
+            | CoreError::ProjectNotFound(_)
+            | CoreError::BackupNotFound(_) => ErrorCode::NotFound,
+            CoreError::RecoveryKeyInvalid => ErrorCode::RecoveryKeyInvalid,
+            CoreError::NoRecoveryKey => ErrorCode::NoRecoveryKey,
+            CoreError::FolderUnavailable => ErrorCode::Unavailable,
             CoreError::HeaderInvalid(_)
             | CoreError::UnsupportedVersion(_)
             | CoreError::DatabaseUnreadable => ErrorCode::Corrupt,

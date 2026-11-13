@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-page-trash-list"
+description = "Enables the page_trash_list command without any pre-configured scope."
+commands.allow = ["page_trash_list"]
+
+[[permission]]
+identifier = "deny-page-trash-list"
+description = "Denies the page_trash_list command without any pre-configured scope."
+commands.deny = ["page_trash_list"]

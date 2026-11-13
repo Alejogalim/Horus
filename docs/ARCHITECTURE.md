@@ -40,7 +40,7 @@ Guiding principles:
 
 ```
 passphrase ──Argon2id(salt)──► KEK ──unwraps──► DEK (random 256-bit)
-recovery phrase (24 words) ──────────unwraps──► DEK (same key, second wrapping)
+recovery key (256 random bits) ──HKDF──unwraps──► DEK (same key, second wrapping)
 
 DEK ──HKDF──► database key      (SQLCipher, passed as a raw key)
           └─► attachment key    (XChaCha20-Poly1305, one random nonce per file)
@@ -49,7 +49,7 @@ DEK ──HKDF──► database key      (SQLCipher, passed as a raw key)
 - The DEK is random and never changes; the passphrase only wraps it. Changing the passphrase rewraps one small value instead of re-encrypting the vault.
 - Both wrapped copies, the salt and the Argon2 parameters live in a small plaintext header file next to the database. It contains nothing secret.
 - SQLCipher receives the raw key, so its slower built-in key derivation is skipped and Argon2id is the only password-hardening step.
-- The recovery phrase is shown once at vault creation and never stored.
+- The recovery key is shown once at vault creation and never stored. It is written as 14 groups of four characters (Crockford base32 with a checksum, so a typo is reported as a typo), not as 24 dictionary words: same strength, no word list to ship. A new one can be issued with the passphrase, which invalidates the old one.
 
 ### Runtime rules
 
@@ -58,7 +58,7 @@ DEK ──HKDF──► database key      (SQLCipher, passed as a raw key)
 - No OS keychain unlock by default; it can be an opt-in later.
 - Use audited libraries only (RustCrypto, SQLCipher). No hand-written cryptography.
 - **Locking wipes the webview.** On lock the window is reloaded to the unlock screen, which discards the editor, the query cache and every decrypted value held in JavaScript. Decrypted content is never written to localStorage, IndexedDB or any other webview storage.
-- **The passphrase passes through the webview once.** It is sent straight to Rust on submit, never kept in component state after that, and never logged. The same applies to the recovery phrase.
+- **The passphrase passes through the webview once.** It is sent straight to Rust on submit, never kept in component state after that, and never logged. The recovery key is the one exception while it is being displayed to be written down.
 - **No plaintext side files.** SQLite temporary storage is kept in memory, the write-ahead log is encrypted by SQLCipher, and attachments are decrypted in memory and streamed to the webview through a custom protocol, never written to a temporary file.
 - **Deleted means deleted.** Trash is emptied after 30 days: content is removed for real and only an empty tombstone row stays so the deletion can still sync. `secure_delete` is on so freed pages are overwritten.
 - The header file is bound to the wrapped keys as authenticated data and carries a format version, so a tampered or mismatched header fails loudly at unlock.
@@ -203,7 +203,7 @@ Notes:
 | Components | shadcn/ui + Tailwind | Owned components, consistent design tokens |
 | Editor | Tiptap + Yjs | Block editing, slash commands, CRDT-backed |
 | Command palette | cmdk | Global search and actions on one shortcut |
-| Graph | Sigma.js + graphology | WebGL rendering that stays smooth with thousands of nodes; layout in a web worker |
+| Graph | Own canvas renderer and force layout for now (`features/projects/Graph.tsx`); Sigma.js + graphology when graphs outgrow it | The first version draws a few hundred nodes, which a 2D canvas handles with no dependency. WebGL and a layout worker are the upgrade once a graph reaches thousands of nodes |
 | Calendar | FullCalendar | Month, week and day views without building them |
 
 Structure is by feature, not by file type:
@@ -241,7 +241,7 @@ The first screen after unlock: today's schedule, the next deadlines, recently ed
 
 ### Vault
 
-Create vault (passphrase with strength meter, then recovery phrase with a confirmation step), unlock, lock, change passphrase, restore with recovery phrase, export everything to Markdown.
+Create vault (passphrase with strength meter, then recovery key with a confirmation step), unlock, lock, change passphrase, recover with the recovery key, restore a backup, export everything to Markdown.
 
 ### Life
 
@@ -267,32 +267,20 @@ Create vault (passphrase with strength meter, then recovery phrase with a confir
 
 ## 9. Connector contract (what the MCP workstream must deliver)
 
-Horus runs each connector as a local MCP server over stdio and calls it on a schedule. The contract is what lets the Organizer be built and tested before any real connector exists: a mock connector returning fixed events is enough.
+Horus runs each connector as a local MCP server over stdio and calls it on a schedule. The contract lives with the connectors: `connectors/CONTRACT.md` in words, `connectors/src/contract.ts` as the exact definition. `pnpm check <name>` in `connectors/` plays the role of Horus against a connector, and `connectors/src/mock/` is a fake connector that the Organizer is built and tested against.
 
-Each connector exposes:
-
-- `list_events(from, to)` → list of events in the shared shape.
-- `check_auth()` → whether credentials are valid, and how to fix them if not.
-- Optionally `list_notifications(since)`.
-
-Shared event shape:
-
-| Field | Notes |
-|---|---|
-| `external_id` | Stable ID from the source; used with the source ID to avoid duplicates |
-| `title` | Required |
-| `start`, `end` | ISO 8601 with time zone; `end` optional |
-| `all_day` | Boolean |
-| `kind` | `class`, `exam`, `deadline`, `other` |
-| `location`, `description`, `url` | Optional |
-| `updated_at` | Optional; lets Horus skip unchanged events |
+Calls, in order: `describe` (identity and the fields the user fills in), `configure` (the values for those fields), `check_auth`, `list_events(from, to)`, and optionally `list_notifications(since)`.
 
 Rules:
 
-- Sync is a full replace within the requested window: events from that source no longer returned are removed.
-- Connector secrets (tokens, cookies) are stored in the vault and handed to the connector over its stdio channel after it starts, never through environment variables or command-line arguments, which other processes can read. Connectors keep nothing on disk in plaintext.
+- Sync is a full replace inside the window the connector reports as `covered`, not the window Horus asked for: a source with a short range (Vklass reaches 31 days ahead) must not cause older or later events to be deleted.
+- All-day events carry dates; timed events carry date-times with an offset.
+- Connector secrets (links, tokens) are stored in the vault and handed to the connector through `configure` after it starts, never through environment variables or command-line arguments, which other processes can read. Connectors keep nothing on disk.
+- Horus owns the Google sign-in and passes Google connectors a short-lived access token.
 - Only connectors shipped with Horus run in the first releases. A connector is code running with the user's privileges, so third-party connectors wait until there is a permission and signing story.
 - A connector failure never blocks the app; the source shows an error state and the last good data stays.
+
+Which sources are used and why is recorded in `docs/decisions/0001-connector-sources.md`.
 
 ## 10. Sync (after the single-device app works)
 
@@ -331,10 +319,20 @@ M0 to M3 depend on nobody else. M5 needs only the contract in section 9, not a w
 
 ## 13. Open questions
 
-1. Vklass access method (colleague's spike). Google Calendar is the fallback for the timetable.
-2. Who owns Google sign-in: Horus (one flow, tokens in the vault) or each connector. Recommended: Horus.
+1. Resolved in `docs/decisions/0001-connector-sources.md`: Vklass is read through its calendar subscription link.
+2. Resolved there too: Horus owns the Google sign-in.
 3. Attachment size limits and whether large files are synced or stay on one device.
 4. Whether project notes sync when the project folder exists on only one device. Recommended: yes, notes sync; the file tree shows as unavailable.
+
+### Built so far, and what M1 still lacks
+
+Built: recovery key, change passphrase, recover with a new passphrase, auto-lock on idle (a timer in the webview), webview wipe on lock, daily backups with the newest 7 kept, restore from the unlock screen, and a "close anyway" choice when a save fails on exit.
+
+Still open from the plan:
+
+- Auto-lock on system suspend and screen lock, and enforcing the idle timer in Rust (the webview is the untrusted side).
+- Backups on another disk, weekly snapshots kept for a month, and a backup taken before each migration.
+- A passphrase strength meter.
 
 ## 14. Revision log
 
