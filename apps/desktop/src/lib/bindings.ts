@@ -107,7 +107,7 @@ export const commands = {
 	 */
 	openExternal: (url: string) => __TAURI_INVOKE<null>("open_external", { url }),
 	/**  Open a file or folder of a project with the system's default program. */
-	projectOpen: (projectId: string, relPath: string) => __TAURI_INVOKE<null>("project_open", { projectId, relPath }),
+	projectOpen: (projectId: string, relPath: string) => __TAURI_INVOKE<OpenOutcome>("project_open", { projectId, relPath }),
 	projectRename: (projectId: string, name: string) => __TAURI_INVOKE<null>("project_rename", { projectId, name }),
 	/**
 	 *  Choose the project's folder again with the system dialog (it was moved or
@@ -196,6 +196,13 @@ export type LanguageDto = {
 	bytes: number | null,
 	files: number | null,
 };
+
+/**  What "Open" ended up showing, so the screen can say when it fell back. */
+export type OpenOutcome = 
+/**  The file or folder that was asked for. */
+"opened" | 
+/**  No program could open the file, so its folder was opened instead. */
+"opened_folder";
 
 export type PageDto = PageDto_Serialize | PageDto_Deserialize;
 

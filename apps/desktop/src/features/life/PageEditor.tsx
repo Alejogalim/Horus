@@ -73,7 +73,10 @@ export const PageEditor = memo(function PageEditor({ page, onRename, onReport, p
   const [error, setError] = useState<string | null>(null);
   // Kept here, beside the word count, so typing never re-renders the page list.
   const [save, setSave] = useState<{ state: SaveState; at: number }>({ state: "idle", at: 0 });
-  const setSaveState = (state: SaveState) => setSave({ state, at: performance.now() });
+  // Each update gets its own, strictly later time, so two updates in one clock
+  // tick (the clock can be coarse) are never mistaken for the same one.
+  const setSaveState = (state: SaveState) =>
+    setSave((previous) => ({ state, at: Math.max(performance.now(), previous.at + 0.001) }));
   const [words, setWords] = useState<number | null>(null);
   const [backlinks, setBacklinks] = useState<Page[]>([]);
   const titleRef = useRef<HTMLHeadingElement>(null);

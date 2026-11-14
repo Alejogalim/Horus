@@ -841,14 +841,29 @@ fn run_opener(mut command: std::process::Command) -> bool {
 /// prints the `.desktop` id; without one there is nothing to try.
 #[cfg(target_os = "linux")]
 fn text_default_command(target: &std::ffi::OsStr) -> Option<std::process::Command> {
-    let output = std::process::Command::new("xdg-mime")
+    let mut query = std::process::Command::new("xdg-mime");
+    query
         .args(["query", "default", "text/plain"])
         .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let mut child = query.spawn().ok()?;
+    // Same limit as the opener: a stuck lookup must not hold Open forever.
+    let deadline = Instant::now() + OPEN_WAIT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let output = child.wait_with_output().ok()?;
     let id = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if !output.status.success() || id.is_empty() {
+    if !output.status.success() || !is_desktop_id(&id) {
         return None;
     }
     let mut command = std::process::Command::new("gtk-launch");
@@ -856,14 +871,35 @@ fn text_default_command(target: &std::ffi::OsStr) -> Option<std::process::Comman
     Some(command)
 }
 
+/// A plain `.desktop` file id, which `gtk-launch` cannot read as an option.
+#[cfg(any(target_os = "linux", test))]
+fn is_desktop_id(id: &str) -> bool {
+    id.ends_with(".desktop")
+        && id.len() > ".desktop".len()
+        && !id.starts_with('-')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
 #[cfg(not(target_os = "linux"))]
 fn text_default_command(_target: &std::ffi::OsStr) -> Option<std::process::Command> {
     None
 }
 
+/// What "Open" ended up showing, so the screen can say when it fell back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenOutcome {
+    /// The file or folder that was asked for.
+    Opened,
+    /// No program could open the file, so its folder was opened instead.
+    OpenedFolder,
+}
+
 /// Open `file` with the best program available, trying the steps in order.
 /// `target` is the path handed to the opener, which is the file or a folder.
-fn open_project_path(file: &std::path::Path, target: &std::path::Path) -> IpcResult<()> {
+fn open_project_path(file: &std::path::Path, target: &std::path::Path) -> IpcResult<OpenOutcome> {
     let is_dir = target.is_dir();
     let is_text = !is_dir && is_text_file(file);
     for step in open_steps(is_dir, is_text) {
@@ -878,7 +914,11 @@ fn open_project_path(file: &std::path::Path, target: &std::path::Path) -> IpcRes
             }
         };
         if opened {
-            return Ok(());
+            return Ok(if matches!(step, OpenStep::Folder) {
+                OpenOutcome::OpenedFolder
+            } else {
+                OpenOutcome::Opened
+            });
         }
     }
     Err(IpcError::new(
@@ -918,7 +958,7 @@ pub async fn project_open(
     state: State<'_, AppState>,
     project_id: String,
     rel_path: String,
-) -> IpcResult<()> {
+) -> IpcResult<OpenOutcome> {
     state.with_workspace(|_| Ok(()))?;
     let id = parse_project_id(&project_id)?;
     let path = state.with_workspace(|ws| ws.project_path(id, &rel_path))?;
@@ -1567,6 +1607,23 @@ mod tests {
         std::fs::write(&binary, [b'a', 0, b'b']).unwrap();
         assert!(!is_text_file(&binary));
         assert!(!is_text_file(&dir.path().join("missing")));
+    }
+
+    #[test]
+    fn only_plain_desktop_ids_reach_gtk_launch() {
+        assert!(is_desktop_id("nvim.desktop"));
+        assert!(is_desktop_id("org.gnome.TextEditor.desktop"));
+        for bad in [
+            "",
+            ".desktop",
+            "--help.desktop",
+            "-x.desktop",
+            "nvim",
+            "a b.desktop",
+            "../x.desktop",
+        ] {
+            assert!(!is_desktop_id(bad), "{bad}");
+        }
     }
 
     #[test]

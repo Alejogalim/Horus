@@ -44,12 +44,9 @@ interface TourSession {
   index: number;
 }
 
-const failOpen = (error: unknown, relPath: string, name?: string) => {
+const failOpen = (error: unknown, name?: string) => {
   if (error instanceof IpcCallError && error.code === "no_app") {
-    const extension = extensionOf(relPath);
-    return extension
-      ? `No app is set to open .${extension} files, so its folder was opened instead.`
-      : "That folder couldn't be opened.";
+    return "No program on this computer could open that, not even its folder.";
   }
   return error instanceof IpcCallError && error.code === "unavailable"
     ? `The folder${name ? ` of ${name}` : ""} isn't on this device right now.`
@@ -504,9 +501,16 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
 
   const openInSystem = async (project: Project, relPath: string) => {
     try {
-      await ipc.projectOpen(project.id, relPath);
+      if ((await ipc.projectOpen(project.id, relPath)) === "opened_folder") {
+        const extension = extensionOf(relPath);
+        report(
+          extension
+            ? `No app is set to open .${extension} files, so its folder was opened instead.`
+            : "No app could open that file, so its folder was opened instead.",
+        );
+      }
     } catch (error) {
-      report(failOpen(error, relPath, project.name));
+      report(failOpen(error, project.name));
     }
   };
 

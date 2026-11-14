@@ -179,8 +179,9 @@ export const ipc = {
   },
   /** Opens a web or mail link in the system browser. */
   openExternal: (url: string): Promise<void> => call(commands.openExternal(url)).then(done),
-  projectOpen: (projectId: string, relPath: string): Promise<void> =>
-    call(commands.projectOpen(projectId, relPath)).then(done),
+  /** Resolves to "opened_folder" when no program could open the file itself. */
+  projectOpen: (projectId: string, relPath: string): Promise<"opened" | "opened_folder"> =>
+    call(commands.projectOpen(projectId, relPath)),
   projectRename: (projectId: string, name: string): Promise<void> =>
     call(commands.projectRename(projectId, name)).then(done),
   /** Opens the system folder dialog. Resolves to false if it was cancelled. */
