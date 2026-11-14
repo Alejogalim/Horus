@@ -560,10 +560,22 @@ pub async fn document_open_external(
     })?;
     let (view, created, path) = opened;
     if created {
+        // Open the editor before anything watches: if no application can open
+        // the file, the temporary copy is removed and the owner is told.
+        let opened =
+            tauri::async_runtime::spawn_blocking(move || open_with_system(path.as_os_str()))
+                .await
+                .map_err(|_| IpcError::internal())?;
+        if let Err(error) = opened {
+            state.with_workspace(|ws| {
+                let mut sessions = state.documents_sessions();
+                let _ = sessions.sync(ws, id);
+                sessions.finish(id);
+                Ok(())
+            })?;
+            return Err(error);
+        }
         start_watch(app.clone(), id);
-        tauri::async_runtime::spawn_blocking(move || {
-            let _ = open_with_system(path.as_os_str());
-        });
     }
     Ok(SessionDto {
         document_id: view.document_id.to_string(),

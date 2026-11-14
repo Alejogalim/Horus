@@ -449,6 +449,12 @@ impl Workspace {
         if changed == 0 {
             return Err(Error::Document("that document does not exist".into()));
         }
+        // The full-text index holds the name too, so a rename is searchable at
+        // once rather than after the text is next extracted.
+        self.store.conn().execute(
+            "UPDATE document_fts SET name = ?2 WHERE document_id = ?1",
+            params![id.to_string(), name],
+        )?;
         self.document(id)
     }
 
@@ -1788,6 +1794,11 @@ mod tests {
         assert!(hits[0].snippet.contains("colorimeter"));
         assert_eq!(ws.search_documents("Chemistry").unwrap().len(), 1);
         assert!(ws.search_documents("absentword").unwrap().is_empty());
+
+        // A rename is searchable immediately, before any re-extraction.
+        ws.rename_document(document.id, "Renamed investigation")
+            .unwrap();
+        assert_eq!(ws.search_documents("Renamed").unwrap().len(), 1);
 
         ws.untag_document(document.id, "school").unwrap();
         assert!(ws.document(document.id).unwrap().tags.is_empty());
