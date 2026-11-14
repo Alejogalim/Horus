@@ -6,9 +6,9 @@
     "semantic_hash": ""
   },
   "Cargo.toml": {
-    "mtime": 1794511703.9787104,
-    "seen": 1794611660.5332322,
-    "ast_hash": "d7699bd3c5f991e2fbb4c936bd02d6f8",
+    "mtime": 1794683051.4921715,
+    "seen": 1794699998.5752912,
+    "ast_hash": "6ecec113f5f56e24534cac3e67a1fe5c",
     "semantic_hash": ""
   },
   "apps/desktop/eslint.config.js": {
@@ -18,45 +18,45 @@
     "semantic_hash": ""
   },
   "apps/desktop/package.json": {
-    "mtime": 1794619409.5735831,
-    "seen": 1794621845.7504046,
-    "ast_hash": "da4a041c128124e5a0e457b77b0b5905",
+    "mtime": 1794695149.0723808,
+    "seen": 1794699998.5753114,
+    "ast_hash": "3e740f264af81cb5391d6560aa642f61",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/Cargo.toml": {
-    "mtime": 1794618039.9577067,
-    "seen": 1794621845.7504056,
-    "ast_hash": "10da0f550b4d6a98af218c87ddb163d6",
+    "mtime": 1794698980.6424155,
+    "seen": 1794699998.5753124,
+    "ast_hash": "4d10369b7411d2c177f07dc41b76791a",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/build.rs": {
-    "mtime": 1794619409.563583,
-    "seen": 1794621845.7504067,
-    "ast_hash": "5b27504d95130a85e5b9f7d0a56c9c7a",
+    "mtime": 1794698980.6424155,
+    "seen": 1794699998.575313,
+    "ast_hash": "607672ce1ad76956a0c7bf8f648c308d",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/capabilities/default.json": {
-    "mtime": 1794619409.563583,
-    "seen": 1794621845.7504075,
-    "ast_hash": "006844260bb00e005ffebb1f0bb1b1d5",
+    "mtime": 1794698980.6424155,
+    "seen": 1794699998.5753138,
+    "ast_hash": "019ecd2b3c4407c477cc8027043d62ad",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/src/commands.rs": {
-    "mtime": 1794656057.4434927,
-    "seen": 1794656116.6104045,
-    "ast_hash": "93217b19e714231f689d23f5b5b3222f",
+    "mtime": 1794698980.6424155,
+    "seen": 1794699998.575316,
+    "ast_hash": "78646bc7259ebb6cbf812c691b401cbc",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/src/error.rs": {
-    "mtime": 1794655860.7980008,
-    "seen": 1794656116.6104057,
-    "ast_hash": "6f59facd790f9a07a3d337f30d8847b4",
+    "mtime": 1794689261.948923,
+    "seen": 1794699998.5753207,
+    "ast_hash": "63fd02b39c5113cea480955f9c633272",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/src/lib.rs": {
-    "mtime": 1794656086.1579185,
-    "seen": 1794656116.6104066,
-    "ast_hash": "7b0db6d4640286f45f2107517b584794",
+    "mtime": 1794698980.6439712,
+    "seen": 1794699998.5753264,
+    "ast_hash": "a8aa8d276f8a530910040a0b785015c6",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/src/main.rs": {
@@ -78,21 +78,21 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/app/App.tsx": {
-    "mtime": 1794581843.786892,
-    "seen": 1794611660.533243,
-    "ast_hash": "f54c8e91ef535e99b8b5263858314de4",
+    "mtime": 1794698980.6439712,
+    "seen": 1794699998.5753772,
+    "ast_hash": "ba4516e7f095252f59938b0442316958",
     "semantic_hash": ""
   },
   "apps/desktop/src/app/Shell.tsx": {
-    "mtime": 1794621075.392932,
-    "seen": 1794621845.75048,
-    "ast_hash": "41db3b8924b2a614e647a1a7c9a512db",
+    "mtime": 1794698980.6439712,
+    "seen": 1794699998.575378,
+    "ast_hash": "62fd7118385f28b4cfc9c7219f99dbe4",
     "semantic_hash": ""
   },
   "apps/desktop/src/components/CommandPalette.tsx": {
-    "mtime": 1794618039.9582043,
-    "seen": 1794621845.7504807,
-    "ast_hash": "3dbe05f9efb439328bfe20123c4b3288",
+    "mtime": 1794695149.0753808,
+    "seen": 1794699998.575379,
+    "ast_hash": "73d539f4abf6585c7a6bbc7a39cd6f72",
     "semantic_hash": ""
   },
   "apps/desktop/src/components/HorusMark.tsx": {
@@ -102,9 +102,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/components/Icon.tsx": {
-    "mtime": 1794618707.7030237,
-    "seen": 1794621845.7504957,
-    "ast_hash": "a9d9e6a735cb647598cfffd8f653cfce",
+    "mtime": 1794695149.0753808,
+    "seen": 1794699998.5753949,
+    "ast_hash": "4ab2bc76020fb83066068db3e6ba8603",
     "semantic_hash": ""
   },
   "apps/desktop/src/components/ParticleField.tsx": {
@@ -114,21 +114,21 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/components/ShortcutSheet.tsx": {
-    "mtime": 1794618039.9588764,
-    "seen": 1794621845.750497,
-    "ast_hash": "36db2616d09c0accd2323e0d95882b9d",
+    "mtime": 1794689029.8839676,
+    "seen": 1794699998.5754104,
+    "ast_hash": "c32bce01862874c520ea917af3376d0b",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/life/LifeScreen.tsx": {
-    "mtime": 1794618039.9588764,
-    "seen": 1794621845.7504978,
-    "ast_hash": "4c9c2ad104cc01c632a85063c95f9d8e",
+    "mtime": 1794683051.4963133,
+    "seen": 1794699998.5754304,
+    "ast_hash": "e8223b8fd52451b4fad25ea5bd050932",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/life/PageEditor.tsx": {
-    "mtime": 1794656052.577734,
-    "seen": 1794656116.6105592,
-    "ast_hash": "4f679ab421fa0462008372333e9ed630",
+    "mtime": 1794695149.0769897,
+    "seen": 1794699998.575431,
+    "ast_hash": "ab0298fca4b7ba7957a55707d057d274",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/life/editorInit.test.ts": {
@@ -144,9 +144,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/features/life/extensions.ts": {
-    "mtime": 1794618039.9593902,
-    "seen": 1794621845.7505152,
-    "ast_hash": "8cb8ed574363f32ed301ea3b1fd9f05e",
+    "mtime": 1794695149.0769897,
+    "seen": 1794699998.5754802,
+    "ast_hash": "ef0559d319bc698d11e5414920d5c8db",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/life/slashCommands.test.ts": {
@@ -156,33 +156,33 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/features/life/slashCommands.ts": {
-    "mtime": 1794618039.959495,
-    "seen": 1794621845.7505164,
-    "ast_hash": "bc4d8804f39b28d9a500e95df1d5f88d",
+    "mtime": 1794683051.4963133,
+    "seen": 1794699998.5754964,
+    "ast_hash": "a91d3ff50909286903fc402055253789",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/Graph.tsx": {
-    "mtime": 1794621075.393108,
-    "seen": 1794621845.7505214,
-    "ast_hash": "6eba161f0c9bb953c554696d654ca45c",
+    "mtime": 1794685222.338186,
+    "seen": 1794699998.5755126,
+    "ast_hash": "b8a5f223b9cb658b3db4a750c3746197",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/ProjectsScreen.tsx": {
-    "mtime": 1794656052.5782988,
-    "seen": 1794656116.610721,
-    "ast_hash": "826d4cac546e77f19568b76f19d007ea",
+    "mtime": 1794685897.2232993,
+    "seen": 1794699998.5755603,
+    "ast_hash": "1d02133e0dc3c60954844d8a085cb9f5",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/graphModel.test.ts": {
-    "mtime": 1794619980.5048249,
-    "seen": 1794621845.7505302,
-    "ast_hash": "69a4b7d51fada526948ac98412613a3e",
+    "mtime": 1794685222.338186,
+    "seen": 1794699998.5756469,
+    "ast_hash": "9f3a9c908e6d3f10e3bd841d45473ff2",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/graphModel.ts": {
-    "mtime": 1794619980.5048249,
-    "seen": 1794621845.750531,
-    "ast_hash": "ac981422a8f7bd1621fa2ac24c834517",
+    "mtime": 1794685222.3391862,
+    "seen": 1794699998.5756478,
+    "ast_hash": "b1ba3abcd30e81bd2da8a5c3df8dae90",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/graphSim.test.ts": {
@@ -192,9 +192,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/graphSim.ts": {
-    "mtime": 1794618039.961695,
-    "seen": 1794621845.7505467,
-    "ast_hash": "436d7e5b61497c5ebd2da4c240bad951",
+    "mtime": 1794685222.3391862,
+    "seen": 1794699998.5756629,
+    "ast_hash": "852356f5de1ed8428731c9b6ef8b52f8",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/vault/RecoveryKeyCard.tsx": {
@@ -204,27 +204,27 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/features/vault/UnlockScreen.tsx": {
-    "mtime": 1794585157.2389045,
-    "seen": 1794611660.5332565,
-    "ast_hash": "c80b57e013299153cf0d5e4b3e24c753",
+    "mtime": 1794698980.6444156,
+    "seen": 1794699998.5757241,
+    "ast_hash": "f16faf1fd4816ade9898c55fcfd0458a",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/vault/VaultPanel.tsx": {
-    "mtime": 1794585183.2712488,
-    "seen": 1794611660.533257,
-    "ast_hash": "03ff5a79a0db9adba15edaf25a21e6a2",
+    "mtime": 1794698980.6444156,
+    "seen": 1794699998.5757248,
+    "ast_hash": "0ad53d03bb37eb4dcf044778946fa15c",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/autoLock.test.ts": {
-    "mtime": 1794585241.0568864,
-    "seen": 1794611660.5332577,
-    "ast_hash": "771df68f58603405c5e56c53b6a87e7a",
+    "mtime": 1794698980.6454155,
+    "seen": 1794699998.5757256,
+    "ast_hash": "16e7b874b79170bf461d7abcf799fd33",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/autoLock.ts": {
-    "mtime": 1794585126.911499,
-    "seen": 1794611660.5332582,
-    "ast_hash": "56b9e8fe139fa76ed71613e7fd7df414",
+    "mtime": 1794698980.6454155,
+    "seen": 1794699998.575726,
+    "ast_hash": "36f925d25dfe0bb2a7b78950b8caaac8",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/base64.ts": {
@@ -234,45 +234,45 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/bindings.ts": {
-    "mtime": 1794656062.127537,
-    "seen": 1794656116.6109784,
-    "ast_hash": "1e9c05df8a6b0547505d299d8cb84c46",
+    "mtime": 1794698980.6454155,
+    "seen": 1794699998.5757415,
+    "ast_hash": "fc5b35461e47fcdf322866cf0b8a7749",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/ipc.ts": {
-    "mtime": 1794656003.9830031,
-    "seen": 1794656116.610979,
-    "ast_hash": "7a87e390e7b5b96d27c8d1076fca84d6",
+    "mtime": 1794698980.6454155,
+    "seen": 1794699998.5757425,
+    "ast_hash": "282e62dc0475c70a5dcf303dfc9e4326",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/markdown.test.ts": {
-    "mtime": 1794618039.9628022,
-    "seen": 1794621845.750633,
-    "ast_hash": "524c735f257f53d54adf46329da27b7c",
+    "mtime": 1794683051.4979239,
+    "seen": 1794699998.5757432,
+    "ast_hash": "c110189c9f41930113b30d1fd48078d3",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/markdown.ts": {
-    "mtime": 1794618039.9638188,
-    "seen": 1794621845.7506337,
-    "ast_hash": "bc789e66f0fb7ba4aee7e374f1b34605",
+    "mtime": 1794695149.0769897,
+    "seen": 1794699998.575744,
+    "ast_hash": "1e421901cd28e10be6fd907a3d2d8340",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/pageTitles.ts": {
-    "mtime": 1794618039.9638188,
-    "seen": 1794621845.7506342,
-    "ast_hash": "6f795d6d37b157e3b457e5a6718238cc",
+    "mtime": 1794695149.077381,
+    "seen": 1794699998.5757456,
+    "ast_hash": "2bcb8adf6708388225e8946a23f2ea86",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/pageTree.test.ts": {
-    "mtime": 1794618039.9638188,
-    "seen": 1794621845.750635,
-    "ast_hash": "d0d59b757c29d101bb79c6269c382d67",
+    "mtime": 1794683051.4979239,
+    "seen": 1794699998.575746,
+    "ast_hash": "246a7eadc936711d70d7988936d46da7",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/pageTree.ts": {
-    "mtime": 1794618039.9638188,
-    "seen": 1794621845.7506356,
-    "ast_hash": "bbc53eddea79986eec27ecf4e3e13585",
+    "mtime": 1794683051.4979239,
+    "seen": 1794699998.5757468,
+    "ast_hash": "d40e1109c3d3eb79cbfeb4167ee8c83b",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/saveRegistry.test.ts": {
@@ -282,9 +282,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/saveRegistry.ts": {
-    "mtime": 1794618039.9638188,
-    "seen": 1794621845.7506504,
-    "ast_hash": "a2b1ea9262edd04820421687aef951a7",
+    "mtime": 1794695149.077381,
+    "seen": 1794699998.575801,
+    "ast_hash": "4119574488b9e6623f5c7c80ac1007ed",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/theme.ts": {
@@ -312,9 +312,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/main.tsx": {
-    "mtime": 1794515250.394061,
-    "seen": 1794611660.5332682,
-    "ast_hash": "bce2d77b065308bc67b9782f86dbd4a7",
+    "mtime": 1794683051.4979239,
+    "seen": 1794699998.575856,
+    "ast_hash": "181bf9d37c386e2fa55cc2282c7172be",
     "semantic_hash": ""
   },
   "apps/desktop/tsconfig.json": {
@@ -396,57 +396,51 @@
     "semantic_hash": ""
   },
   "crates/horus-core/Cargo.toml": {
-    "mtime": 1794655860.8006427,
-    "seen": 1794656116.6113214,
-    "ast_hash": "7b6512e66a7937eaa9b82f138a93a52d",
+    "mtime": 1794698980.6454155,
+    "seen": 1794699998.5760107,
+    "ast_hash": "3b3e60262138eb5d4e642eab54ebdc03",
     "semantic_hash": ""
   },
   "crates/horus-core/src/domain/backup.rs": {
-    "mtime": 1794618039.9643729,
-    "seen": 1794621845.750858,
-    "ast_hash": "5edb1541cee7f7940e7f39e933578b07",
+    "mtime": 1794698980.6454155,
+    "seen": 1794699998.5760114,
+    "ast_hash": "118628c0f9519e9e35efc8abb20a82ea",
     "semantic_hash": ""
   },
   "crates/horus-core/src/domain/index.rs": {
-    "mtime": 1794618039.9644322,
-    "seen": 1794621845.7508595,
-    "ast_hash": "f4a0b463fc8eb5840cf8a9e4cf213089",
+    "mtime": 1794695149.0783012,
+    "seen": 1794699998.5760405,
+    "ast_hash": "6f2d76b8bea0155cb21e4e917d73ccb4",
     "semantic_hash": ""
   },
   "crates/horus-core/src/domain/mod.rs": {
-    "mtime": 1794621129.7306256,
-    "seen": 1794621845.7508602,
-    "ast_hash": "2e149cd7e3b24b27ec06531981b7adea",
-    "semantic_hash": ""
-  },
-  "crates/horus-core/src/domain/projects.rs": {
-    "mtime": 1794655860.8018231,
-    "seen": 1794656116.6113784,
-    "ast_hash": "4c277359a26f210757f1f86d24fe8def",
+    "mtime": 1794698980.6464155,
+    "seen": 1794699998.5760472,
+    "ast_hash": "9742eeb985971a84b6549a792429af03",
     "semantic_hash": ""
   },
   "crates/horus-core/src/error.rs": {
-    "mtime": 1794584976.0001476,
-    "seen": 1794611660.53328,
-    "ast_hash": "5e98e0204e6eb1c95b31ad660ba100e5",
+    "mtime": 1794689029.8899677,
+    "seen": 1794699998.576068,
+    "ast_hash": "55eee56a4fffa22b1eea9184494cb2fb",
     "semantic_hash": ""
   },
   "crates/horus-core/src/lib.rs": {
-    "mtime": 1794511344.3311217,
-    "seen": 1794611660.5332808,
-    "ast_hash": "0fe4c804f08a5dfc61d05eb7a3d0fb21",
+    "mtime": 1794685222.344186,
+    "seen": 1794699998.5760686,
+    "ast_hash": "4835f75f7c9643c2bb2168bd3c7cd171",
     "semantic_hash": ""
   },
   "crates/horus-core/src/store/mod.rs": {
-    "mtime": 1794618039.9649312,
-    "seen": 1794621845.750888,
-    "ast_hash": "0d5db20933031056b66cb97f2100e69b",
+    "mtime": 1794698980.6464155,
+    "seen": 1794699998.5760741,
+    "ast_hash": "0e12664b2356fa52239d026c02bafcfe",
     "semantic_hash": ""
   },
   "crates/horus-core/src/vault/mod.rs": {
-    "mtime": 1794584982.1587005,
-    "seen": 1794611660.533282,
-    "ast_hash": "a79bbe558abb074332a33c8049cd3b51",
+    "mtime": 1794698980.6464155,
+    "seen": 1794699998.576075,
+    "ast_hash": "551f1a0fa1997f359f1e800c0e41551e",
     "semantic_hash": ""
   },
   "crates/horus-core/src/vault/recovery.rs": {
@@ -468,9 +462,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1794582742.9037738,
-    "seen": 1794611660.533285,
-    "ast_hash": "21f020b7c47ceba59cdebfd22391ed09",
+    "mtime": 1794699264.918274,
+    "seen": 1794699998.5761209,
+    "ast_hash": "fd36e844b20891a5195c8d6cddb290de",
     "semantic_hash": ""
   },
   "apps/desktop/index.html": {
@@ -492,9 +486,9 @@
     "semantic_hash": ""
   },
   "docs/ARCHITECTURE.md": {
-    "mtime": 1794585362.3085036,
-    "seen": 1794611660.5332873,
-    "ast_hash": "391b8d761871b88ec0fbdf6e3dc50409",
+    "mtime": 1794685222.3461862,
+    "seen": 1794699998.5761554,
+    "ast_hash": "f84bf83812bb30248bf1f657e6866151",
     "semantic_hash": ""
   },
   "docs/decisions/0001-connector-sources.md": {
@@ -516,9 +510,9 @@
     "semantic_hash": ""
   },
   "docs/ROADMAP.md": {
-    "mtime": 1794621842.5931845,
-    "seen": 1794621845.7509885,
-    "ast_hash": "d2ea249e2fc1fbce45901f93fce5adb0",
+    "mtime": 1794699264.9178593,
+    "seen": 1794699998.5761561,
+    "ast_hash": "fac059924a77a00ae8b5c5f1bac0ca8b",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/FileTree.tsx": {
@@ -546,15 +540,15 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/ProjectCards.tsx": {
-    "mtime": 1794618707.7030237,
-    "seen": 1794621845.750524,
-    "ast_hash": "2c75bff087edb5eaf21eb113beb076dd",
+    "mtime": 1794685222.338186,
+    "seen": 1794699998.5755587,
+    "ast_hash": "b4b6e13ed7a7efaf8931bb2faaece67c",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/ProjectPage.tsx": {
-    "mtime": 1794655860.7984347,
-    "seen": 1794656116.61072,
-    "ast_hash": "5636f62d6a6b5a2aacb415c4b7626cdf",
+    "mtime": 1794685222.338186,
+    "seen": 1794699998.5755596,
+    "ast_hash": "5426da3f16240c7557b235d384a78449",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/Treemap.test.ts": {
@@ -606,9 +600,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/tour.test.ts": {
-    "mtime": 1794621075.3935556,
-    "seen": 1794621845.7505488,
-    "ast_hash": "ea38619914382343c258ef8c583c60dc",
+    "mtime": 1794683051.4969237,
+    "seen": 1794699998.5756934,
+    "ast_hash": "7928fa5fc759d38377afacd92dd5381c",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/tour.ts": {
@@ -630,15 +624,15 @@
     "semantic_hash": ""
   },
   "crates/horus-core/src/domain/preview.rs": {
-    "mtime": 1794655860.800863,
-    "seen": 1794656116.6113777,
-    "ast_hash": "a345a625f5ffe35337551dfdb8d69a3b",
+    "mtime": 1794685222.340186,
+    "seen": 1794699998.5760484,
+    "ast_hash": "68064f4f82c8631c28c43a555beaef4c",
     "semantic_hash": ""
   },
   "crates/horus-core/src/domain/summary.rs": {
-    "mtime": 1794655860.8018632,
-    "seen": 1794656116.6113791,
-    "ast_hash": "3f130218648683e3b266c33e1cb16f7b",
+    "mtime": 1794685222.341186,
+    "seen": 1794699998.5760536,
+    "ast_hash": "e66d74bf9a981aed8abbd6ff0bbdde52",
     "semantic_hash": ""
   },
   "docs/plans/m1-review.md": {
@@ -683,10 +677,904 @@
     "ast_hash": "7d32cd0ba7dde1d40b0450849d42fdc7",
     "semantic_hash": ""
   },
+  "docs/decisions/0002-horus-as-life-database.md": {
+    "mtime": 1794683051.5003886,
+    "seen": 1794699998.57617,
+    "ast_hash": "bf6290e21dc2eb8ac71245edc013d59b",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/collection_commands.rs": {
+    "mtime": 1794683051.4939237,
+    "seen": 1794699998.5753152,
+    "ast_hash": "85a6f3de75e1c07ce952893a5811c105",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/document_commands.rs": {
+    "mtime": 1794695149.0743809,
+    "seen": 1794699998.5753171,
+    "ast_hash": "c2f4b18a3d993a89329d308a99f7358c",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/door_backend.rs": {
+    "mtime": 1794685222.337192,
+    "seen": 1794699998.5753186,
+    "ast_hash": "f316772ea5db124afc02a9f45a8a119e",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/door_commands.rs": {
+    "mtime": 1794695149.0753808,
+    "seen": 1794699998.575319,
+    "ast_hash": "39f24873289e80718b54f795b0dd81ae",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/door_server.rs": {
+    "mtime": 1794685222.337192,
+    "seen": 1794699998.57532,
+    "ast_hash": "b0b120b5228c3fd208b45421da144814",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/hardening/idle.rs": {
+    "mtime": 1794698980.6424155,
+    "seen": 1794699998.575322,
+    "ast_hash": "61ed9c3c24238bba95a4e8cbf5b7a5d8",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/hardening/lock_events.rs": {
+    "mtime": 1794698980.6439712,
+    "seen": 1794699998.5753226,
+    "ast_hash": "a2929ee4947fa1a16d249db215552acc",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/hardening/mod.rs": {
+    "mtime": 1794698980.6439712,
+    "seen": 1794699998.5753233,
+    "ast_hash": "a6bd1f497874d6cebaea973c9d0c8092",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/hardening_commands.rs": {
+    "mtime": 1794698980.6439712,
+    "seen": 1794699998.5753238,
+    "ast_hash": "2ebcbfb914dd3ed0d5c363e26b9bf4cd",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/inbox_commands.rs": {
+    "mtime": 1794683051.4949238,
+    "seen": 1794699998.5753248,
+    "ast_hash": "0588f4bb7897297f45052e3c3de16874",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/keys_commands.rs": {
+    "mtime": 1794689029.8829675,
+    "seen": 1794699998.5753257,
+    "ast_hash": "61c36faa1295a93c677c470109df642e",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/polish_commands.rs": {
+    "mtime": 1794685222.337192,
+    "seen": 1794699998.5753455,
+    "ast_hash": "68527c80082e6b126fe6828757115fe8",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/project_commands.rs": {
+    "mtime": 1794685863.9892254,
+    "seen": 1794699998.5753462,
+    "ast_hash": "4f0de0726f9fffa759c611e90e83b2cc",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/semantic_commands.rs": {
+    "mtime": 1794685222.337192,
+    "seen": 1794699998.575347,
+    "ast_hash": "f9dd99cd0d8bfbd0e274bac14a8448ad",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/src/transfer_commands.rs": {
+    "mtime": 1794683051.4949238,
+    "seen": 1794699998.575362,
+    "ast_hash": "8db5b549a082c9acb261604be466bd64",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src-tauri/tests/http_api.rs": {
+    "mtime": 1794695149.0753808,
+    "seen": 1794699998.575376,
+    "ast_hash": "cdd7bc854e8bbf231aacd1626b2d2805",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/apps/ConnectedAppsPanel.tsx": {
+    "mtime": 1794695149.0753808,
+    "seen": 1794699998.5754108,
+    "ast_hash": "74fc7c5c9eeb9a8fdc9648dd7f417866",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/apps/appsModel.test.ts": {
+    "mtime": 1794683051.4959414,
+    "seen": 1794699998.575412,
+    "ast_hash": "94a28358a62de8714fe0c9fd03d6049e",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/apps/appsModel.ts": {
+    "mtime": 1794695149.0753808,
+    "seen": 1794699998.5754128,
+    "ast_hash": "4fcfd88fbc9084dbb843a03778089ffe",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/collections/CollectionTable.tsx": {
+    "mtime": 1794683051.4959414,
+    "seen": 1794699998.5754135,
+    "ast_hash": "6d90005db282b02e790a841aaba8871e",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/collections/CollectionsScreen.tsx": {
+    "mtime": 1794689117.0058663,
+    "seen": 1794699998.575414,
+    "ast_hash": "a076bb4d69f361afa59fc446a3f78fcc",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/collections/Confirm.tsx": {
+    "mtime": 1794683051.4960115,
+    "seen": 1794699998.5754151,
+    "ast_hash": "40bc8634ab32f04c28da6beb3df822db",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/collections/CsvImportDialog.tsx": {
+    "mtime": 1794683051.4960115,
+    "seen": 1794699998.5754158,
+    "ast_hash": "dfdb9985d9a0c0d60d9d60f2cc3f7932",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/collections/EntryPane.tsx": {
+    "mtime": 1794683051.4960115,
+    "seen": 1794699998.5754166,
+    "ast_hash": "704776c3ea8b4d6fb7757af96bf0f54a",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/collections/FieldEditor.tsx": {
+    "mtime": 1794683051.4960115,
+    "seen": 1794699998.5754173,
+    "ast_hash": "d82318cf9dd02fd7707ca844deb13de0",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/collections/Fields.tsx": {
+    "mtime": 1794683051.4960115,
+    "seen": 1794699998.5754178,
+    "ast_hash": "2ba4a3212f07d1e9e641cf89f034ade6",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/collections/ViewBar.tsx": {
+    "mtime": 1794683051.4960115,
+    "seen": 1794699998.575419,
+    "ast_hash": "d6b6aa62165d58cd41777111a60f7d0e",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/collections/model.test.ts": {
+    "mtime": 1794683051.4960115,
+    "seen": 1794699998.5754197,
+    "ast_hash": "fa2dfef180490ecc7e9715f56993bf19",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/collections/model.ts": {
+    "mtime": 1794683051.4960115,
+    "seen": 1794699998.5754204,
+    "ast_hash": "eebb32ed7fa362f321a3a1354d1cf164",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/documents/DocumentPreview.tsx": {
+    "mtime": 1794695149.0753808,
+    "seen": 1794699998.5754209,
+    "ast_hash": "0468cf35ab8d900fe0c29a973d43a8a0",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/documents/DocumentsScreen.tsx": {
+    "mtime": 1794695806.768133,
+    "seen": 1794699998.5754218,
+    "ast_hash": "9e2f8b57b94ebed87c715618804875b6",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/documents/documentsModel.test.ts": {
+    "mtime": 1794695149.0769897,
+    "seen": 1794699998.5754223,
+    "ast_hash": "73b57c1a5a7b4d081c1818e1409c4f98",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/documents/documentsModel.ts": {
+    "mtime": 1794695149.0769897,
+    "seen": 1794699998.575423,
+    "ast_hash": "90c936a016a85cfbadeb0756968ca6b1",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/inbox/InboxScreen.tsx": {
+    "mtime": 1794685222.337192,
+    "seen": 1794699998.5754237,
+    "ast_hash": "092a75fda1883b5c38ebf687d3eb19dc",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/inbox/diff.test.ts": {
+    "mtime": 1794683051.4963133,
+    "seen": 1794699998.5754244,
+    "ast_hash": "016480fc7c0624c3d96e9540228f0d9f",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/inbox/diff.ts": {
+    "mtime": 1794683051.4963133,
+    "seen": 1794699998.5754254,
+    "ast_hash": "9049464bfaa3370abeda9467613d2d7f",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/inbox/inboxModel.test.ts": {
+    "mtime": 1794683051.4963133,
+    "seen": 1794699998.575426,
+    "ast_hash": "45ba02d0ff6ef80de2ba43c7c4c5f95a",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/inbox/inboxModel.ts": {
+    "mtime": 1794683051.4963133,
+    "seen": 1794699998.5754266,
+    "ast_hash": "61ba7ea0029cc5a34756a17130ca133e",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/keys/KeyForm.tsx": {
+    "mtime": 1794689029.8849676,
+    "seen": 1794699998.5754273,
+    "ast_hash": "b0689686cdea02cfd0ee10b5b74d98cb",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/keys/KeysScreen.tsx": {
+    "mtime": 1794689029.885149,
+    "seen": 1794699998.5754278,
+    "ast_hash": "8da3077947fa414be92d18ac3a04cf96",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/keys/keysModel.test.ts": {
+    "mtime": 1794689029.885149,
+    "seen": 1794699998.5754287,
+    "ast_hash": "a9cfa25920385a35816db5c42ac02bda",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/keys/keysModel.ts": {
+    "mtime": 1794689029.8859675,
+    "seen": 1794699998.5754292,
+    "ast_hash": "fa54e53b070036842adb4b780a01e9d8",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/life/IconPicker.tsx": {
+    "mtime": 1794683051.4963133,
+    "seen": 1794699998.57543,
+    "ast_hash": "671719f3715b8d0b602011f7b97ae9d2",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/life/PageIcon.tsx": {
+    "mtime": 1794683051.4963133,
+    "seen": 1794699998.5754318,
+    "ast_hash": "9903f97d1a4d00792a93964089c9712f",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/life/QuickCapture.tsx": {
+    "mtime": 1794683051.4963133,
+    "seen": 1794699998.5754325,
+    "ast_hash": "92ba83a6ca44d7438008cd3c6bd2174a",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/life/TemplatesPanel.tsx": {
+    "mtime": 1794683051.4963133,
+    "seen": 1794699998.57545,
+    "ast_hash": "2275b8146758b6cc8738b76a3f724eaa",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/life/TransferPanel.tsx": {
+    "mtime": 1794683051.4963133,
+    "seen": 1794699998.5754507,
+    "ast_hash": "a424ab71d354b479ea3e15c79cb9d6a7",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/projects/NoteComposer.tsx": {
+    "mtime": 1794685889.6579688,
+    "seen": 1794699998.575543,
+    "ast_hash": "92f24f25e611ca10e1207f0bf3da3e08",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/projects/notesAbout.test.ts": {
+    "mtime": 1794685897.2265499,
+    "seen": 1794699998.5756772,
+    "ast_hash": "d9484340b6540a6dbfbcc3454bc1a87d",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/projects/notesAbout.ts": {
+    "mtime": 1794685897.2257643,
+    "seen": 1794699998.575678,
+    "ast_hash": "f84a023dd7bd5f8b39c1da0813c8913c",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/vault/PassphraseMeter.tsx": {
+    "mtime": 1794698980.6439712,
+    "seen": 1794699998.5757084,
+    "ast_hash": "e1fffd2f22736c35140b59c5c3e4f506",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/lib/markdownFixtures.test.ts": {
+    "mtime": 1794695149.077381,
+    "seen": 1794699998.5757446,
+    "ast_hash": "2659794c8d3ade9b9011bc267939c12c",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/lib/semantic.test.ts": {
+    "mtime": 1794683051.4979239,
+    "seen": 1794699998.5758016,
+    "ast_hash": "61e4a704f54b2e94928d539468ab06b8",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/lib/semantic.ts": {
+    "mtime": 1794683051.4979239,
+    "seen": 1794699998.5758023,
+    "ast_hash": "7955664dd149d3f427efd9cc4d404b62",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/collections/builtins.rs": {
+    "mtime": 1794683051.4979239,
+    "seen": 1794699998.5760124,
+    "ast_hash": "74bcb56ad85960837df95f504e1cd8ad",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/collections/csv.rs": {
+    "mtime": 1794683051.4983506,
+    "seen": 1794699998.576013,
+    "ast_hash": "f1f303633930e7d439748f3f547537e5",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/collections/entries.rs": {
+    "mtime": 1794683051.4983506,
+    "seen": 1794699998.5760138,
+    "ast_hash": "fc2e58dc5642c7ef0aff286d2d36a95b",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/collections/mod.rs": {
+    "mtime": 1794683051.4983506,
+    "seen": 1794699998.576016,
+    "ast_hash": "37a3b390d0a1e9ae50e575ade853fb0b",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/collections/relations.rs": {
+    "mtime": 1794683051.4983506,
+    "seen": 1794699998.5760167,
+    "ast_hash": "857e56da62eea534c3caf7e02add4c8e",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/collections/schema.rs": {
+    "mtime": 1794683051.4983506,
+    "seen": 1794699998.5760174,
+    "ast_hash": "c9e29c4c8b1263d0ca3321cd2639ae21",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/collections/values.rs": {
+    "mtime": 1794683051.4983506,
+    "seen": 1794699998.576018,
+    "ast_hash": "4c65dc50fada08aa6c32a5ee75e6849c",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/collections/views.rs": {
+    "mtime": 1794683051.4983506,
+    "seen": 1794699998.5760186,
+    "ast_hash": "c5748e686490a8ea22bb5e5471a22f0d",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/daily.rs": {
+    "mtime": 1794683051.4983506,
+    "seen": 1794699998.5760195,
+    "ast_hash": "68f7cc388d291091a97153e961b5abdb",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/documents/extract.rs": {
+    "mtime": 1794695149.077381,
+    "seen": 1794699998.5760202,
+    "ast_hash": "3eeebfc9a1ef89b56c9788108c8cccb8",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/documents/filestore.rs": {
+    "mtime": 1794695149.0783012,
+    "seen": 1794699998.5760207,
+    "ast_hash": "7a643ac7291d60de5b094180458904c0",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/documents/handlers.rs": {
+    "mtime": 1794695149.0783012,
+    "seen": 1794699998.5760214,
+    "ast_hash": "8bf7795e9e3b5506e1f4b278c2823c00",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/documents/html.rs": {
+    "mtime": 1794695149.0783012,
+    "seen": 1794699998.576022,
+    "ast_hash": "f8fd52b335c2299d3e262ff588c03305",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/documents/mod.rs": {
+    "mtime": 1794695149.0783012,
+    "seen": 1794699998.5760229,
+    "ast_hash": "2fbc9f97df8f3faa65b9f12de5af3f77",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/documents/preview.rs": {
+    "mtime": 1794695149.0783012,
+    "seen": 1794699998.5760236,
+    "ast_hash": "9371012f6a1cd9dd87eaac8f15b5edcf",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/documents/session.rs": {
+    "mtime": 1794695149.0783012,
+    "seen": 1794699998.576024,
+    "ast_hash": "3b9048b4012aa4452df945691d32eec3",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/inbox.rs": {
+    "mtime": 1794683051.4983506,
+    "seen": 1794699998.5760398,
+    "ast_hash": "0cece59ecd5980ec615a7d558880e13c",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/keys/breach.rs": {
+    "mtime": 1794689029.8879676,
+    "seen": 1794699998.5760412,
+    "ast_hash": "b80a1120854c599bcdab29046edcc351",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/keys/clipboard.rs": {
+    "mtime": 1794689029.8879676,
+    "seen": 1794699998.576042,
+    "ast_hash": "66f325c88c79dab4a09a7c940d213e88",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/keys/generator.rs": {
+    "mtime": 1794689029.8879676,
+    "seen": 1794699998.576043,
+    "ast_hash": "fef8ab81242bea7d7036faff66dc84c4",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/keys/mod.rs": {
+    "mtime": 1794689029.8879676,
+    "seen": 1794699998.5760436,
+    "ast_hash": "837e01b4890ab8ea7787d9893d255763",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/keys/secret.rs": {
+    "mtime": 1794689029.8879676,
+    "seen": 1794699998.5760443,
+    "ast_hash": "8119f95d8b47661006b7832ac4b6b929",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/keys/words.rs": {
+    "mtime": 1794689029.8889675,
+    "seen": 1794699998.576045,
+    "ast_hash": "624d39b456db2748596a0425f49d9d94",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/markdown.rs": {
+    "mtime": 1794695149.0783012,
+    "seen": 1794699998.5760455,
+    "ast_hash": "079b0ea24e51e1f2d7cbc5b4d7bb4fc5",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/markdown_test.rs": {
+    "mtime": 1794695149.0783012,
+    "seen": 1794699998.576046,
+    "ast_hash": "f19d075b0a9175a96fe28dc840e5896e",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/order.rs": {
+    "mtime": 1794683051.4989238,
+    "seen": 1794699998.5760477,
+    "ast_hash": "997d91426a9ad7e0ac8bc80696d1ea9e",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/semantic/changes.rs": {
+    "mtime": 1794683051.4989238,
+    "seen": 1794699998.5760489,
+    "ast_hash": "2e73494bdb0e820df261e5587bf971f8",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/semantic/chunk.rs": {
+    "mtime": 1794683051.4991302,
+    "seen": 1794699998.5760496,
+    "ast_hash": "4048c337b06738728ff6d4ba64987609",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/semantic/embedder.rs": {
+    "mtime": 1794683051.4991302,
+    "seen": 1794699998.5760503,
+    "ast_hash": "a8570224e9c6c524f36a518dd583b31b",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/semantic/mod.rs": {
+    "mtime": 1794695149.0783808,
+    "seen": 1794699998.576051,
+    "ast_hash": "7d04902c42a7114e4e4acf4ce5b88167",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/semantic/refresh.rs": {
+    "mtime": 1794683051.4991302,
+    "seen": 1794699998.5760515,
+    "ast_hash": "625f6a1bc19de1756eb9f9b9e5f06c36",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/semantic/search.rs": {
+    "mtime": 1794683051.4991302,
+    "seen": 1794699998.5760522,
+    "ast_hash": "001f2c8be8bda26466f0623a1ba6834c",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/semantic/store.rs": {
+    "mtime": 1794683051.4991302,
+    "seen": 1794699998.5760527,
+    "ast_hash": "c4a5c78bdab878ad59c040aa35ec1169",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/tags.rs": {
+    "mtime": 1794689196.5764213,
+    "seen": 1794699998.5760543,
+    "ast_hash": "9727255c18d70df3fb5e970f0927cca0",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/templates.rs": {
+    "mtime": 1794683051.4991302,
+    "seen": 1794699998.5760548,
+    "ast_hash": "1748ccc905be4e74c919c95e01a81c50",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/transfer.rs": {
+    "mtime": 1794683051.4991302,
+    "seen": 1794699998.5760555,
+    "ast_hash": "a845d26d16e966324edbb9dcce24d534",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/domain/transfer/tests.rs": {
+    "mtime": 1794683051.4991302,
+    "seen": 1794699998.576056,
+    "ast_hash": "e4110da77967b0bf6ec7ac9f4e2d21d7",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/apps.rs": {
+    "mtime": 1794685222.341186,
+    "seen": 1794699998.5760567,
+    "ast_hash": "916544a935abd9728f3f8d822af2bf57",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/collections.rs": {
+    "mtime": 1794685222.341186,
+    "seen": 1794699998.5760574,
+    "ast_hash": "f9908a088eb7030b2137f394e24aa0ae",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/context.rs": {
+    "mtime": 1794695149.0783808,
+    "seen": 1794699998.5760581,
+    "ast_hash": "43ecfa29b4839a17959e57c7321b139a",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/documents.rs": {
+    "mtime": 1794695149.0783808,
+    "seen": 1794699998.5760589,
+    "ast_hash": "5d4edc64f1c0353c5ba172f80e62f329",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/error.rs": {
+    "mtime": 1794685222.3421862,
+    "seen": 1794699998.5760593,
+    "ast_hash": "d11a2f1d406e5feba58165101379fe8c",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/inbox.rs": {
+    "mtime": 1794685222.3421862,
+    "seen": 1794699998.5760598,
+    "ast_hash": "a04fe6b48e31c1028236a05af49cda36",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/life.rs": {
+    "mtime": 1794695149.0783808,
+    "seen": 1794699998.5760608,
+    "ast_hash": "fe86f95f3680b92ea98c70a9be19b1e4",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/log.rs": {
+    "mtime": 1794683051.4995968,
+    "seen": 1794699998.5760612,
+    "ast_hash": "09e355ff459a4c454edeab2ff39e5810",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/mod.rs": {
+    "mtime": 1794695149.0783808,
+    "seen": 1794699998.576062,
+    "ast_hash": "53080a102b6e9f19621352da3f81da3c",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/projects.rs": {
+    "mtime": 1794685222.3431861,
+    "seen": 1794699998.5760624,
+    "ast_hash": "7a1d4c215607b19504fd045b934636f9",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/ratelimit.rs": {
+    "mtime": 1794683051.4995968,
+    "seen": 1794699998.5760632,
+    "ast_hash": "caf1bcd72c0599a2e40d6afa30d22ad1",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/registry.rs": {
+    "mtime": 1794695149.0783808,
+    "seen": 1794699998.5760636,
+    "ast_hash": "0d0e31a840f3f8bdb20c9b3e4fa53a49",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/scopes.rs": {
+    "mtime": 1794695149.079381,
+    "seen": 1794699998.5760643,
+    "ast_hash": "eb32628237b5e49efebfdfe3d6c240c4",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/semantic.rs": {
+    "mtime": 1794695149.079381,
+    "seen": 1794699998.576065,
+    "ast_hash": "e823aee9fc5452d96a204769d4b4957d",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/service.rs": {
+    "mtime": 1794685222.344186,
+    "seen": 1794699998.5760655,
+    "ast_hash": "af3811567be85e474abc7a95a5b9bd78",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/visibility.rs": {
+    "mtime": 1794695149.079381,
+    "seen": 1794699998.5760663,
+    "ast_hash": "01c5741417ec71bd49bd31c8f62e4b10",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/door/wire.rs": {
+    "mtime": 1794683051.4999237,
+    "seen": 1794699998.576067,
+    "ast_hash": "a29ecd2643f15494bfac7ea9c6303e26",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/projects/content.rs": {
+    "mtime": 1794685864.1432276,
+    "seen": 1794699998.5760694,
+    "ast_hash": "b7af664457b660d6241c479c4f0f0609",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/projects/folders.rs": {
+    "mtime": 1794685222.3457808,
+    "seen": 1794699998.57607,
+    "ast_hash": "134830488dcb94cb5abc777b8fe223d0",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/projects/graph.rs": {
+    "mtime": 1794685222.3457808,
+    "seen": 1794699998.5760705,
+    "ast_hash": "4dd5fae0a9953ce1cf47377ad6521837",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/projects/migrate.rs": {
+    "mtime": 1794685222.3457808,
+    "seen": 1794699998.5760713,
+    "ast_hash": "0364646a7cf641d3cb9e708276770d9e",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/projects/mirror.rs": {
+    "mtime": 1794685222.3460612,
+    "seen": 1794699998.576072,
+    "ast_hash": "9c79046c3012087a73e0b3ffee3d2309",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/projects/mod.rs": {
+    "mtime": 1794685222.3460612,
+    "seen": 1794699998.5760727,
+    "ast_hash": "320b7371262578eb1a6fb4ae36e66ef8",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/projects/tours.rs": {
+    "mtime": 1794685222.3460612,
+    "seen": 1794699998.5760734,
+    "ast_hash": "9eff284502c834d66e30db65118707f9",
+    "semantic_hash": ""
+  },
+  "crates/horus-core/src/vault/strength.rs": {
+    "mtime": 1794698980.6464155,
+    "seen": 1794699998.5760896,
+    "ast_hash": "0f2cb0c8711bc19d48619bdba8d52df2",
+    "semantic_hash": ""
+  },
+  "crates/horus-mcp/Cargo.toml": {
+    "mtime": 1794685222.3460612,
+    "seen": 1794699998.5760903,
+    "ast_hash": "30fbc72ae283bd022c15c4f25dc70f5d",
+    "semantic_hash": ""
+  },
+  "crates/horus-mcp/src/client.rs": {
+    "mtime": 1794683051.5003538,
+    "seen": 1794699998.5760908,
+    "ast_hash": "6d4df49e524791d709b13b462af490c4",
+    "semantic_hash": ""
+  },
+  "crates/horus-mcp/src/main.rs": {
+    "mtime": 1794683051.5003886,
+    "seen": 1794699998.5760918,
+    "ast_hash": "e8114fcc32b5c20c5689c737b48970ed",
+    "semantic_hash": ""
+  },
+  "crates/horus-mcp/src/mcp.rs": {
+    "mtime": 1794683051.5003886,
+    "seen": 1794699998.5760925,
+    "ast_hash": "5dcf97c1037403a204352e013ef92095",
+    "semantic_hash": ""
+  },
+  "crates/horus-mcp/tests/mcp_stdio.rs": {
+    "mtime": 1794683051.5003886,
+    "seen": 1794699998.5760932,
+    "ast_hash": "bfdb41b790100c0726989b5238a2677c",
+    "semantic_hash": ""
+  },
+  "crates/horus-mcp/tests/projects_locked.rs": {
+    "mtime": 1794685222.3460612,
+    "seen": 1794699998.5760937,
+    "ast_hash": "d57046a3d2f854fcacf08870d2233933",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/blocks.json": {
+    "mtime": 1794683051.5008066,
+    "seen": 1794699998.5760944,
+    "ast_hash": "2bc1a7e2397a9d94b10c8a2b7495e586",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/documents.json": {
+    "mtime": 1794695149.080381,
+    "seen": 1794699998.5760953,
+    "ast_hash": "899761d3a455f2ac6eb133ecd48f8a26",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/everything.json": {
+    "mtime": 1794683051.5008318,
+    "seen": 1794699998.5760958,
+    "ast_hash": "b28436db2b3170df0cc925bf25474b0b",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/lists.json": {
+    "mtime": 1794683051.5008318,
+    "seen": 1794699998.5760965,
+    "ast_hash": "409f45f67f426d56cc57ea2653d8e8c9",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/marks.json": {
+    "mtime": 1794683051.5008318,
+    "seen": 1794699998.5760972,
+    "ast_hash": "8f2d10c0099afafb3ae3143cc054e180",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/math.json": {
+    "mtime": 1794683051.5008318,
+    "seen": 1794699998.5760977,
+    "ast_hash": "c16108374191582d08c5e10101f41462",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/pictures.json": {
+    "mtime": 1794683051.5009239,
+    "seen": 1794699998.5760984,
+    "ast_hash": "b08b493dbe048be7f518651cbba990ab",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/unknown.json": {
+    "mtime": 1794683051.5009239,
+    "seen": 1794699998.5760994,
+    "ast_hash": "a3d192dbc2deca44cd502b33a3c282a9",
+    "semantic_hash": ""
+  },
+  "docs/API.md": {
+    "mtime": 1794695149.080381,
+    "seen": 1794699998.5761547,
+    "ast_hash": "a056aea69e200c94f2693860bfbc2941",
+    "semantic_hash": ""
+  },
+  "docs/THREAT_MODEL.md": {
+    "mtime": 1794699264.9169788,
+    "seen": 1794699998.5761569,
+    "ast_hash": "aba7b8aaded101107a7b4277d89233b8",
+    "semantic_hash": ""
+  },
+  "docs/decisions/0003-local-embeddings.md": {
+    "mtime": 1794683051.5003886,
+    "seen": 1794699998.5761707,
+    "ast_hash": "43e9e5fc4bf489ac7d8a744e87b43dd2",
+    "semantic_hash": ""
+  },
+  "docs/decisions/0004-projects-outside-the-vault.md": {
+    "mtime": 1794685222.3461862,
+    "seen": 1794699998.5761716,
+    "ast_hash": "a87e9d598b2ca6d9271a4de424d376e4",
+    "semantic_hash": ""
+  },
+  "docs/decisions/0005-keys.md": {
+    "mtime": 1794689029.8899677,
+    "seen": 1794699998.5761724,
+    "ast_hash": "d9c587810d8a35b1f8f25908007d5d3f",
+    "semantic_hash": ""
+  },
+  "docs/decisions/0006-documents.md": {
+    "mtime": 1794695149.080381,
+    "seen": 1794699998.5761728,
+    "ast_hash": "4a700025039aef6556fa88d6d3a5b0ef",
+    "semantic_hash": ""
+  },
+  "docs/decisions/0007-vault-hardening.md": {
+    "mtime": 1794698980.6464155,
+    "seen": 1794699998.5761735,
+    "ast_hash": "3b083524118d98fa0b4a6cd299c5b67f",
+    "semantic_hash": ""
+  },
+  "docs/reports/feature-5-documents.md": {
+    "mtime": 1794695149.080381,
+    "seen": 1794699998.5762331,
+    "ast_hash": "9a5de75784eb0801ee048b68fbfce3f9",
+    "semantic_hash": ""
+  },
+  "docs/research/vklass.md": {
+    "mtime": 1794668181.3761823,
+    "seen": 1794699998.576234,
+    "ast_hash": "bfd549014531c09301fa175f45db84cb",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/blocks.md": {
+    "mtime": 1794683051.5008318,
+    "seen": 1794699998.5762348,
+    "ast_hash": "57e616decdc4333fb029fd1f00ed2a17",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/documents.md": {
+    "mtime": 1794695149.080381,
+    "seen": 1794699998.5762355,
+    "ast_hash": "3ef4b4c9290d74dcab2e150dc59d3831",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/everything.md": {
+    "mtime": 1794683051.5008318,
+    "seen": 1794699998.576236,
+    "ast_hash": "3d6d9c8fa2715e4a66c36938295f6f33",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/lists.md": {
+    "mtime": 1794683051.5008318,
+    "seen": 1794699998.5762367,
+    "ast_hash": "d8e3178e18532fba0f6e68313bb73363",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/marks.md": {
+    "mtime": 1794683051.5008318,
+    "seen": 1794699998.5762377,
+    "ast_hash": "54d638ac4933ea6d5cf044ef65754931",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/math.md": {
+    "mtime": 1794683051.5008318,
+    "seen": 1794699998.5762384,
+    "ast_hash": "eee8d57662636935eb8947c8647deef8",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/pictures.md": {
+    "mtime": 1794683051.5009239,
+    "seen": 1794699998.576239,
+    "ast_hash": "2a11afff90320c6280e9c4d4ca7517e8",
+    "semantic_hash": ""
+  },
+  "fixtures/markdown/unknown.md": {
+    "mtime": 1794683051.5009239,
+    "seen": 1794699998.5762396,
+    "ast_hash": "b6d31d6e951b2ebfb3ade7cb90f7903f",
+    "semantic_hash": ""
+  },
+  "fixtures/documents/sample.pdf": {
+    "mtime": 1794695149.080381,
+    "seen": 1794699998.5762403,
+    "ast_hash": "88998c7e1767ca848f25979763f22d86",
+    "semantic_hash": ""
+  },
   "pnpm-lock.yaml": {
-    "mtime": 1794619409.5762155,
-    "seen": 1794621845.75102,
-    "ast_hash": "533cc4a235ebe890857241fad6f252fb",
+    "mtime": 1794695149.080381,
+    "seen": 1794699998.5762558,
+    "ast_hash": "858d2b9b43fe74e7315af7a3c4b07c4c",
     "semantic_hash": ""
   }
 }
