@@ -234,7 +234,7 @@ mod tests {
             let state = state.clone();
             let started = started.clone();
             std::thread::spawn(move || {
-                let result = tauri::async_runtime::block_on(load_off_lock(&*state, move |_| {
+                let result = tauri::async_runtime::block_on(load_off_lock(&state, move |_| {
                     started.store(true, Ordering::SeqCst);
                     std::thread::sleep(Duration::from_millis(250));
                     Ok(FakeEmbedder::new())
