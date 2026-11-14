@@ -23,8 +23,12 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The Unix socket in the data dir. Its permissions are 0600, so only the
-/// owner's own processes can open it.
+/// The subdirectory of the data dir that holds the socket. It is its own
+/// directory so it can be mode 0700 without touching the data dir, which may be
+/// shared (a throwaway `HORUS_DATA_DIR`, or a folder the owner also uses).
+pub const SOCKET_DIR: &str = "door";
+/// The socket's file name inside [`SOCKET_DIR`]. The app creates the directory
+/// 0700 and the socket 0600, so only the owner's own processes can open it.
 pub const SOCKET_FILE: &str = "door.sock";
 /// The file holding the HTTP port the running app picked.
 pub const HTTP_PORT_FILE: &str = "door-port";
@@ -94,9 +98,14 @@ pub fn bad_request(message: impl Into<String>) -> SocketResponse {
     SocketResponse::error(super::DoorError::invalid_input(message))
 }
 
-/// The path the helper connects to, given the data dir the app reports.
+/// The directory that holds the socket, created mode 0700 by the app.
+pub fn socket_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join(SOCKET_DIR)
+}
+
+/// The path the helper connects to: `<data>/door/door.sock`.
 pub fn socket_path(data_dir: &std::path::Path) -> std::path::PathBuf {
-    data_dir.join(SOCKET_FILE)
+    socket_dir(data_dir).join(SOCKET_FILE)
 }
 
 pub fn http_port_path(data_dir: &std::path::Path) -> std::path::PathBuf {

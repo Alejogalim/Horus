@@ -64,12 +64,14 @@ title the app is not allowed to know.
 
 ## The local socket protocol
 
-The socket lives at `door.sock` in Horus' data folder, in a directory only the
-owner can enter (`0700`) with the socket itself `0600`, so no other user on the
-machine can even open it. It speaks newline-delimited JSON: one request per
-line, one response per line, and it stays open for more lines. Each connection
-is served on its own thread, so a silent client never holds up another app or a
-lock; an idle connection is dropped after a few seconds.
+The socket lives at `door/door.sock` in Horus' data folder: the `door/`
+subdirectory is created mode `0700` and the socket itself `0600`, so no other
+user on the machine can even open it. The subdirectory is used on purpose, so the
+data folder itself is never chmodded (it may be shared). It speaks
+newline-delimited JSON: one request per line, one response per line, and it
+stays open for more lines. Each connection is served on its own thread, so a
+silent client never holds up another app or a lock; an idle connection is
+dropped after a few seconds.
 
 Request:
 

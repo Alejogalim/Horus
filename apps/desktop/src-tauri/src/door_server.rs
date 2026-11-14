@@ -117,12 +117,14 @@ fn run_socket(
     use std::os::unix::fs::PermissionsExt;
 
     let path = wire::socket_path(data_dir);
-    // The socket lives in its own directory, created mode 0700. That closes the
-    // window between bind (which creates the socket with the umask's mode) and
-    // the chmod below: nothing but the owner can enter the directory.
-    let socket_dir = path.parent().unwrap_or(data_dir);
-    std::fs::create_dir_all(socket_dir)?;
-    std::fs::set_permissions(socket_dir, std::fs::Permissions::from_mode(0o700))?;
+    // The socket lives in its own directory under the data dir (`door/`),
+    // created mode 0700. It is a directory of ours, so the chmod never touches
+    // the data dir itself, which may be shared. Being 0700 closes the window
+    // between bind (which creates the socket with the umask's mode) and the
+    // chmod below: nothing but the owner can enter the directory.
+    let socket_dir = wire::socket_dir(data_dir);
+    std::fs::create_dir_all(&socket_dir)?;
+    std::fs::set_permissions(&socket_dir, std::fs::Permissions::from_mode(0o700))?;
 
     // A socket left behind by a crash would make bind fail; ours only, so it is
     // safe to remove.
@@ -1028,6 +1030,8 @@ mod tests {
     fn the_socket_is_private_and_the_http_port_is_published() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
+        // What the data dir looked like before the door touched anything.
+        let data_mode_before = std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777;
         let (door, _token) = running_door(dir.path());
         let (socket, port_file) = paths(dir.path());
 
@@ -1036,16 +1040,26 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
 
-        // Only the owner can enter the socket's directory, and only the owner
-        // can open the socket itself.
-        let dir_mode = std::fs::metadata(socket.parent().unwrap())
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
+        // Only the owner can enter the socket's own directory, and only the
+        // owner can open the socket itself.
+        let socket_dir = wire::socket_dir(dir.path());
+        assert_eq!(
+            socket.parent().unwrap(),
+            socket_dir,
+            "the socket lives in its own door/ directory"
+        );
+        let dir_mode = std::fs::metadata(&socket_dir).unwrap().permissions().mode() & 0o777;
         assert_eq!(dir_mode, 0o700, "the socket directory is 0700");
         let socket_mode = std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
         assert_eq!(socket_mode, 0o600, "the socket is 0600");
+
+        // The data dir itself is left as it was: it may be shared, and the
+        // door never chmods it.
+        let data_mode = std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            data_mode, data_mode_before,
+            "the data dir keeps its own mode, not 0700"
+        );
 
         // The HTTP port is published where an app can find it.
         let port: u16 = std::fs::read_to_string(&port_file)

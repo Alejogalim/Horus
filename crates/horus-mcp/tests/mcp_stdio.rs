@@ -64,6 +64,8 @@ fn serve(dir: &Path, workspace: Workspace) -> (SocketServer, PathBuf, String) {
         token
     };
     let socket = wire::socket_path(dir);
+    // The door puts the socket in its own directory; create it as the app does.
+    std::fs::create_dir_all(wire::socket_dir(dir)).unwrap();
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket).unwrap();
     listener.set_nonblocking(true).unwrap();
