@@ -395,9 +395,11 @@ export function Graph({ nodes, edges, selected, query, focus, onPick }: Props) {
       }
     };
 
+    // A theme flip only changes the palette: repaint once, leave the layout
+    // alone (waking the simulation here would animate a still graph).
     const themeWatcher = new MutationObserver(() => {
       readColors();
-      state.wake();
+      if (!running) draw();
     });
     const sizeWatcher = new ResizeObserver(resize);
 
