@@ -20,6 +20,9 @@ use uuid::Uuid;
 
 /// A backend over one workspace, the way the app's session works.
 struct Vault {
+    /// Keeps the throwaway data folder alive: document blobs are files beside
+    /// the vault and are read by path.
+    _data_dir: tempfile::TempDir,
     workspace: Mutex<Option<Workspace>>,
     token: String,
     page_id: String,
@@ -27,6 +30,8 @@ struct Vault {
     reader_id: String,
     /// A Books collection with one entry, for the collection endpoints.
     collection_id: String,
+    /// One PDF in Documents, for the document endpoints.
+    document_id: String,
 }
 
 impl Backend for Vault {
@@ -142,7 +147,7 @@ struct RateTicker {
 
 impl RateTicker {
     fn new() -> Self {
-        Self { calls: 0, burst: 8 }
+        Self { calls: 0, burst: 9 }
     }
 
     fn charge(&mut self) -> bool {
@@ -398,7 +403,7 @@ fn vault_and_server() -> (HttpServer, Arc<Vault>) {
     )
     .unwrap();
     let page = workspace.create_page("Chemistry IA", None, None).unwrap();
-    let (token, page_id, reader_id, collection_id) = {
+    let (token, page_id, reader_id, collection_id, document_id) = {
         let update = {
             use yrs::{Doc, ReadTxn, Transact, XmlElementPrelim, XmlFragment, XmlTextPrelim};
             let doc = Doc::new();
@@ -452,6 +457,9 @@ fn vault_and_server() -> (HttpServer, Arc<Vault>) {
                 None,
             )
             .unwrap();
+        let pdf = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../fixtures/documents/sample.pdf");
+        let document = workspace.import_path(&pdf, None).unwrap();
         let entry = workspace.create_entry(books.id, "Dune").unwrap();
         workspace
             .set_entry_value(entry.id, author.id, "Frank Herbert".into())
@@ -464,6 +472,7 @@ fn vault_and_server() -> (HttpServer, Arc<Vault>) {
                     horus_core::door::scopes::LIFE_READ.to_owned(),
                     horus_core::door::scopes::LIFE_INBOX.to_owned(),
                     horus_core::door::scopes::COLLECTIONS_READ.to_owned(),
+                    horus_core::door::scopes::DOCUMENTS_READ.to_owned(),
                 ]),
                 ..Default::default()
             },
@@ -476,14 +485,17 @@ fn vault_and_server() -> (HttpServer, Arc<Vault>) {
             page.id.to_string(),
             reader.id.to_string(),
             books.id.to_string(),
+            document.id.to_string(),
         )
     };
     let vault = Arc::new(Vault {
+        _data_dir: dir,
         workspace: Mutex::new(Some(workspace)),
         token,
         page_id,
         reader_id,
         collection_id,
+        document_id,
     });
     let shared: Arc<dyn Backend> = vault.clone();
     let server = serve(shared);
@@ -567,6 +579,41 @@ fn curl_can_read_the_tree_with_a_token() {
         !reader_text.contains("Secret diary"),
         "the private title leaked over HTTP plain text: {reader_text}"
     );
+
+    // Documents over HTTP: metadata, words in the extracted text, and the text
+    // itself. Never the original bytes and never a path.
+    let documents = call(
+        server.port,
+        "GET",
+        "/v1/documents",
+        Some(&vault.token),
+        None,
+    );
+    assert_eq!(documents.status, 200, "{}", documents.body);
+    let listed: Value = serde_json::from_str(&documents.body).unwrap();
+    assert_eq!(listed[0]["id"], vault.document_id);
+    assert!(listed[0].get("path").is_none());
+    let found = call(
+        server.port,
+        "GET",
+        "/v1/documents/search?q=colorimeter",
+        Some(&vault.token),
+        None,
+    );
+    assert_eq!(found.status, 200, "{}", found.body);
+    let found: Value = serde_json::from_str(&found.body).unwrap();
+    assert_eq!(found[0]["id"], vault.document_id, "{found}");
+    let text = call(
+        server.port,
+        "GET",
+        &format!("/v1/documents/{}/text", vault.document_id),
+        Some(&vault.token),
+        None,
+    );
+    assert_eq!(text.status, 200, "{}", text.body);
+    let text: Value = serde_json::from_str(&text.body).unwrap();
+    assert!(text["text"].as_str().unwrap().contains("Horus PDF marker"));
+    assert!(text.get("bytes").is_none());
     assert!(
         reader_markdown.contains("[[Private page]]"),
         "{reader_markdown}"

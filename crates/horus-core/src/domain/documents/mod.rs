@@ -1053,6 +1053,11 @@ impl Workspace {
                 ))
             }
         }
+        if document.size as u64 > MAX_PREVIEW_BYTES {
+            return Err(Error::Document(
+                "this document is too large to preview here; open it in your editor".into(),
+            ));
+        }
         let (version, _, _) = self.current_version(id)?;
         let bytes = self.blob_store().read_all(id, version)?;
         preview::to_html(&document.kind, &bytes)
@@ -1064,6 +1069,11 @@ impl Workspace {
         if handlers::for_kind(&document.kind).preview != PreviewKind::Table {
             return Err(Error::InvalidInput(
                 "this document has no table preview".into(),
+            ));
+        }
+        if document.size as u64 > MAX_PREVIEW_BYTES {
+            return Err(Error::Document(
+                "this spreadsheet is too large to preview here; open it in your editor".into(),
             ));
         }
         let (version, _, _) = self.current_version(id)?;
