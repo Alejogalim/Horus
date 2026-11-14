@@ -295,6 +295,12 @@ hidden is left out entirely, so the feed never discloses that a Private page
 exists. Omit `since` for the first call. The cursor is opaque: store
 `next_cursor` and pass it back; treat it as a string, not a number.
 
+A `removed` entry can name an id the app never saw. For example, a page created,
+marked Private and then trashed between two polls has `trashed` as its latest
+change, so the feed reports `removed` even though the app was never told the page
+existed. The feed gives each page's latest state in the window, not a history;
+an unknown id marked `removed` is safe to ignore.
+
 `GET /v1/changes?since=v1:42`.
 
 `changes_since` needs `life:read`; `semantic_search` needs `semantic:read`. A page

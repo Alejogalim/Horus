@@ -515,6 +515,43 @@ mod tests {
     }
 
     #[test]
+    fn a_page_private_and_trashed_between_polls_is_reported_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let app = app_with(AppScopes::life_read());
+        let cursor = call(&mut ws, &app, "changes_since", json!({"limit": 50}))
+            .unwrap()
+            .value["next_cursor"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // The app never polls in between: it never saw created or updated.
+        let secret = ws.create_page("Secret", None, None).unwrap();
+        ws.set_page_private(secret.id, true).unwrap();
+        ws.trash_page(secret.id).unwrap();
+
+        let after = call(
+            &mut ws,
+            &app,
+            "changes_since",
+            json!({"since": cursor, "limit": 50}),
+        )
+        .unwrap();
+        let own: Vec<&Value> = after.value["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|change| change["id"] == secret.id.to_string())
+            .collect();
+        assert_eq!(own.len(), 1);
+        assert_eq!(
+            own[0]["kind"], "removed",
+            "an id the app never saw is still safe to report as removed"
+        );
+    }
+
+    #[test]
     fn the_feed_paginates_and_refuses_a_bad_cursor() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = workspace(dir.path());

@@ -4,6 +4,11 @@
 //! cursor", gets ids, kinds and times, and calls `get_page` only for what it
 //! needs. The cursor is opaque to the client: today it is a monotonic sequence
 //! number, so a later cursor format cannot break a stored one.
+//!
+//! The log is append-only on purpose: a stored cursor keeps working because no
+//! row is ever removed. Compacting to one row per page would invalidate cursors
+//! older than the compaction, so that needs a retention floor and a resync
+//! story first; until then the rows are cheap (an id, a kind and a time).
 
 use rusqlite::{params, Connection};
 use serde::Serialize;
