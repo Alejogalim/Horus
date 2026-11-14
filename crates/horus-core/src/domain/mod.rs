@@ -14,7 +14,7 @@ use yrs::updates::decoder::Decode;
 use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
 use crate::store::Store;
-use crate::vault::{self, KdfParams, RecoveryKey, UnlockedVault};
+use crate::vault::{self, DatabaseKey, KdfParams, RecoveryKey, UnlockedVault};
 use crate::{Error, Result};
 
 mod backup;
@@ -36,7 +36,12 @@ mod tags;
 mod templates;
 mod transfer;
 pub use crate::projects::{FileEntry, ProjectSummary, MAX_DIR_ENTRIES};
-pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
+pub use backup::{
+    apply_retention, copy_backup_to, list_backups, list_backups_everywhere, read_manifest,
+    restore_backup, restore_backup_from, second_backups_root, BackupEntry, BackupInfo,
+    BackupLocation, VerificationManifest, BACKUP_DIR, BACKUP_INTERVAL_MS, DAILY_KEPT_MS,
+    SECOND_BACKUP_SUBDIR, VERIFY_STEP_BUDGET, WEEKLY_KEPT_MS,
+};
 pub use collections::{
     apply as apply_view, collection_csv, guess_field_type, import_csv, matches as entry_matches,
     parse_csv, parse_field_type, validate_value, Choice, Collection, CollectionEntry,
@@ -233,6 +238,9 @@ pub struct Workspace {
     /// The key that wraps each stored document's own key. It survives a
     /// passphrase change because it is derived from the database key.
     files_key: vault::FilesKey,
+    /// A second copy of the database key, so a backup can be opened read-only
+    /// and checked while the vault is unlocked. Zeroed with the workspace.
+    database_key: DatabaseKey,
 }
 
 impl Workspace {
@@ -258,8 +266,14 @@ impl Workspace {
         let model_dir = model_dir_for(&unlocked.database_path);
         let files_dir = files_dir_for(&unlocked.database_path);
         let files_key = unlocked.database_key.files_key()?;
-        let mut workspace =
-            Self::from_store(store, unlocked.device_id, model_dir, files_dir, files_key)?;
+        let mut workspace = Self::from_store(
+            store,
+            unlocked.device_id,
+            model_dir,
+            files_dir,
+            files_key,
+            unlocked.database_key,
+        )?;
         workspace.recovery_key = unlocked.recovery_key.take();
         Ok(workspace)
     }
@@ -274,7 +288,14 @@ impl Workspace {
         let files_dir = files_dir_for(&vault.database_path);
         let files_key = vault.database_key.files_key()?;
         let store = Store::open(&vault.database_path, &vault.database_key)?;
-        Self::from_store(store, vault.device_id, model_dir, files_dir, files_key)
+        Self::from_store(
+            store,
+            vault.device_id,
+            model_dir,
+            files_dir,
+            files_key,
+            vault.database_key,
+        )
     }
 
     fn from_store(
@@ -283,6 +304,7 @@ impl Workspace {
         model_dir: PathBuf,
         files_dir: PathBuf,
         files_key: vault::FilesKey,
+        database_key: DatabaseKey,
     ) -> Result<Self> {
         let mut clock = Hlc::new(device_id);
         let newest: Option<String> = store.conn().query_row(
@@ -309,6 +331,7 @@ impl Workspace {
             embedder: None,
             files_dir,
             files_key,
+            database_key,
         };
         workspace.purge_expired_trash(now_ms())?;
         workspace.purge_expired_key_trash(now_ms())?;
@@ -321,6 +344,35 @@ impl Workspace {
 
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    /// A device-local preference from the vault's `settings` table.
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .store
+            .conn()
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Store a device-local preference. It is never synced.
+    pub fn set_setting(&mut self, key: &str, value: &str) -> Result<()> {
+        self.store.conn().execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Remove a device-local preference.
+    pub fn remove_setting(&mut self, key: &str) -> Result<()> {
+        self.store
+            .conn()
+            .execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        Ok(())
     }
 
     /// Create a page, optionally as a note of a project and optionally inside

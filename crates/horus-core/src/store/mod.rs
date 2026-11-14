@@ -46,14 +46,7 @@ impl Store {
         // calling `sqlite3_key` through raw FFI would, at the price of
         // `unsafe` and a direct libsqlite3-sys dependency. SQLCipher keeps its
         // own copy of the key while the connection is open anyway.
-        let hex = Zeroizing::new(
-            key.expose()
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>(),
-        );
-        let pragma = Zeroizing::new(format!("PRAGMA key = \"x'{}'\";", hex.as_str()));
-        conn.execute_batch(&pragma)?;
+        apply_key(&conn, key)?;
 
         // A wrong key or a non-SQLCipher file only shows up on first read.
         conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
@@ -72,6 +65,35 @@ impl Store {
         let mut store = Store { conn };
         store.migrate()?;
         Ok(store)
+    }
+
+    /// Open a finished vault database read-only, with its key, and check that
+    /// it opens. Used to verify a backup: no migration, no write, no WAL.
+    pub fn open_read_only(path: &Path, key: &DatabaseKey) -> Result<Store> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        apply_key(&conn, key)?;
+        conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .map_err(|_| Error::DatabaseUnreadable)?;
+        Ok(Store { conn })
+    }
+
+    /// `PRAGMA integrity_check`; the single row "ok" means healthy.
+    pub fn integrity_check(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("PRAGMA integrity_check")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// `PRAGMA quick_check`; the single row "ok" means healthy.
+    pub fn quick_check(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("PRAGMA quick_check")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     pub fn conn(&self) -> &Connection {
@@ -113,6 +135,38 @@ impl Store {
         }
         Ok(())
     }
+}
+
+/// Open a plain SQLite database read-only and run `PRAGMA quick_check`. Used
+/// for the `projects.db` inside a backup, which has no key.
+pub fn quick_check_file(path: &Path) -> Result<Vec<String>> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let mut stmt = conn.prepare("PRAGMA quick_check")?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Send the derived key to SQLCipher. It must be the first statement on a new
+/// connection.
+fn apply_key(conn: &Connection, key: &DatabaseKey) -> Result<()> {
+    // Residual risk, accepted: rusqlite builds the statement text and a
+    // CString from it internally, so copies of the hex key outlive our
+    // `Zeroizing` buffers until the allocator reuses that memory. Neither
+    // `execute_batch` nor `pragma_update` avoids that; only calling
+    // `sqlite3_key` through raw FFI would. SQLCipher keeps its own copy of the
+    // key while the connection is open anyway.
+    let hex = Zeroizing::new(
+        key.expose()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>(),
+    );
+    let pragma = Zeroizing::new(format!("PRAGMA key = \"x'{}'\";", hex.as_str()));
+    conn.execute_batch(&pragma)?;
+    Ok(())
 }
 
 #[cfg(test)]
