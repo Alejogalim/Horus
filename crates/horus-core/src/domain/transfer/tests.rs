@@ -500,3 +500,31 @@ fn exporting_twice_leaves_the_first_export_untouched() {
         "the first export is untouched"
     );
 }
+
+#[test]
+fn collections_export_as_a_csv_beside_their_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = workspace(dir.path());
+    let books = ws.create_collection("Books", None, None, false).unwrap();
+    let author = ws
+        .create_field(
+            books.id,
+            "Author",
+            crate::domain::FieldType::Text,
+            crate::domain::FieldOptions::default(),
+            None,
+        )
+        .unwrap();
+    let entry = ws.create_entry(books.id, "Dune, part one").unwrap();
+    ws.set_entry_value(entry.id, author.id, "Frank Herbert".into())
+        .unwrap();
+
+    let out = tempfile::tempdir().unwrap();
+    let summary = ws.export_markdown(out.path(), None).unwrap();
+    assert!(summary.collections >= 1, "built-ins and Books are written");
+    let export = exported_folder(out.path());
+    let csv = read(&export.join("Collection - Books.csv"));
+    assert!(csv.starts_with("Title,Author\n"), "{csv}");
+    // A comma in the title is quoted, and the value sits beside it.
+    assert!(csv.contains("\"Dune, part one\",Frank Herbert"), "{csv}");
+}

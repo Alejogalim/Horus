@@ -13,6 +13,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (2, include_str!("migrations/0002_organise.sql")),
     (3, include_str!("migrations/0003_index.sql")),
     (4, include_str!("migrations/0004_door.sql")),
+    (7, include_str!("migrations/0007_collections.sql")),
 ];
 
 /// One open, keyed connection. M0 uses a single connection; the writer
@@ -83,12 +84,19 @@ impl Store {
                  applied_at INTEGER NOT NULL
              );",
         )?;
-        let current: u32 = self.conn.query_row(
-            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
-            [],
-            |r| r.get(0),
-        )?;
-        for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v > current) {
+        // Parallel parts own different migration numbers, so the list may have
+        // gaps (0005 belongs to another part, for instance). Applying every
+        // version that has not run yet, rather than everything above the
+        // highest one, keeps a gap from swallowing a later merge.
+        let applied: std::collections::HashSet<u32> = {
+            let mut stmt = self.conn.prepare("SELECT version FROM schema_migrations")?;
+            let rows = stmt.query_map([], |r| r.get::<_, u32>(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for (version, sql) in MIGRATIONS
+            .iter()
+            .filter(|(version, _)| !applied.contains(version))
+        {
             let tx = self.conn.transaction()?;
             tx.execute_batch(sql)?;
             tx.execute(
@@ -122,7 +130,12 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(v, MIGRATIONS.len() as u32);
+            let highest = MIGRATIONS
+                .iter()
+                .map(|(version, _)| *version)
+                .max()
+                .unwrap();
+            assert_eq!(v, highest);
             let fk: i64 = store
                 .conn()
                 .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
