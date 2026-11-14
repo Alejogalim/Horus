@@ -48,6 +48,25 @@ export interface GitInfo {
   changed: { path: string; status: string }[];
 }
 
+export interface ProjectFile {
+  /** Relative to the project folder, `/` separated. */
+  path: string;
+  size: number;
+  /** Unix milliseconds. */
+  modifiedAt: number | null;
+}
+
+export interface TextPreview {
+  /** At most 256 KB of the file, as UTF-8 (invalid bytes replaced). */
+  text: string;
+  /** True when the file was longer than what is returned. */
+  truncated: boolean;
+  /** True for a binary file; `text` is then empty. */
+  binary: boolean;
+  /** Full size of the file in bytes. */
+  size: number;
+}
+
 export const projectInfo = {
   /** Rejects with `IpcCallError` code "unavailable" when the folder is missing. */
   summary: async (projectId: string): Promise<ProjectSummary> => {
@@ -80,5 +99,27 @@ export const projectInfo = {
       })),
       changed: dto.changed.map((change) => ({ path: change.path, status: change.status })),
     };
+  },
+  /**
+   * Every file in the project (same skip rules and 50,000-entry cap as the
+   * summary), for quick open and recent files. Placeholder: empty until 1B.
+   */
+  files: async (projectId: string): Promise<ProjectFile[]> => (void projectId, []),
+  /**
+   * A text file of the project for the preview pane. Rejects with code
+   * "invalid_input" for a path outside the project or a folder.
+   */
+  readText: async (projectId: string, relPath: string): Promise<TextPreview> => (
+    void projectId,
+    { text: `Preview of ${relPath} is not available yet.`, truncated: false, binary: false, size: 0 }
+  ),
+  /**
+   * A picture of the project as a `data:` URL (PNG, JPEG, GIF, WebP, SVG is
+   * refused). Rejects for anything else or files over 5 MB.
+   */
+  readImage: async (projectId: string, relPath: string): Promise<string> => {
+    void projectId;
+    void relPath;
+    throw new Error("not available yet");
   },
 };
