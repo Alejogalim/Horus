@@ -51,7 +51,7 @@ What is left to build, organised by feature. Last updated 14 November 2026: Mile
 |---|---|
 | Vault | Done: encryption, recovery key, passphrase change, auto-lock, daily backups, restore |
 | Life | Done: editor, slash menu, nested pages, links and backlinks, search, tables, pictures, Markdown export, trash |
-| Projects | Done (Milestone 1): cards, project page with git activity, file tree, preview with syntax colours, quick open, recent files, focusable graph coloured by language, size map, guided tours. **Still encrypted; no door** |
+| Projects | Done (Feature 2): a plain `projects.db` (notes, tags, links, tours, activity), the door answers `list_projects`, `get_project` and `project_graph` **while locked**, agents write notes, tags, links, tour steps and draft tours, activity marks in the graph, a cross-project map, and tours written by agents |
 | Door for other apps | Not started (Feature 1) |
 | Keys, Documents | Not started |
 | Calendar | Not started. Connector contract and fake connector exist in `connectors/` |

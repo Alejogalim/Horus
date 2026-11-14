@@ -43,8 +43,12 @@ Rules the door keeps, checked in Rust rather than left to each tool:
 
 - **Apps are paired with a token**, shown once and stored only as its SHA-256
   hash, compared in constant time. A revoked token fails at once.
-- **Every request re-reads the lock.** A locked vault refuses everything; the
-  helper says so in one readable sentence.
+- **Every request re-reads the lock.** A locked vault refuses every Life,
+  Keys, Calendar and Documents request; the helper says so in one readable
+  sentence. **Projects are the exception** (decision
+  [0004](decisions/0004-projects-outside-the-vault.md)): its tools answer while
+  the vault is locked, from `projects.db`, and only for apps that hold a
+  Projects scope.
 - **Scopes and Private apply to every result.** Private pages, and their
   subpages, are hidden from every app whatever its scopes. Handlers funnel
   results through the context, so a tool cannot forget.
@@ -64,7 +68,7 @@ Rules the door keeps, checked in Rust rather than left to each tool:
 
 - Malware or a keylogger on an unlocked device.
 - Someone with access to the machine while the vault is unlocked.
-- Project folders themselves: Horus indexes them, but the source files stay where they are, unencrypted. Only the index and notes about them live in the vault.
+- Project folders themselves: Horus indexes them, but the source files stay where they are, unencrypted. **Projects are not encrypted at all**: the project record, its folder path, plain project notes, tags, links, tours and the Projects access log live in a plain `projects.db` next to the vault (decision 0004). Life pages that were used as project notes stay encrypted in the vault.
 - Vault file size and modification times.
 - Data fetched from Google or Vklass is already known to those services.
 
@@ -86,7 +90,7 @@ DEK ──HKDF──► database key      (SQLCipher, passed as a raw key)
 ### Runtime rules
 
 - Keys exist only in Rust memory, in types that are zeroed on drop. They never cross into the webview.
-- Auto-lock on idle timeout, on system suspend and on screen lock. Locking closes the database and drops the keys.
+- Auto-lock on idle timeout, on system suspend and on screen lock. Locking closes the vault database and drops the keys. The door stays up only if a mirrored app holds a Projects scope, and then only Projects tools answer; every other capability is dropped.
 - No OS keychain unlock by default; it can be an opt-in later.
 - Use audited libraries only (RustCrypto, SQLCipher). No hand-written cryptography.
 - **Locking wipes the webview.** On lock the window is reloaded to the unlock screen, which discards the editor, the query cache and every decrypted value held in JavaScript. Decrypted content is never written to localStorage, IndexedDB or any other webview storage.
@@ -202,6 +206,19 @@ Notes:
 - The search index lives inside the SQLCipher database, so it is encrypted too.
 - Every block in a page gets a stable ID attribute, so block-level links are possible later.
 - Migrations are numbered, forward-only SQL files applied at unlock, with a backup copy of the vault taken before each one.
+
+### Projects in a plain store
+
+Projects are the one unencrypted part of Horus (decision
+[0004](decisions/0004-projects-outside-the-vault.md)). `projects.db`, a plain
+SQLite database with WAL and its own migrations list, holds the project record,
+its device-local folder path, plain project notes, tags and links between
+project nodes, tours and their steps, pending agent tours, agent activity and
+the Projects access log. A one-time move at the first unlock copies the old
+`projects` and `project_folders` rows out of the vault, converts old "Tour …"
+Life notes into tour rows, verifies the copy and then removes the project rows
+from the vault. The Life pages themselves stay in the vault and are shown by
+the Projects screens only while unlocked. Backups include both databases.
 
 ## 6. Backend design (Rust)
 
