@@ -110,6 +110,19 @@
     "allow-project-accept-tour",
     "allow-project-reject-tour",
     "allow-project-cross-graph",
+    "allow-key-list",
+    "allow-key-trash-list",
+    "allow-key-get",
+    "allow-key-create",
+    "allow-key-update",
+    "allow-key-reveal",
+    "allow-key-copy-secret",
+    "allow-key-delete",
+    "allow-key-restore",
+    "allow-key-purge",
+    "allow-key-search",
+    "allow-key-generate",
+    "allow-key-check-breach",
     "core:event:default"
   ]
 }

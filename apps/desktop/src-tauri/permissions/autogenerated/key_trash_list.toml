@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-key-trash-list"
+description = "Enables the key_trash_list command without any pre-configured scope."
+commands.allow = ["key_trash_list"]
+
+[[permission]]
+identifier = "deny-key-trash-list"
+description = "Denies the key_trash_list command without any pre-configured scope."
+commands.deny = ["key_trash_list"]

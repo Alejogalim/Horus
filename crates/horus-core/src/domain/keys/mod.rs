@@ -12,10 +12,8 @@ mod secret;
 mod words;
 
 pub use breach::{check_secret, BreachClient, BreachError, BreachResult, UreqBreachClient};
-pub use clipboard::{Clipboard, ClipboardGuard, CLIPBOARD_CLEAR_MS};
-pub use generator::{
-    generate_passphrase, generate_password, PassphraseOptions, PasswordOptions,
-};
+pub use clipboard::{Clipboard, ClipboardError, ClipboardGuard, CLIPBOARD_CLEAR_MS};
+pub use generator::{generate_passphrase, generate_password, PassphraseOptions, PasswordOptions};
 pub use secret::Secret;
 
 use rusqlite::{params, OptionalExtension};
@@ -317,9 +315,7 @@ impl Workspace {
 
     /// Keys in the trash, most recently deleted first.
     pub fn list_key_trash(&self) -> Result<Vec<KeySummary>> {
-        self.query_keys(
-            "deleted_at IS NOT NULL ORDER BY deleted_at DESC, id",
-        )
+        self.query_keys("deleted_at IS NOT NULL ORDER BY deleted_at DESC, id")
     }
 
     fn query_keys(&self, filter: &str) -> Result<Vec<KeySummary>> {
@@ -335,9 +331,7 @@ impl Workspace {
         self.store
             .conn()
             .query_row(
-                &format!(
-                    "SELECT {KEY_COLUMNS} FROM keys WHERE id = ?1 AND deleted_at IS NULL"
-                ),
+                &format!("SELECT {KEY_COLUMNS} FROM keys WHERE id = ?1 AND deleted_at IS NULL"),
                 [id.to_string()],
                 summary_from_row,
             )
@@ -357,9 +351,7 @@ impl Workspace {
                 |r| r.get(0),
             )
             .optional()?;
-        secret
-            .map(Secret::new)
-            .ok_or(Error::KeyNotFound(id))
+        secret.map(Secret::new).ok_or(Error::KeyNotFound(id))
     }
 
     /// Keys matching `query` in name, username, url, kind or `used_by`.
@@ -381,7 +373,10 @@ impl Workspace {
                  OR instr(lower(COALESCE(used_by, '')), lower(?1)) > 0)
              ORDER BY name COLLATE NOCASE, id LIMIT ?2"
         ))?;
-        let rows = stmt.query_map(params![query, MAX_KEY_SEARCH_RESULTS as i64], summary_from_row)?;
+        let rows = stmt.query_map(
+            params![query, MAX_KEY_SEARCH_RESULTS as i64],
+            summary_from_row,
+        )?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -530,7 +525,11 @@ mod tests {
             Err(Error::InvalidInput(_))
         ));
         assert!(matches!(
-            ws.create_key(input(&"n".repeat(MAX_KEY_NAME_CHARS + 1), KeyKind::Password, "x")),
+            ws.create_key(input(
+                &"n".repeat(MAX_KEY_NAME_CHARS + 1),
+                KeyKind::Password,
+                "x"
+            )),
             Err(Error::InvalidInput(_))
         ));
         assert!(matches!(
@@ -564,7 +563,10 @@ mod tests {
 
         // The one way out is the reveal read.
         assert_eq!(ws.key_secret(key.id).unwrap().expose(), SECRET);
-        assert_eq!(format!("{:?}", ws.key_secret(key.id).unwrap()), "Secret(***)");
+        assert_eq!(
+            format!("{:?}", ws.key_secret(key.id).unwrap()),
+            "Secret(***)"
+        );
     }
 
     #[test]
@@ -686,7 +688,10 @@ mod tests {
             .conn()
             .execute(
                 "UPDATE keys SET deleted_at = deleted_at - ?2 WHERE id = ?1",
-                params![old.id.to_string(), crate::domain::TRASH_RETENTION_MS + 1_000],
+                params![
+                    old.id.to_string(),
+                    crate::domain::TRASH_RETENTION_MS + 1_000
+                ],
             )
             .unwrap();
         drop(ws);
@@ -708,10 +713,7 @@ mod tests {
     }
 
     impl BreachClient for FakeBreach {
-        fn range(
-            &self,
-            prefix: &str,
-        ) -> std::result::Result<Vec<(String, u32)>, BreachError> {
+        fn range(&self, prefix: &str) -> std::result::Result<Vec<(String, u32)>, BreachError> {
             self.asked.borrow_mut().push(prefix.to_owned());
             // The real suffix for "password", so the matching path runs.
             Ok(vec![(
@@ -792,14 +794,15 @@ mod tests {
             ws.append_update(page.id, &update).unwrap();
         }
 
-        let key = ws.create_key(KeyInput {
-            username: Some(MARKER.to_owned()),
-            url: Some(format!("https://{}.example", MARKER.to_lowercase())),
-            notes: Some(MARKER.to_owned()),
-            used_by: Some(MARKER.to_owned()),
-            ..input(MARKER, KeyKind::Password, MARKER)
-        })
-        .unwrap();
+        let key = ws
+            .create_key(KeyInput {
+                username: Some(MARKER.to_owned()),
+                url: Some(format!("https://{}.example", MARKER.to_lowercase())),
+                notes: Some(MARKER.to_owned()),
+                used_by: Some(MARKER.to_owned()),
+                ..input(MARKER, KeyKind::Password, MARKER)
+            })
+            .unwrap();
 
         // Full-text search: the Life index only has pages.
         ws.refresh_index().unwrap();
@@ -815,17 +818,31 @@ mod tests {
             .unwrap();
         assert_eq!(fts_rows, 0);
 
-        // Semantic index and search.
+        // Semantic index and search. The chunk text, which is what a hit shows,
+        // never holds a key either.
         while ws.refresh_embeddings_batch().unwrap() == semantic::EMBED_BATCH {}
         assert!(ws
             .semantic_search(MARKER, 10, &|_| true)
             .unwrap()
             .iter()
             .all(|hit| !hit.snippet.contains(MARKER)));
+        let chunk_rows: i64 = ws
+            .store()
+            .conn()
+            .query_row(
+                "SELECT count(*) FROM page_chunks WHERE instr(text, ?1) > 0",
+                [MARKER],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(chunk_rows, 0);
 
         // Change feed: keys are not pages and never appear in it.
         let changes = ws.changes_since(None, 500).unwrap();
-        assert!(changes.changes.iter().all(|change| change.page_id != key.id));
+        assert!(changes
+            .changes
+            .iter()
+            .all(|change| change.page_id != key.id));
         let rendered: String = changes
             .changes
             .iter()
@@ -865,7 +882,12 @@ mod tests {
             crate::vault::unlock(dir.path(), &SecretString::from(PASS.to_owned())).unwrap(),
         )
         .unwrap();
-        let names: BTreeSet<String> = ws.list_keys().unwrap().into_iter().map(|k| k.name).collect();
+        let names: BTreeSet<String> = ws
+            .list_keys()
+            .unwrap()
+            .into_iter()
+            .map(|k| k.name)
+            .collect();
         assert_eq!(names, BTreeSet::from(["Before the backup".to_owned()]));
         assert_eq!(ws.key_secret(kept.id).unwrap().expose(), "kept-secret");
     }

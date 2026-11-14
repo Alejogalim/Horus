@@ -5,6 +5,7 @@ mod door_commands;
 mod door_server;
 mod error;
 mod inbox_commands;
+mod keys_commands;
 mod polish_commands;
 mod project_commands;
 mod semantic_commands;
@@ -122,6 +123,19 @@ fn specta_builder() -> Builder<tauri::Wry> {
         project_commands::project_accept_tour,
         project_commands::project_reject_tour,
         project_commands::project_cross_graph,
+        keys_commands::key_list,
+        keys_commands::key_trash_list,
+        keys_commands::key_get,
+        keys_commands::key_create,
+        keys_commands::key_update,
+        keys_commands::key_reveal,
+        keys_commands::key_copy_secret,
+        keys_commands::key_delete,
+        keys_commands::key_restore,
+        keys_commands::key_purge,
+        keys_commands::key_search,
+        keys_commands::key_generate,
+        keys_commands::key_check_breach,
     ])
 }
 
@@ -132,6 +146,9 @@ pub fn run() {
     let result = tauri::Builder::default()
         // Used from Rust only (the folder picker); the webview gets no dialog permission.
         .plugin(tauri_plugin_dialog::init())
+        // Used from Rust only (copy a secret to the clipboard); the webview
+        // gets no clipboard permission.
+        .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(builder.invoke_handler())
         .on_window_event(on_window_event)
         .setup(|app| {

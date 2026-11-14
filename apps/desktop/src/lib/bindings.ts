@@ -285,6 +285,41 @@ export const commands = {
 	 *  mention more than one project. The Life part is only read while unlocked.
 	 */
 	projectCrossGraph: () => __TAURI_INVOKE<CrossGraphDto>("project_cross_graph"),
+	keyList: () => __TAURI_INVOKE<KeyDto_Serialize[]>("key_list"),
+	/**  Keys in the trash, most recently deleted first. */
+	keyTrashList: () => __TAURI_INVOKE<KeyDto_Serialize[]>("key_trash_list"),
+	keyGet: (keyId: string) => __TAURI_INVOKE<KeyDto_Serialize>("key_get", { keyId }),
+	keyCreate: (input: KeyDraftDto_Deserialize) => __TAURI_INVOKE<KeyDto_Serialize>("key_create", { input }),
+	/**
+	 *  Save an edit. `secret: None` keeps the stored secret, because the form
+	 *  never receives it.
+	 */
+	keyUpdate: (keyId: string, input: KeyDraftDto_Deserialize) => __TAURI_INVOKE<KeyDto_Serialize>("key_update", { keyId, input }),
+	/**
+	 *  The one command that returns a secret. The UI shows it for 30 seconds at
+	 *  most, hides it when the item is left, and never stores it.
+	 */
+	keyReveal: (keyId: string) => __TAURI_INVOKE<string>("key_reveal", { keyId }),
+	/**
+	 *  Put a secret on the system clipboard from Rust, then clear it after 30
+	 *  seconds (or at lock) if the clipboard still holds it.
+	 */
+	keyCopySecret: (keyId: string) => __TAURI_INVOKE<null>("key_copy_secret", { keyId }),
+	/**  Move a key to the Keys trash; it can be restored for 30 days. */
+	keyDelete: (keyId: string) => __TAURI_INVOKE<null>("key_delete", { keyId }),
+	/**  Bring a key back from the Keys trash. */
+	keyRestore: (keyId: string) => __TAURI_INVOKE<null>("key_restore", { keyId }),
+	/**  Remove a trashed key for good. */
+	keyPurge: (keyId: string) => __TAURI_INVOKE<null>("key_purge", { keyId }),
+	/**  Keys matching name, username, url, kind or `used_by`. Never the secret. */
+	keySearch: (query: string) => __TAURI_INVOKE<KeyDto_Serialize[]>("key_search", { query }),
+	keyGenerate: (mode: string, length: number | null, symbols: boolean, digits: boolean, excludeAmbiguous: boolean, words: number | null, separator: string) => __TAURI_INVOKE<string>("key_generate", { mode, length, symbols, digits, excludeAmbiguous, words, separator }),
+	/**
+	 *  Ask Have I Been Pwned, sending only the first five characters of the
+	 *  secret's SHA-1. The network call runs off the vault lock; the answer is a
+	 *  count and a time.
+	 */
+	keyCheckBreach: (keyId: string) => __TAURI_INVOKE<BreachResultDto>("key_check_breach", { keyId }),
 };
 
 /* Types */
@@ -342,6 +377,11 @@ export type BackupDto = {
 	/**  Unix milliseconds. */
 	created_at: number | null,
 	size_bytes: number | null,
+};
+
+export type BreachResultDto = {
+	count: number | null,
+	checked_at: number | null,
 };
 
 export type ChangedFileDto = {
@@ -617,6 +657,94 @@ export type InboxSuggestionDto = {
 export type IpcError = {
 	code: ErrorCode,
 	message: string,
+};
+
+/**
+ *  The editable fields of a key, in the shape the form sends them. `secret`
+ *  is required when creating and optional when editing.
+ */
+export type KeyDraftDto = KeyDraftDto_Serialize | KeyDraftDto_Deserialize;
+
+/**
+ *  The editable fields of a key, in the shape the form sends them. `secret`
+ *  is required when creating and optional when editing.
+ */
+export type KeyDraftDto_Deserialize = {
+	name: string,
+	kind: string,
+	username?: string | null,
+	url?: string | null,
+	secret?: string | null,
+	notes?: string | null,
+	used_by?: string | null,
+};
+
+/**
+ *  The editable fields of a key, in the shape the form sends them. `secret`
+ *  is required when creating and optional when editing.
+ */
+export type KeyDraftDto_Serialize = {
+	name: string,
+	kind: string,
+	username: string | null,
+	url: string | null,
+	secret: string | null,
+	notes: string | null,
+	used_by: string | null,
+};
+
+/**
+ *  A key without its secret. This is the only shape the list, the detail view
+ *  and search ever return.
+ */
+export type KeyDto = KeyDto_Serialize | KeyDto_Deserialize;
+
+/**
+ *  A key without its secret. This is the only shape the list, the detail view
+ *  and search ever return.
+ */
+export type KeyDto_Deserialize = {
+	id: string,
+	name: string,
+	kind: string,
+	username?: string | null,
+	url?: string | null,
+	notes?: string | null,
+	/**  The future "used by <source>" marker. */
+	used_by?: string | null,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	/**  Unix milliseconds. */
+	updated_at: number | null,
+	/**  Set while the key is in the trash. */
+	deleted_at?: number | null,
+	/**  The last breach answer, if the owner ever asked for one. */
+	breach_count?: number | null,
+	breach_checked_at?: number | null,
+};
+
+/**
+ *  A key without its secret. This is the only shape the list, the detail view
+ *  and search ever return.
+ */
+export type KeyDto_Serialize = {
+	id: string,
+	name: string,
+	kind: string,
+	username: string | null,
+	url: string | null,
+	notes: string | null,
+	/**  The future "used by <source>" marker. */
+	used_by: string | null,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	/**  Unix milliseconds. */
+	updated_at: number | null,
+	/**  Set while the key is in the trash. */
+	deleted_at: number | null,
+	/**  The last breach answer, if the owner ever asked for one. */
+	breach_count: number | null,
+	breach_checked_at: number | null,
 };
 
 export type LanguageDto = {

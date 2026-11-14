@@ -9,15 +9,17 @@ use crate::{Error, Result};
 /// How long a copied secret stays on the clipboard.
 pub const CLIPBOARD_CLEAR_MS: i64 = 30_000;
 
+/// A clipboard failure. Deliberately opaque: a library's error string is never
+/// shown to the owner, and must never contain clipboard text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipboardError;
+
 /// The system clipboard, as the guard needs it.
-///
-/// Failures are deliberately opaque: an error string from a clipboard library
-/// is never shown to the owner, and must never contain clipboard text.
 pub trait Clipboard {
     /// The clipboard's plain text, or `None` when it holds nothing readable.
-    fn read_text(&self) -> std::result::Result<Option<String>, ()>;
-    fn write_text(&self, text: &str) -> std::result::Result<(), ()>;
-    fn clear(&self) -> std::result::Result<(), ()>;
+    fn read_text(&self) -> std::result::Result<Option<String>, ClipboardError>;
+    fn write_text(&self, text: &str) -> std::result::Result<(), ClipboardError>;
+    fn clear(&self) -> std::result::Result<(), ClipboardError>;
 }
 
 struct HeldCopy {
@@ -40,15 +42,10 @@ impl ClipboardGuard {
     }
 
     /// Put `secret` on the clipboard and remember it until the deadline.
-    pub fn copy(
-        &mut self,
-        clipboard: &dyn Clipboard,
-        secret: Secret,
-        now: i64,
-    ) -> Result<()> {
+    pub fn copy(&mut self, clipboard: &dyn Clipboard, secret: Secret, now: i64) -> Result<()> {
         clipboard
             .write_text(secret.expose())
-            .map_err(|()| Error::ClipboardUnavailable)?;
+            .map_err(|_| Error::ClipboardUnavailable)?;
         self.held = Some(HeldCopy {
             secret,
             expires_at: now.saturating_add(CLIPBOARD_CLEAR_MS),
@@ -112,25 +109,25 @@ mod tests {
     }
 
     impl Clipboard for Fake {
-        fn read_text(&self) -> std::result::Result<Option<String>, ()> {
+        fn read_text(&self) -> std::result::Result<Option<String>, ClipboardError> {
             if !self.available {
-                return Err(());
+                return Err(ClipboardError);
             }
             Ok(self.text.borrow().clone())
         }
 
-        fn write_text(&self, text: &str) -> std::result::Result<(), ()> {
+        fn write_text(&self, text: &str) -> std::result::Result<(), ClipboardError> {
             if !self.available {
-                return Err(());
+                return Err(ClipboardError);
             }
             *self.writes.borrow_mut() += 1;
             *self.text.borrow_mut() = Some(text.to_owned());
             Ok(())
         }
 
-        fn clear(&self) -> std::result::Result<(), ()> {
+        fn clear(&self) -> std::result::Result<(), ClipboardError> {
             if !self.available {
-                return Err(());
+                return Err(ClipboardError);
             }
             *self.clears.borrow_mut() += 1;
             *self.text.borrow_mut() = None;

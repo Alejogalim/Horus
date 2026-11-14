@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use horus_core::domain::{
-    self, BackupInfo, FileEntry, FolderSummary, PageState, PageSummary, ProjectSummary, Workspace,
+    self, BackupInfo, ClipboardGuard, FileEntry, FolderSummary, PageState, PageSummary,
+    ProjectSummary, Workspace,
 };
 use horus_core::projects::{self as plain_projects, ProjectStore};
 use horus_core::vault::{self, RecoveryKey};
@@ -59,6 +60,9 @@ pub struct AppState {
     pub close_pending: AtomicBool,
     /// The door's two transports, while at least one app is paired.
     door: Mutex<Option<crate::door_server::Door>>,
+    /// The last secret copied from Keys, so lock and the 30-second timer can
+    /// take it back off the clipboard.
+    clipboard: Mutex<ClipboardGuard>,
 }
 
 impl AppState {
@@ -80,7 +84,16 @@ impl AppState {
             walks: Mutex::new(HashMap::new()),
             close_pending: AtomicBool::new(false),
             door: Mutex::new(None),
+            clipboard: Mutex::new(ClipboardGuard::new()),
         })
+    }
+
+    /// The Keys clipboard guard, shared by the copy command, its timer and
+    /// `vault_lock`.
+    pub(crate) fn clipboard_guard(&self) -> std::sync::MutexGuard<'_, ClipboardGuard> {
+        self.clipboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The plain Projects store. Unlike the vault it needs no unlock, because
@@ -790,9 +803,19 @@ pub async fn vault_unlock(
 /// an unlock still in flight. The webview reloads itself afterwards.
 #[tauri::command]
 #[specta::specta]
-pub async fn vault_lock(state: State<'_, AppState>) -> IpcResult<()> {
+pub async fn vault_lock(app: tauri::AppHandle, state: State<'_, AppState>) -> IpcResult<()> {
     // A CSV preview holds file text in memory; it must not outlive the lock.
     crate::collection_commands::clear_csv_cache();
+    // A secret copied from Keys is another decrypted value: take it back before
+    // the vault closes. Reading the clipboard can block, so it runs off the
+    // async worker threads.
+    let handle = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<AppState>();
+        let clipboard = crate::keys_commands::SystemClipboard::new(handle.clone());
+        state.clipboard_guard().clear_at_lock(&clipboard);
+    })
+    .await;
     state.session.lock();
     // The door stays up if mirrored apps exist, but every non-Projects tool now
     // answers `locked`; a lock is exactly what makes that true.

@@ -51,8 +51,8 @@ pub use inbox::{
 pub use index::{PageGraph, SearchHit, INDEX_BATCH, MAX_SEARCH_RESULTS};
 pub use keys::{
     check_secret, generate_passphrase, generate_password, BreachClient, BreachError, BreachResult,
-    Clipboard, ClipboardGuard, KeyInput, KeyKind, KeySummary, KeyUpdate, PassphraseOptions,
-    PasswordOptions, Secret, UreqBreachClient, CLIPBOARD_CLEAR_MS,
+    Clipboard, ClipboardError, ClipboardGuard, KeyInput, KeyKind, KeySummary, KeyUpdate,
+    PassphraseOptions, PasswordOptions, Secret, UreqBreachClient, CLIPBOARD_CLEAR_MS,
 };
 pub use markdown::{
     markdown_to_page, page_markdown, page_markdown_doc, page_plain_text, page_to_markdown,
