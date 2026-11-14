@@ -318,11 +318,37 @@ pub struct CrossGraph {
     pub edges: Vec<GraphEdge>,
 }
 
-/// One graph of every project, joined by shared tags and by Life pages that
-/// mention more than one project. The Life part is empty while locked.
+/// A plain project note, for the cross graph: its project and its title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectNoteRef {
+    pub project: Uuid,
+    pub note: Uuid,
+    pub title: String,
+}
+
+/// A hand-made link between project nodes, with the project it was made in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectLinkRef {
+    pub project: Uuid,
+    pub source: String,
+    pub target: String,
+}
+
+/// The note id a target names, when it names one.
+fn linked_note(target: &str) -> Option<Uuid> {
+    target
+        .strip_prefix("note:")
+        .and_then(|rest| Uuid::parse_str(rest.trim()).ok())
+}
+
+/// One graph of every project, joined by shared tags, by project notes that
+/// link across projects, and by Life pages that mention more than one
+/// project. The Life part is empty while locked.
 pub fn build_cross_graph(
     projects: &[(Uuid, String)],
     tags: &[(Uuid, String)],
+    notes: &[ProjectNoteRef],
+    links: &[ProjectLinkRef],
     mentions: &[Mention],
 ) -> CrossGraph {
     let mut nodes = Vec::new();
@@ -362,6 +388,68 @@ pub fn build_cross_graph(
             });
         }
     }
+    // A project note that belongs to one project but is linked from another
+    // joins the two. The same note may be linked from several projects, which
+    // joins all of them around that note.
+    let owner: HashMap<Uuid, Uuid> = notes.iter().map(|note| (note.note, note.project)).collect();
+    let title: HashMap<Uuid, &str> = notes
+        .iter()
+        .map(|note| (note.note, note.title.as_str()))
+        .collect();
+    let mut note_projects: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+    let mut project_pairs: HashSet<(Uuid, Uuid)> = HashSet::new();
+    for link in links {
+        for endpoint in [&link.source, &link.target] {
+            let Some(note) = linked_note(endpoint) else {
+                continue;
+            };
+            let Some(&owner_project) = owner.get(&note) else {
+                continue;
+            };
+            if owner_project == link.project {
+                continue;
+            }
+            let pair = if owner_project < link.project {
+                (owner_project, link.project)
+            } else {
+                (link.project, owner_project)
+            };
+            project_pairs.insert(pair);
+            let projects = note_projects.entry(note).or_default();
+            if !projects.contains(&owner_project) {
+                projects.push(owner_project);
+            }
+            if !projects.contains(&link.project) {
+                projects.push(link.project);
+            }
+        }
+    }
+    for (left, right) in &project_pairs {
+        edges.push(GraphEdge {
+            source: format!("p:{left}"),
+            target: format!("p:{right}"),
+            kind: "link".into(),
+        });
+    }
+    for (note, involved) in &note_projects {
+        if involved.len() < 2 {
+            continue;
+        }
+        let id = format!("n:{note}");
+        push(
+            id.clone(),
+            title.get(note).copied().unwrap_or("Note").to_owned(),
+            "note",
+        );
+        for project in involved.iter().take(MAX_CHILDREN) {
+            edges.push(GraphEdge {
+                source: format!("p:{project}"),
+                target: id.clone(),
+                kind: "link".into(),
+            });
+        }
+    }
+
     for mention in mentions {
         let unique: HashSet<Uuid> = mention.projects.iter().copied().collect();
         if unique.len() < 2 {
@@ -551,6 +639,8 @@ mod tests {
         let graph = build_cross_graph(
             &[(a, "One".into()), (b, "Two".into())],
             &[(a, "rust".into()), (b, "rust".into()), (a, "solo".into())],
+            &[],
+            &[],
             &[Mention {
                 page,
                 title: "Why both".into(),
@@ -568,5 +658,88 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn the_cross_graph_joins_projects_by_linked_project_notes() {
+        let a = Uuid::now_v7();
+        let b = Uuid::now_v7();
+        let note_a = Uuid::now_v7();
+        let note_b = Uuid::now_v7();
+        let graph = build_cross_graph(
+            &[(a, "One".into()), (b, "Two".into())],
+            &[],
+            &[
+                ProjectNoteRef {
+                    project: a,
+                    note: note_a,
+                    title: "A note".into(),
+                },
+                ProjectNoteRef {
+                    project: b,
+                    note: note_b,
+                    title: "B note".into(),
+                },
+            ],
+            &[ProjectLinkRef {
+                project: a,
+                source: format!("note:{note_a}"),
+                target: format!("note:{note_b}"),
+            }],
+            &[],
+        );
+        // The two projects are joined, and the note of B that A points at is
+        // drawn with an edge from both sides.
+        assert!(graph.edges.iter().any(|edge| edge.kind == "link"
+            && edge.source == format!("p:{a}")
+            && edge.target == format!("p:{b}")));
+        assert!(graph
+            .nodes
+            .iter()
+            .any(|node| node.id == format!("n:{note_b}")));
+        assert_eq!(
+            graph
+                .edges
+                .iter()
+                .filter(|edge| edge.target == format!("n:{note_b}"))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_note_linked_from_two_projects_joins_them() {
+        let a = Uuid::now_v7();
+        let b = Uuid::now_v7();
+        let shared = Uuid::now_v7();
+        let graph = build_cross_graph(
+            &[(a, "One".into()), (b, "Two".into())],
+            &[],
+            &[ProjectNoteRef {
+                project: a,
+                note: shared,
+                title: "Shared note".into(),
+            }],
+            &[
+                ProjectLinkRef {
+                    project: a,
+                    source: format!("note:{shared}"),
+                    target: "project".into(),
+                },
+                ProjectLinkRef {
+                    project: b,
+                    source: format!("note:{shared}"),
+                    target: "project".into(),
+                },
+            ],
+            &[],
+        );
+        assert!(graph.edges.iter().any(|edge| edge.kind == "link"
+            && edge.source == format!("p:{a}")
+            && edge.target == format!("p:{b}")));
+        assert!(graph
+            .nodes
+            .iter()
+            .any(|node| node.id == format!("n:{shared}")));
     }
 }

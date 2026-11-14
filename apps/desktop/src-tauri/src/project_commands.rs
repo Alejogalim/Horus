@@ -11,7 +11,7 @@ use horus_core::projects::{
     self as plain_projects, ActivityEntry, AppSummary, ProjectLink, ProjectNote, ProjectTag,
     TourStep,
 };
-use horus_core::projects::{build_cross_graph, Mention};
+use horus_core::projects::{build_cross_graph, Mention, ProjectLinkRef, ProjectNoteRef};
 use serde::Serialize;
 use specta::Type;
 use tauri::State;
@@ -345,21 +345,40 @@ pub struct CrossGraphDto {
 #[tauri::command]
 #[specta::specta]
 pub async fn project_cross_graph(state: State<'_, AppState>) -> IpcResult<CrossGraphDto> {
-    let (projects, tags, mentions) = state.with_projects(|store| {
+    // The Life part first, under the session lock only; the plain store is
+    // taken afterwards so the two locks are never held the other way round.
+    let mentions = life_mentions(&state);
+    let (projects, tags, notes, links) = state.with_projects(|store| {
         let projects = store
             .list_projects()?
             .into_iter()
             .map(|project| (project.id, project.name))
             .collect::<Vec<_>>();
         let mut tags = Vec::new();
+        let mut notes = Vec::new();
+        let mut links = Vec::new();
         for (project, _) in &projects {
             for tag in store.tags(*project)? {
                 tags.push((*project, tag.tag));
             }
+            for note in store.notes(*project)? {
+                notes.push(ProjectNoteRef {
+                    project: *project,
+                    note: note.id,
+                    title: note.title,
+                });
+            }
+            for link in store.links(*project)? {
+                links.push(ProjectLinkRef {
+                    project: *project,
+                    source: link.source,
+                    target: link.target,
+                });
+            }
         }
-        Ok((projects, tags, life_mentions(&state)))
+        Ok((projects, tags, notes, links))
     })?;
-    let graph = build_cross_graph(&projects, &tags, &mentions);
+    let graph = build_cross_graph(&projects, &tags, &notes, &links, &mentions);
     Ok(CrossGraphDto {
         nodes: graph
             .nodes
