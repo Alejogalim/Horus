@@ -418,7 +418,7 @@ impl Workspace {
             .collect())
     }
 
-    /// Live pages: pinned first, then oldest first (UUIDv7 order is creation order).
+    /// Live pages: pinned first, then sibling order.
     pub fn list_pages(&self) -> Result<Vec<PageSummary>> {
         self.query_pages("deleted_at IS NULL ORDER BY pinned DESC, position, id")
     }
