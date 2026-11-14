@@ -305,6 +305,10 @@ pub struct PageDto {
     pub parent_id: Option<String>,
     /// Whether this page itself carries the Private mark.
     pub private: bool,
+    /// An emoji, or `icon:<name>` for one of the app's icons.
+    pub icon: Option<String>,
+    /// Fractional index among the page's siblings.
+    pub position: String,
 }
 
 #[derive(Debug, Serialize, Type)]
@@ -433,6 +437,8 @@ impl From<PageSummary> for PageDto {
             deleted_at: p.deleted_at.map(|ms| ms as f64),
             parent_id: p.parent_id.map(|id| id.to_string()),
             private: p.private,
+            icon: p.icon,
+            position: p.position,
         }
     }
 }

@@ -152,6 +152,26 @@ export const commands = {
 	/**  One app's requests, newest first, at most 200. */
 	doorAppLog: (appId: string) => __TAURI_INVOKE<LogEntryDto[]>("door_app_log", { appId }),
 	doorStatus: () => __TAURI_INVOKE<DoorStatusDto_Serialize>("door_status"),
+	/**
+	 *  Place a page inside `parent_id` (or the top level) directly before
+	 *  `before_id`, or last when that is null. One row changes, so the rest of the
+	 *  order stays as it was.
+	 */
+	pageMoveOrdered: (pageId: string, parentId: string | null, beforeId: string | null) => __TAURI_INVOKE<null>("page_move_ordered", { pageId, parentId, beforeId }),
+	/**  Give a page an emoji or one of the app's icons, or clear it with null. */
+	pageSetIcon: (pageId: string, icon: string | null) => __TAURI_INVOKE<null>("page_set_icon", { pageId, icon }),
+	/**  Every `#tag` in the vault, with how many live pages carry it. */
+	tagList: () => __TAURI_INVOKE<TagDto[]>("tag_list"),
+	/**  The live pages that carry one tag. */
+	tagPages: (tag: string) => __TAURI_INVOKE<PageDto_Serialize[]>("tag_pages", { tag }),
+	/**  The built-in templates and the ones saved in this vault. */
+	templateList: () => __TAURI_INVOKE<TemplateDto[]>("template_list"),
+	/**  Save a page and its subpages as a template in the vault. */
+	templateSave: (pageId: string, name: string) => __TAURI_INVOKE<TemplateDto>("template_save", { pageId, name }),
+	/**  Make a new page, and the template's subpages, inside `parent_id`. */
+	templateCreate: (templateId: string, parentId: string | null) => __TAURI_INVOKE<PageDto_Serialize>("template_create", { templateId, parentId }),
+	/**  Remove a saved template. Built-ins stay. */
+	templateDelete: (templateId: string) => __TAURI_INVOKE<null>("template_delete", { templateId }),
 };
 
 /* Types */
@@ -332,6 +352,10 @@ export type PageDto_Deserialize = {
 	parent_id?: string | null,
 	/**  Whether this page itself carries the Private mark. */
 	private: boolean,
+	/**  An emoji, or `icon:<name>` for one of the app's icons. */
+	icon?: string | null,
+	/**  Fractional index among the page's siblings. */
+	position: string,
 };
 
 export type PageDto_Serialize = {
@@ -349,6 +373,10 @@ export type PageDto_Serialize = {
 	parent_id: string | null,
 	/**  Whether this page itself carries the Private mark. */
 	private: boolean,
+	/**  An emoji, or `icon:<name>` for one of the app's icons. */
+	icon: string | null,
+	/**  Fractional index among the page's siblings. */
+	position: string,
 };
 
 export type PageGraphDto = {
@@ -501,6 +529,18 @@ export type SearchHitDto_Serialize = {
 	page: PageDto_Serialize,
 	/**  Text around the match. Matched words sit between U+0002 and U+0003. */
 	snippet: string,
+};
+
+export type TagDto = {
+	tag: string,
+	pages: number,
+};
+
+export type TemplateDto = {
+	id: string,
+	name: string,
+	builtin: boolean,
+	pages: number,
 };
 
 export type TextPreviewDto = {

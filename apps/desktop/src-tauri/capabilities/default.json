@@ -54,6 +54,14 @@
     "allow-door-update-app",
     "allow-door-revoke-app",
     "allow-door-app-log",
-    "allow-door-status"
+    "allow-door-status",
+    "allow-page-move-ordered",
+    "allow-page-set-icon",
+    "allow-tag-list",
+    "allow-tag-pages",
+    "allow-template-list",
+    "allow-template-save",
+    "allow-template-create",
+    "allow-template-delete"
   ]
 }

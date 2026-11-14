@@ -3,6 +3,7 @@ mod door_backend;
 mod door_commands;
 mod door_server;
 mod error;
+mod polish_commands;
 mod session;
 mod transfer_commands;
 
@@ -64,6 +65,14 @@ fn specta_builder() -> Builder<tauri::Wry> {
         door_commands::door_revoke_app,
         door_commands::door_app_log,
         door_commands::door_status,
+        polish_commands::page_move_ordered,
+        polish_commands::page_set_icon,
+        polish_commands::tag_list,
+        polish_commands::tag_pages,
+        polish_commands::template_list,
+        polish_commands::template_save,
+        polish_commands::template_create,
+        polish_commands::template_delete,
     ])
 }
 
