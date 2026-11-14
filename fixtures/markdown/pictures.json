@@ -13,7 +13,8 @@
         "type": "paragraph",
         "content": [{ "type": "text", "text": "And after it." }]
       },
-      { "type": "image", "attrs": { "src": "data:image/jpeg;base64,/9j/4AAQ", "name": "second photo.jpg" } }
+      { "type": "image", "attrs": { "src": "data:image/jpeg;base64,/9j/4AAQ", "name": "second photo.jpg" } },
+      { "type": "image", "attrs": { "src": "data:image/png;base64,iVBORw0KGgo=", "name": "a [b] c.png" } }
     ]
   }
 }
