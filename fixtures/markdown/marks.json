@@ -1,0 +1,90 @@
+{
+  "title": "Marks",
+  "pages": {
+    "3f1a2b4c-5d6e-4f70-8192-a3b4c5d6e7f8": "Chemistry IA"
+  },
+  "doc": {
+    "type": "doc",
+    "content": [
+      { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Method" }] },
+      { "type": "heading", "attrs": { "level": 3 }, "content": [{ "type": "text", "text": "Apparatus" }] },
+      { "type": "heading", "attrs": { "level": 6 }, "content": [{ "type": "text", "text": "Sources" }] },
+      {
+        "type": "paragraph",
+        "content": [
+          { "type": "text", "text": "Plain words, then " },
+          { "type": "text", "text": "bold", "marks": [{ "type": "bold" }] },
+          { "type": "text", "text": ", " },
+          { "type": "text", "text": "italic", "marks": [{ "type": "italic" }] },
+          { "type": "text", "text": ", " },
+          { "type": "text", "text": "struck", "marks": [{ "type": "strike" }] },
+          { "type": "text", "text": ", " },
+          { "type": "text", "text": "marked", "marks": [{ "type": "highlight" }] },
+          { "type": "text", "text": ", " },
+          { "type": "text", "text": "underlined", "marks": [{ "type": "underline" }] },
+          { "type": "text", "text": " and " },
+          { "type": "text", "text": "code()", "marks": [{ "type": "code" }] },
+          { "type": "text", "text": "." }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          { "type": "text", "text": "Nested marks: " },
+          { "type": "text", "text": "note", "marks": [{ "type": "italic" }, { "type": "highlight" }] },
+          { "type": "text", "text": " and " },
+          { "type": "text", "text": "loud", "marks": [{ "type": "bold" }, { "type": "underline" }] },
+          { "type": "text", "text": " and " },
+          { "type": "text", "text": "sticky", "marks": [{ "type": "bold" }, { "type": "strike" }] }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          { "type": "text", "text": "Escape x*y_z [brackets] back`tick` " },
+          { "type": "text", "text": " padded ", "marks": [{ "type": "bold" }] },
+          { "type": "text", "text": " end" }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          { "type": "text", "text": "A link: " },
+          {
+            "type": "text",
+            "text": "example",
+            "marks": [{ "type": "link", "attrs": { "href": "https://example.com/a?b=c" } }]
+          },
+          { "type": "text", "text": " and a bold " },
+          {
+            "type": "text",
+            "text": "one",
+            "marks": [{ "type": "bold" }, { "type": "link", "attrs": { "href": "https://example.com/b" } }]
+          },
+          { "type": "text", "text": "." }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          { "type": "text", "text": "See " },
+          {
+            "type": "pageLink",
+            "attrs": { "pageId": "3f1a2b4c-5d6e-4f70-8192-a3b4c5d6e7f8", "label": "Chemistry IA" }
+          },
+          { "type": "text", "text": " and the gone " },
+          { "type": "pageLink", "attrs": { "pageId": "00000000-0000-4000-8000-000000000000", "label": "Old note" } },
+          { "type": "text", "text": "." }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          { "type": "text", "text": "One line" },
+          { "type": "hardBreak" },
+          { "type": "text", "text": "and the next" }
+        ]
+      }
+    ]
+  }
+}
