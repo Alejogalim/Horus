@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use super::context::DoorContext;
 use super::error::{DoorError, DoorErrorCode, DoorResult};
+use super::life::redact_titles;
 use super::registry::{string_argument, HttpMethod, HttpRoute, Section, Tool, ToolOutput};
 use super::scopes::{LIFE_READ, SEMANTIC_READ};
 use crate::domain::semantic::{
@@ -53,12 +54,25 @@ fn semantic_search_schema() -> Value {
 fn semantic_search(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
     let query = string_argument(&input, "query")?;
     let limit = limit_argument(&input, DEFAULT_SEMANTIC_RESULTS, MAX_SEMANTIC_RESULTS)?;
-    let hits = {
+    let (hits, hidden_titles) = {
         let mut workspace = ctx.workspace();
         // The visibility filter runs inside the ranking, before it is cut off.
-        workspace
+        let hits = workspace
             .semantic_search(query, limit, &|page_id| ctx.can_read_page(page_id))
-            .map_err(semantic_error)?
+            .map_err(semantic_error)?;
+        // A chunk is Markdown, so a link renders as `[[stored label]]`. That
+        // label is the target's title when the link was made, exactly as in
+        // `search`; a snippet must not name a page this app cannot see.
+        let pages = workspace.list_pages().map_err(DoorError::from)?;
+        let hidden: Vec<String> = pages
+            .iter()
+            .filter(|page| !ctx.can_read_page(page.id))
+            .map(|page| page.title.trim().to_owned())
+            // A one- or two-character title would redact half the vault; it
+            // carries no real information, so it is left alone.
+            .filter(|title| title.chars().count() >= 3)
+            .collect();
+        (hits, hidden)
     };
     let count = hits.len();
     let value: Vec<Value> = hits
@@ -67,7 +81,7 @@ fn semantic_search(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
             json!({
                 "id": hit.page.id.to_string(),
                 "title": hit.page.title,
-                "snippet": hit.snippet,
+                "snippet": redact_titles(&hit.snippet, &hidden_titles),
                 "score": (hit.score * 10_000.0).round() / 10_000.0,
             })
         })
@@ -206,16 +220,16 @@ pub fn routes() -> Vec<HttpRoute> {
 mod tests {
     use super::*;
     use crate::domain::semantic::FakeEmbedder;
-    use crate::domain::Workspace;
+    use crate::domain::{Workspace, HIDDEN_PAGE_TEXT};
     use crate::door::apps::App;
     use crate::door::visibility::Visibility;
     use crate::door::{AppScopes, DoorErrorCode};
     use crate::vault::KdfParams;
     use secrecy::SecretString;
-    use std::collections::{BTreeSet, HashSet};
+    use std::collections::{BTreeSet, HashMap, HashSet};
     use std::path::Path;
     use uuid::Uuid;
-    use yrs::{Doc, ReadTxn, Transact, XmlElementPrelim, XmlFragment, XmlTextPrelim};
+    use yrs::{Doc, ReadTxn, Transact, Xml, XmlElementPrelim, XmlFragment, XmlTextPrelim};
 
     fn workspace(dir: &Path) -> Workspace {
         let mut ws = Workspace::create_with_params(
@@ -264,11 +278,75 @@ mod tests {
         page.id
     }
 
+    /// A page whose body links to `target`, with the label the editor stored at
+    /// link time (the target's title, in real use).
+    fn page_linking_to(ws: &mut Workspace, title: &str, target: Uuid, label: &str) -> Uuid {
+        let page = ws.create_page(title, None, None).unwrap();
+        let doc = Doc::new();
+        let fragment = doc.get_or_insert_xml_fragment("default");
+        {
+            let mut txn = doc.transact_mut();
+            let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+            paragraph.push_back(&mut txn, XmlTextPrelim::new("See "));
+            let attrs: HashMap<&str, String> =
+                HashMap::from([("pageId", target.to_string()), ("label", label.to_owned())]);
+            let element = paragraph.push_back(&mut txn, XmlElementPrelim::empty("pageLink"));
+            for (key, value) in attrs {
+                element.insert_attribute(&mut txn, key, value);
+            }
+        }
+        let update = doc
+            .transact()
+            .encode_state_as_update_v1(&yrs::StateVector::default());
+        ws.append_update(page.id, &update).unwrap();
+        page.id
+    }
+
     fn call(ws: &mut Workspace, app: &App, tool: &str, input: Value) -> DoorResult<ToolOutput> {
         let visibility = Visibility::load(ws.store().conn(), app.scopes.clone()).unwrap();
         let ctx = super::super::context::DoorContext::new(app, ws, visibility);
         let tool = tools().into_iter().find(|t| t.name == tool).unwrap();
         (tool.handler)(&ctx, input)
+    }
+
+    #[test]
+    fn semantic_snippets_never_name_a_page_the_app_may_not_see() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let secret = ws.create_page("Secret diary", None, None).unwrap();
+        ws.set_page_private(secret.id, true).unwrap();
+        // The stored label is the target's title when the link was made, which
+        // is exactly what must not reach the app.
+        let public = page_linking_to(&mut ws, "Reading list", secret.id, "Secret diary");
+        while ws.refresh_embeddings_batch().unwrap() == crate::domain::semantic::EMBED_BATCH {}
+
+        let app = semantic_app();
+        let out = call(
+            &mut ws,
+            &app,
+            "semantic_search",
+            json!({"query": "Secret diary", "limit": 10}),
+        )
+        .unwrap();
+        let items = out.value.as_array().unwrap();
+        let hit = items
+            .iter()
+            .find(|item| item["id"] == public.to_string())
+            .expect("the public linking page is a hit");
+        let snippet = hit["snippet"].as_str().unwrap();
+        assert!(
+            !snippet.contains("Secret diary"),
+            "the private title leaked into the snippet: {snippet}"
+        );
+        assert!(
+            snippet.contains(HIDDEN_PAGE_TEXT),
+            "the link should keep its neutral placeholder: {snippet}"
+        );
+        // No other snippet may name it either.
+        for item in items {
+            let snippet = item["snippet"].as_str().unwrap();
+            assert!(!snippet.contains("Secret diary"), "{snippet}");
+        }
     }
 
     #[test]
