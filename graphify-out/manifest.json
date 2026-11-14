@@ -42,20 +42,20 @@
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/src/commands.rs": {
-    "mtime": 1794621075.382103,
-    "seen": 1794621845.7504084,
-    "ast_hash": "80a59aacf2ea4b4623cdd275efe35867",
+    "mtime": 1794656057.4434927,
+    "seen": 1794656116.6104045,
+    "ast_hash": "93217b19e714231f689d23f5b5b3222f",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/src/error.rs": {
-    "mtime": 1794585075.5195484,
-    "seen": 1794611660.5332391,
-    "ast_hash": "ad80ca0a04eae011bf2f75d80658486e",
+    "mtime": 1794655860.7980008,
+    "seen": 1794656116.6104057,
+    "ast_hash": "6f59facd790f9a07a3d337f30d8847b4",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/src/lib.rs": {
-    "mtime": 1794621699.9596279,
-    "seen": 1794621845.7504249,
+    "mtime": 1794656086.1579185,
+    "seen": 1794656116.6104066,
     "ast_hash": "7b0db6d4640286f45f2107517b584794",
     "semantic_hash": ""
   },
@@ -126,9 +126,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/features/life/PageEditor.tsx": {
-    "mtime": 1794621075.393108,
-    "seen": 1794621845.7504983,
-    "ast_hash": "dc2787c38a5ea4241981350a5e5ce15f",
+    "mtime": 1794656052.577734,
+    "seen": 1794656116.6105592,
+    "ast_hash": "4f679ab421fa0462008372333e9ed630",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/life/editorInit.test.ts": {
@@ -168,9 +168,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/ProjectsScreen.tsx": {
-    "mtime": 1794621075.3932958,
-    "seen": 1794621845.7505257,
-    "ast_hash": "e602e0f8a21421b356e339b3aa3b4dc3",
+    "mtime": 1794656052.5782988,
+    "seen": 1794656116.610721,
+    "ast_hash": "826d4cac546e77f19568b76f19d007ea",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/graphModel.test.ts": {
@@ -234,15 +234,15 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/bindings.ts": {
-    "mtime": 1794621135.6487243,
-    "seen": 1794621845.7506313,
-    "ast_hash": "a8e7fce07c76290cb10ecd3f81d76dda",
+    "mtime": 1794656062.127537,
+    "seen": 1794656116.6109784,
+    "ast_hash": "1e9c05df8a6b0547505d299d8cb84c46",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/ipc.ts": {
-    "mtime": 1794619409.5652387,
-    "seen": 1794621845.7506323,
-    "ast_hash": "702c8aa1216e25cd33bbe268f0039f2d",
+    "mtime": 1794656003.9830031,
+    "seen": 1794656116.610979,
+    "ast_hash": "7a87e390e7b5b96d27c8d1076fca84d6",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/markdown.test.ts": {
@@ -396,9 +396,9 @@
     "semantic_hash": ""
   },
   "crates/horus-core/Cargo.toml": {
-    "mtime": 1794511246.4128115,
-    "seen": 1794611660.533277,
-    "ast_hash": "49ef3d76b33e114591b949c66cf4c89d",
+    "mtime": 1794655860.8006427,
+    "seen": 1794656116.6113214,
+    "ast_hash": "7b6512e66a7937eaa9b82f138a93a52d",
     "semantic_hash": ""
   },
   "crates/horus-core/src/domain/backup.rs": {
@@ -420,9 +420,9 @@
     "semantic_hash": ""
   },
   "crates/horus-core/src/domain/projects.rs": {
-    "mtime": 1794618707.6925282,
-    "seen": 1794621845.7508616,
-    "ast_hash": "43e2195c9000e3fa3efa34424a98eda0",
+    "mtime": 1794655860.8018231,
+    "seen": 1794656116.6113784,
+    "ast_hash": "4c277359a26f210757f1f86d24fe8def",
     "semantic_hash": ""
   },
   "crates/horus-core/src/error.rs": {
@@ -552,9 +552,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/ProjectPage.tsx": {
-    "mtime": 1794619980.5178251,
-    "seen": 1794621845.750525,
-    "ast_hash": "5e7190062bd9ad33ba78d534967e552b",
+    "mtime": 1794655860.7984347,
+    "seen": 1794656116.61072,
+    "ast_hash": "5636f62d6a6b5a2aacb415c4b7626cdf",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/Treemap.test.ts": {
@@ -570,15 +570,15 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/dashboard.test.ts": {
-    "mtime": 1794618707.704311,
-    "seen": 1794621845.7505279,
-    "ast_hash": "e9798a27f47af1ff0423015034deaaed",
+    "mtime": 1794655860.7988253,
+    "seen": 1794656116.6107507,
+    "ast_hash": "36fe75c2fccbaa17e9dcf379e7eca4f4",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/dashboard.ts": {
-    "mtime": 1794618707.704311,
-    "seen": 1794621845.7505283,
-    "ast_hash": "11d19f0c7bce7ba0efdc9a8751cd5bfd",
+    "mtime": 1794655860.7988632,
+    "seen": 1794656116.6107514,
+    "ast_hash": "a61940916f3a5b7c6d675ebc6a99db12",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/files.test.ts": {
@@ -630,15 +630,15 @@
     "semantic_hash": ""
   },
   "crates/horus-core/src/domain/preview.rs": {
-    "mtime": 1794621075.3823001,
-    "seen": 1794621845.7508612,
-    "ast_hash": "9f7a2c4778abb175329ce10b856df973",
+    "mtime": 1794655860.800863,
+    "seen": 1794656116.6113777,
+    "ast_hash": "a345a625f5ffe35337551dfdb8d69a3b",
     "semantic_hash": ""
   },
   "crates/horus-core/src/domain/summary.rs": {
-    "mtime": 1794621075.3826883,
-    "seen": 1794621845.7508624,
-    "ast_hash": "caa4585804c624ea78d1bf4895b59354",
+    "mtime": 1794655860.8018632,
+    "seen": 1794656116.6113791,
+    "ast_hash": "3f130218648683e3b266c33e1cb16f7b",
     "semantic_hash": ""
   },
   "docs/plans/m1-review.md": {
@@ -651,6 +651,36 @@
     "mtime": 1794620244.7547145,
     "seen": 1794621845.7510054,
     "ast_hash": "7c28de0a47ec9944a79debcf9fdb3664",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/features/life/SaveIndicator.tsx": {
+    "mtime": 1794655860.820869,
+    "seen": 1794656116.6105604,
+    "ast_hash": "1650c561c5eaca221fb03c135f9a17a0",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/lib/saveIndicator.test.ts": {
+    "mtime": 1794655860.8210897,
+    "seen": 1794656116.6110663,
+    "ast_hash": "d6b79056b92e7d2756b71091acbfc183",
+    "semantic_hash": ""
+  },
+  "apps/desktop/src/lib/saveIndicator.ts": {
+    "mtime": 1794655860.8211162,
+    "seen": 1794656116.6110675,
+    "ast_hash": "6f89836417202cd1791092245bdc15ea",
+    "semantic_hash": ""
+  },
+  "docs/plans/fixes-2026-11-14-review.md": {
+    "mtime": 1794656113.5187569,
+    "seen": 1794656116.6115384,
+    "ast_hash": "9e5b99f452dc3a40e37b49e6a95e51aa",
+    "semantic_hash": ""
+  },
+  "docs/plans/fixes-2026-11-14.md": {
+    "mtime": 1794653837.2637022,
+    "seen": 1794656116.6115391,
+    "ast_hash": "7d32cd0ba7dde1d40b0450849d42fdc7",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {
