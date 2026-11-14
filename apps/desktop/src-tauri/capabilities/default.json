@@ -42,6 +42,7 @@
     "allow-hardening-set-auto-lock",
     "allow-hardening-set-lock-on-sleep",
     "allow-hardening-activity-ping",
+    "allow-lock-save-done",
     "allow-backup-second-folder-pick",
     "allow-backup-second-folder-clear",
     "allow-passphrase-strength",

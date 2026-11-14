@@ -24,6 +24,16 @@ all. This record fixes the shape of the four slices.
    returning to a locked screen finds the passphrase gate, not the last
    decrypted page.
 
+   Before an automatic trigger tears down, it asks the page to save: Rust emits
+   `horus-lock-pending`, the webview runs `saveAll` and answers
+   `lock_save_done`, and only then does Rust run the teardown. The wait is
+   capped at 1.5 seconds, inside the two-second sleep inhibitor, and the lock
+   goes ahead if the answer never comes. The owner's Lock button keeps its old
+   behaviour: it saves first and does not lock if the save fails. Remaining
+   limitation: a frozen or unresponsive webview cannot save, and a failed save
+   does not stop an automatic lock, because the security lock wins over the
+   editor's last debounce window. Those characters can still be lost.
+
 2. **Lock on sleep and screen lock (Linux first).** The app listens on the
    session bus with a pinned `zbus` in a background thread, with no second
    async runtime in the Tauri app. The triggers are

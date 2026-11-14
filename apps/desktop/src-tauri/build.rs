@@ -38,6 +38,7 @@ const COMMANDS: &[&str] = &[
     "hardening_set_auto_lock",
     "hardening_set_lock_on_sleep",
     "hardening_activity_ping",
+    "lock_save_done",
     "backup_second_folder_pick",
     "backup_second_folder_clear",
     "passphrase_strength",

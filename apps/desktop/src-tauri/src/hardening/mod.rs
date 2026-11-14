@@ -67,6 +67,101 @@ pub fn write_second_folder_hint(
 const IDLE_TICK: Duration = Duration::from_millis(500);
 /// A sleep event may hold the machine back for this long while the lock runs.
 const SLEEP_LOCK_WAIT: Duration = Duration::from_secs(2);
+/// How long an automatic trigger waits for the page to save before locking
+/// anyway. Shorter than the sleep inhibitor, so the lock still fits inside it.
+pub const LOCK_SAVE_WAIT: Duration = Duration::from_millis(1500);
+/// The event that asks the webview to save. It answers with `lock_save_done`.
+pub const LOCK_PENDING_EVENT: &str = "horus-lock-pending";
+
+/// One pending save acknowledgement. The trigger opens it, the webview's
+/// `lock_save_done` closes it, and a late acknowledgement finds nothing to
+/// signal (so it can neither unlock nor lock a second time).
+#[derive(Default)]
+pub struct SaveGate {
+    inner: Mutex<SaveGateInner>,
+}
+
+#[derive(Default)]
+struct SaveGateInner {
+    sender: Option<std::sync::mpsc::Sender<()>>,
+    receiver: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+impl SaveGate {
+    fn open(&self) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.sender = Some(sender);
+        inner.receiver = Some(receiver);
+    }
+
+    fn acknowledge(&self) {
+        let sender = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sender
+            .take();
+        if let Some(sender) = sender {
+            let _ = sender.send(());
+        }
+    }
+
+    /// Wait for the acknowledgement. The receiver is taken, so only the first
+    /// waiter can consume it.
+    fn wait(&self, timeout: Duration) -> bool {
+        let receiver = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .receiver
+            .take();
+        match receiver {
+            Some(receiver) => receiver.recv_timeout(timeout).is_ok(),
+            None => false,
+        }
+    }
+
+    fn close(&self) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.sender = None;
+        inner.receiver = None;
+    }
+}
+
+/// A webview that can be asked to save before an automatic lock. The real one
+/// emits an event and waits for `lock_save_done`; a test uses a fake.
+pub trait LockWebview: Send + Sync {
+    /// Ask the page to run its savers. True when it acknowledged in time.
+    fn request_save(&self, state: &AppState, timeout: Duration) -> bool;
+}
+
+/// The production webview: emit, then wait for the acknowledgement command.
+pub struct AppWebview {
+    app: tauri::AppHandle,
+}
+
+impl AppWebview {
+    pub fn new(app: tauri::AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+impl LockWebview for AppWebview {
+    fn request_save(&self, state: &AppState, timeout: Duration) -> bool {
+        use tauri::Emitter;
+        if self.app.emit(LOCK_PENDING_EVENT, ()).is_err() {
+            return false;
+        }
+        state.wait_lock_save(timeout)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HardeningSettings {
@@ -151,6 +246,8 @@ pub struct Hardening {
     pub auto_lock_gate: AtomicBool,
     pub system_lock: Mutex<Option<Arc<dyn LockEventSource>>>,
     pub backup: Mutex<BackupRuntime>,
+    /// The acknowledgement channel for an automatic lock's save request.
+    pub save_gate: SaveGate,
 }
 
 impl Hardening {
@@ -161,6 +258,7 @@ impl Hardening {
             auto_lock_gate: AtomicBool::new(false),
             system_lock: Mutex::new(None),
             backup: Mutex::new(BackupRuntime::default()),
+            save_gate: SaveGate::default(),
         }
     }
 }
@@ -255,6 +353,17 @@ impl AppState {
             .is_ok()
     }
 
+    /// The webview finished its savers (or gave up). A late answer finds no
+    /// pending gate and does nothing.
+    pub fn acknowledge_lock_save(&self) {
+        self.hardening.save_gate.acknowledge();
+    }
+
+    /// Wait for the page's acknowledgement, at most `timeout`.
+    pub fn wait_lock_save(&self, timeout: Duration) -> bool {
+        self.hardening.save_gate.wait(timeout)
+    }
+
     pub fn system_lock_available(&self) -> bool {
         self.hardening
             .system_lock
@@ -308,10 +417,17 @@ pub fn install(app: &tauri::AppHandle) {
 }
 
 /// The one decision every automatic trigger goes through. It refuses while
-/// locked, honours the sleep/screen-lock choice, and claims the one lock slot
-/// so two triggers cannot run the teardown at the same time. `lock` is the
-/// shared path (`lock_vault` in production, the teardown alone in tests).
-pub fn run_trigger(state: &AppState, reason: LockReason, lock: impl FnOnce()) -> bool {
+/// locked, honours the sleep/screen-lock choice, claims the one lock slot so
+/// two triggers cannot run the teardown at the same time, and first asks the
+/// page to save. `lock` is the shared path (`lock_vault` in production, the
+/// teardown alone in tests); it receives how long the save request took.
+pub fn run_trigger(
+    state: &AppState,
+    reason: LockReason,
+    webview: &dyn LockWebview,
+    save_timeout: Duration,
+    lock: impl FnOnce(Duration),
+) -> bool {
     if !state.is_unlocked() {
         return false;
     }
@@ -323,7 +439,17 @@ pub fn run_trigger(state: &AppState, reason: LockReason, lock: impl FnOnce()) ->
     if !state.begin_auto_lock() {
         return false;
     }
-    lock();
+    state.hardening.save_gate.open();
+    let started = Instant::now();
+    let acknowledged = webview.request_save(state, save_timeout);
+    let waited = started.elapsed();
+    state.hardening.save_gate.close();
+    if !acknowledged {
+        // A frozen or very busy page cannot save; the security lock must not
+        // wait forever, so it goes ahead and the last edits may be lost.
+        eprintln!("horus: the window did not answer the save request; locking anyway");
+    }
+    lock(waited);
     true
 }
 
@@ -331,16 +457,18 @@ pub fn run_trigger(state: &AppState, reason: LockReason, lock: impl FnOnce()) ->
 /// block here, because a sleep inhibitor is held until it returns.
 fn lock_from_system(app: &tauri::AppHandle, reason: LockReason) {
     let state = app.state::<AppState>();
+    let webview = AppWebview::new(app.clone());
     let handle = app.clone();
-    let accepted = run_trigger(&state, reason, || {
+    let accepted = run_trigger(&state, reason, &webview, LOCK_SAVE_WAIT, |waited| {
         let (done, wait) = std::sync::mpsc::channel();
         let thread_app = handle.clone();
         std::thread::spawn(move || {
             let _ = done.send(lock_and_reload(&thread_app));
         });
-        // The inhibitor is released after this returns, at most two seconds
-        // later.
-        let _ = wait.recv_timeout(SLEEP_LOCK_WAIT);
+        // The save request already used part of the inhibitor's two seconds;
+        // the rest is what is left for the lock itself.
+        let budget = SLEEP_LOCK_WAIT.saturating_sub(waited);
+        let _ = wait.recv_timeout(budget);
     });
     if accepted {
         eprintln!("horus: locked on {}", reason.as_str());
@@ -360,7 +488,8 @@ fn start_idle_monitor(app: tauri::AppHandle) {
         if !state.idle_should_lock(now) {
             continue;
         }
-        let _ = run_trigger(&state, LockReason::Idle, || {
+        let webview = AppWebview::new(app.clone());
+        let _ = run_trigger(&state, LockReason::Idle, &webview, LOCK_SAVE_WAIT, |_| {
             state
                 .hardening
                 .idle

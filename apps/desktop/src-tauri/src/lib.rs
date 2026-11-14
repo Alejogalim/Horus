@@ -58,6 +58,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         hardening_commands::hardening_set_auto_lock,
         hardening_commands::hardening_set_lock_on_sleep,
         hardening_commands::hardening_activity_ping,
+        hardening_commands::lock_save_done,
         hardening_commands::backup_second_folder_pick,
         hardening_commands::backup_second_folder_clear,
         hardening_commands::passphrase_strength,

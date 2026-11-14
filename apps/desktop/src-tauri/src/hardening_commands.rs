@@ -155,6 +155,16 @@ pub async fn hardening_activity_ping(state: State<'_, AppState>) -> IpcResult<()
     Ok(())
 }
 
+/// The page finished its savers (or gave up) for an automatic lock. This only
+/// answers the pending request; it never locks or unlocks by itself, and a
+/// late answer finds nothing to signal.
+#[tauri::command]
+#[specta::specta]
+pub async fn lock_save_done(state: State<'_, AppState>) -> IpcResult<()> {
+    state.acknowledge_lock_save();
+    Ok(())
+}
+
 /// Choose the second backup folder with the system dialog. The webview never
 /// sends a path. Returns null if the dialog was cancelled.
 #[tauri::command]
@@ -251,7 +261,7 @@ pub async fn passphrase_strength(passphrase: String) -> IpcResult<PassphraseStre
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -296,6 +306,57 @@ mod tests {
                 Ok(token)
             })
             .unwrap()
+    }
+
+    /// A fake page for the save handshake. It records whether the lock ran
+    /// after the ack, and how many times the page was asked.
+    #[derive(Clone)]
+    struct FakeWebview {
+        mode: FakeMode,
+        calls: Arc<AtomicUsize>,
+        saved: Arc<AtomicBool>,
+    }
+
+    #[derive(Clone, Copy)]
+    enum FakeMode {
+        Ack,
+        Silent,
+    }
+
+    impl FakeWebview {
+        fn ack() -> Self {
+            Self {
+                mode: FakeMode::Ack,
+                calls: Arc::new(AtomicUsize::new(0)),
+                saved: Arc::new(AtomicBool::new(false)),
+            }
+        }
+
+        fn silent() -> Self {
+            Self {
+                mode: FakeMode::Silent,
+                calls: Arc::new(AtomicUsize::new(0)),
+                saved: Arc::new(AtomicBool::new(false)),
+            }
+        }
+    }
+
+    impl hardening::LockWebview for FakeWebview {
+        fn request_save(&self, state: &AppState, timeout: Duration) -> bool {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            match self.mode {
+                FakeMode::Ack => {
+                    self.saved.store(true, Ordering::SeqCst);
+                    // The real page answers through `lock_save_done`.
+                    state.acknowledge_lock_save();
+                    state.wait_lock_save(timeout)
+                }
+                FakeMode::Silent => {
+                    std::thread::sleep(timeout);
+                    false
+                }
+            }
+        }
     }
 
     #[cfg(unix)]
@@ -370,21 +431,166 @@ mod tests {
                 .unwrap();
 
             let source = FakeLockSource::new();
+            let webview = FakeWebview::ack();
             let forced = Arc::new(AtomicUsize::new(0));
             let counter = forced.clone();
             let callback_state = state.clone();
             source
                 .start(Arc::new(move |reason| {
-                    hardening::run_trigger(&callback_state, reason, || {
-                        counter.fetch_add(1, Ordering::SeqCst);
-                        callback_state.lock_local_state();
-                    });
+                    hardening::run_trigger(
+                        &callback_state,
+                        reason,
+                        &webview,
+                        Duration::from_millis(100),
+                        |_| {
+                            counter.fetch_add(1, Ordering::SeqCst);
+                            callback_state.lock_local_state();
+                        },
+                    );
                 }))
                 .unwrap();
             source.emit(reason);
             assert_eq!(forced.load(Ordering::SeqCst), 1, "{reason:?}");
             assert!(!state.is_unlocked(), "{reason:?} must lock");
         }
+    }
+
+    #[test]
+    fn an_ack_locks_only_after_the_page_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        let webview = FakeWebview::ack();
+        let saved = webview.saved.clone();
+        let locks = Arc::new(AtomicUsize::new(0));
+        let counter = locks.clone();
+        let accepted = hardening::run_trigger(
+            &state,
+            LockReason::Idle,
+            &webview,
+            Duration::from_millis(200),
+            |_| {
+                assert!(
+                    saved.load(Ordering::SeqCst),
+                    "the lock must run after the page answered"
+                );
+                counter.fetch_add(1, Ordering::SeqCst);
+                state.lock_local_state();
+            },
+        );
+        assert!(accepted);
+        assert!(!state.is_unlocked());
+        assert_eq!(locks.load(Ordering::SeqCst), 1);
+        assert_eq!(webview.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_silent_page_locks_after_the_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        let webview = FakeWebview::silent();
+        let locks = Arc::new(AtomicUsize::new(0));
+        let counter = locks.clone();
+        let started = Instant::now();
+        let accepted = hardening::run_trigger(
+            &state,
+            LockReason::Idle,
+            &webview,
+            Duration::from_millis(60),
+            |waited| {
+                assert!(
+                    waited >= Duration::from_millis(55),
+                    "the trigger waited {waited:?}"
+                );
+                counter.fetch_add(1, Ordering::SeqCst);
+                state.lock_local_state();
+            },
+        );
+        assert!(accepted);
+        assert!(started.elapsed() >= Duration::from_millis(55));
+        assert!(!state.is_unlocked());
+        assert_eq!(locks.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn the_ack_handler_neither_unlocks_nor_locks_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+
+        // A stray answer with no pending trigger does nothing.
+        state.acknowledge_lock_save();
+        assert!(state.is_unlocked(), "a stray ack must not lock");
+
+        let locks = Arc::new(AtomicUsize::new(0));
+        let counter = locks.clone();
+        let accepted = hardening::run_trigger(
+            &state,
+            LockReason::Idle,
+            &FakeWebview::ack(),
+            Duration::from_millis(100),
+            |_| {
+                counter.fetch_add(1, Ordering::SeqCst);
+                state.lock_local_state();
+            },
+        );
+        assert!(accepted);
+        assert!(!state.is_unlocked());
+        // A second and third answer change nothing.
+        state.acknowledge_lock_save();
+        state.acknowledge_lock_save();
+        assert_eq!(locks.load(Ordering::SeqCst), 1);
+        assert!(!state.is_unlocked());
+    }
+
+    #[test]
+    fn a_second_trigger_during_the_save_wait_does_not_double_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(unlocked_state(dir.path()));
+        let locks = Arc::new(AtomicUsize::new(0));
+
+        let first_webview = FakeWebview::silent();
+        let first_state = state.clone();
+        let first_locks = locks.clone();
+        let handle = std::thread::spawn(move || {
+            hardening::run_trigger(
+                &first_state,
+                LockReason::Idle,
+                &first_webview,
+                Duration::from_millis(120),
+                |_| {
+                    first_locks.fetch_add(1, Ordering::SeqCst);
+                    first_state.lock_local_state();
+                },
+            )
+        });
+
+        std::thread::sleep(Duration::from_millis(20));
+        let second_webview = FakeWebview::ack();
+        let second_locks = locks.clone();
+        let accepted = hardening::run_trigger(
+            &state,
+            LockReason::Sleep,
+            &second_webview,
+            Duration::from_millis(120),
+            |_| {
+                second_locks.fetch_add(1, Ordering::SeqCst);
+                state.lock_local_state();
+            },
+        );
+        assert!(!accepted, "the second trigger is dropped");
+        assert_eq!(
+            second_webview.calls.load(Ordering::SeqCst),
+            0,
+            "the second trigger never reaches the page"
+        );
+        assert!(handle.join().unwrap());
+        assert_eq!(locks.load(Ordering::SeqCst), 1);
+        assert!(!state.is_unlocked());
+    }
+
+    #[test]
+    fn the_save_wait_fits_inside_the_sleep_inhibitor() {
+        assert_eq!(hardening::LOCK_SAVE_WAIT, Duration::from_millis(1500));
+        assert!(hardening::LOCK_SAVE_WAIT < Duration::from_secs(2));
     }
 
     #[cfg(unix)]
@@ -414,12 +620,17 @@ mod tests {
             .unwrap();
 
         let source = FakeLockSource::new();
+        let webview = FakeWebview::ack();
         let callback_state = state.clone();
         source
             .start(Arc::new(move |reason| {
-                hardening::run_trigger(&callback_state, reason, || {
-                    callback_state.lock_local_state()
-                });
+                hardening::run_trigger(
+                    &callback_state,
+                    reason,
+                    &webview,
+                    Duration::from_millis(100),
+                    |_| callback_state.lock_local_state(),
+                );
             }))
             .unwrap();
         source.emit(LockReason::Sleep);

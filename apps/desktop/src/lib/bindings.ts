@@ -107,6 +107,12 @@ export const commands = {
 	 */
 	hardeningActivityPing: () => __TAURI_INVOKE<null>("hardening_activity_ping"),
 	/**
+	 *  The page finished its savers (or gave up) for an automatic lock. This only
+	 *  answers the pending request; it never locks or unlocks by itself, and a
+	 *  late answer finds nothing to signal.
+	 */
+	lockSaveDone: () => __TAURI_INVOKE<null>("lock_save_done"),
+	/**
 	 *  Choose the second backup folder with the system dialog. The webview never
 	 *  sends a path. Returns null if the dialog was cancelled.
 	 */

@@ -1132,6 +1132,23 @@ export function onBackupChanged(listener: () => void): () => void {
 }
 
 /**
+ * Fires when an automatic lock (idle, sleep or screen lock) wants the page to
+ * finish its saves first. Answer with `lockSaveDone`; Rust waits at most 1.5 s.
+ */
+export function onLockPending(listener: () => void): () => void {
+  let stop: (() => void) | null = null;
+  let cancelled = false;
+  void listen("horus-lock-pending", () => listener()).then((unlisten) => {
+    if (cancelled) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
+}
+
+/**
  * Fires when the vault locked itself (sleep, screen lock or idle). The window
  * must go back to the unlock screen, discarding every decrypted value.
  */
@@ -1200,6 +1217,8 @@ export const ipc = {
   hardeningSetLockOnSleep: async (enabled: boolean): Promise<HardeningStatus> =>
     toHardeningStatus(await call(commands.hardeningSetLockOnSleep(enabled))),
   hardeningActivityPing: (): Promise<void> => call(commands.hardeningActivityPing()).then(done),
+  /** Answers an automatic lock's save request. It never locks by itself. */
+  lockSaveDone: (): Promise<void> => call(commands.lockSaveDone()).then(done),
   /** Opens the system folder dialog. Null when it was cancelled. */
   backupSecondFolderPick: async (): Promise<HardeningStatus | null> => {
     const status = await call(commands.backupSecondFolderPick());
