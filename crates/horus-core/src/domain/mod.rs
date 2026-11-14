@@ -291,7 +291,9 @@ impl Workspace {
                  UNION ALL SELECT MAX(hlc) FROM page_docs
                  UNION ALL SELECT MAX(hlc) FROM page_updates
                  UNION ALL SELECT MAX(hlc) FROM projects
-                 UNION ALL SELECT MAX(hlc) FROM keys)",
+                 UNION ALL SELECT MAX(hlc) FROM keys
+                 UNION ALL SELECT MAX(hlc) FROM documents
+                 UNION ALL SELECT MAX(hlc) FROM document_folders)",
             [],
             |r| r.get(0),
         )?;

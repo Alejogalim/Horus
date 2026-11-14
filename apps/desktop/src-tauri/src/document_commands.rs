@@ -793,7 +793,8 @@ fn start_watch(app: tauri::AppHandle, document_id: Uuid) {
                         while receiver.try_recv().is_ok() {}
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => {}
+                    // The watcher went away; the poll below is the fallback.
+                    Err(mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(POLL_INTERVAL),
                 }
             } else {
                 std::thread::sleep(POLL_INTERVAL);
