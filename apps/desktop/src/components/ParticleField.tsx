@@ -22,6 +22,10 @@ interface Particle {
 
 const SPACING = 50;
 const REACH = 190;
+/** 30 frames per second is enough for a slow drift. */
+const FRAME_MS = 1000 / 30;
+/** With no pointer movement for this long, the field comes to rest. */
+const IDLE_MS = 20_000;
 
 export function ParticleField() {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -149,10 +153,20 @@ export function ParticleField() {
       }
     };
 
-    // The loop only runs while the field is on screen and the window is
-    // visible: a hidden window has nothing to draw.
+    // The loop runs at 30 frames per second while the pointer is active, and
+    // stops once nothing has moved for 20 seconds: an idle unlock screen
+    // should cost nothing.
+    let lastMove = performance.now();
+    let lastDraw = 0;
     const loop = (time: number) => {
-      draw(time);
+      if (time - lastDraw >= FRAME_MS) {
+        draw(time);
+        lastDraw = time;
+      }
+      if (performance.now() - lastMove > IDLE_MS) {
+        stop();
+        return;
+      }
       if (running) frame = requestAnimationFrame(loop);
     };
     const start = () => {
@@ -169,6 +183,7 @@ export function ParticleField() {
       const rect = canvas.getBoundingClientRect();
       pointer.x = event.clientX - rect.left;
       pointer.y = event.clientY - rect.top;
+      lastMove = performance.now();
       start();
     };
     const onLeave = () => {
