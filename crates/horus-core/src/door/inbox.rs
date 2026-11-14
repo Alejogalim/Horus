@@ -356,6 +356,61 @@ mod tests {
         assert_eq!(error.code, crate::door::DoorErrorCode::NotFound);
     }
 
+    /// Fill the Inbox to one app's share, the cheap way: rows, not Markdown.
+    fn fill_waiting(ws: &mut Workspace, app: &str, count: i64) {
+        let root = ws.ensure_inbox().unwrap();
+        for i in 0..count {
+            let page = ws
+                .create_page(&format!("Note {i}"), None, Some(root))
+                .unwrap();
+            ws.store()
+                .conn()
+                .execute(
+                    "UPDATE pages SET origin_app = ?2, inbox_pending = 1 WHERE id = ?1",
+                    rusqlite::params![page.id.to_string(), app],
+                )
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_full_inbox_answers_rate_limited_and_asks_for_review() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let app = app_with(inbox_scopes());
+        fill_waiting(
+            &mut ws,
+            "Claude Code",
+            crate::domain::MAX_INBOX_WAITING_PER_APP,
+        );
+
+        let error = call(
+            &mut ws,
+            &app,
+            "add_to_inbox",
+            json!({ "title": "t", "markdown": "m" }),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, crate::door::DoorErrorCode::RateLimited);
+        assert!(
+            error.message.contains("review the Inbox"),
+            "{}",
+            error.message
+        );
+        // Retrying will not help until the owner acts, so no wait is given.
+        assert_eq!(error.retry_after, None);
+
+        let page = ws.create_page("Notes", None, None).unwrap();
+        let error = call(
+            &mut ws,
+            &app,
+            "suggest_edit",
+            json!({ "page_id": page.id, "markdown": "x" }),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, crate::door::DoorErrorCode::RateLimited);
+    }
+
     #[test]
     fn writes_are_logged_under_their_tool_name() {
         let dir = tempfile::tempdir().unwrap();

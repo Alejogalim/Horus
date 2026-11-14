@@ -131,6 +131,9 @@ impl From<crate::Error> for DoorError {
                 DoorError::not_found("that page does not exist")
             }
             crate::Error::InvalidInput(message) => DoorError::invalid_input(message),
+            // A full Inbox is not the token bucket's doing and retrying will
+            // not help until the owner acts, so no `Retry-After` is set.
+            crate::Error::InboxFull(message) => DoorError::new(DoorErrorCode::RateLimited, message),
             _ => DoorError::internal(),
         }
     }

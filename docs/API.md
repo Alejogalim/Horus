@@ -105,7 +105,7 @@ One shape on both doors:
 | `locked` | 423 | The vault is locked. Unlock Horus and try again. |
 | `not_found` | 404 | No such tool, route, page — or the app may not see it. |
 | `invalid_input` | 400 | The request is malformed. |
-| `rate_limited` | 429 | Too many requests; see `Retry-After`. |
+| `rate_limited` | 429 | Too many requests, or the Inbox is holding its fill; the message says which. |
 | `internal` | 500 | Something failed inside Horus. |
 
 `not_found` is used for a page the app may not read, on purpose: an app cannot
@@ -118,7 +118,8 @@ with no token, or a token that names no app, is charged against a single shared
 "unauthenticated" bucket rather than a bucket of its own, so guessing tokens is
 limited as a whole and cannot grow Horus's memory. A limited HTTP request answers
 `429` with `Retry-After: <seconds>`; a limited socket request answers
-`rate_limited` with the same wait.
+`rate_limited` with the same wait. A full Inbox answers `rate_limited` too, but
+with a message instead of a wait: only the owner's review clears it.
 
 ## Scopes
 
@@ -246,7 +247,11 @@ pinned Inbox, marked with the app's name, and waits for the owner to **Keep** or
 
 `title` is at most 200 characters; `markdown` is at most 256 KB. A `[[Link]]`
 in the note points at the first page with that title, as the editor's own links
-do. Returns the new page:
+do. The Inbox holds at most **500** waiting items in total and at most **200**
+from any one app, counting notes and proposed edits together. When either limit
+is reached, `add_to_inbox` and `suggest_edit` answer `rate_limited` with a
+message saying the owner must review the Inbox first; keeping, discarding,
+accepting or rejecting an item frees its slot. Returns the new page:
 
 ```json
 {

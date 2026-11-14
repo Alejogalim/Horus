@@ -24,6 +24,10 @@ pub enum Error {
     DatabaseUnreadable,
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    /// The Inbox is holding as much as it will take until the owner reviews
+    /// it. The message says which limit was reached.
+    #[error("{0}")]
+    InboxFull(String),
     #[error("page {0} not found")]
     PageNotFound(Uuid),
     #[error("that is not a valid recovery key: check it for typos")]

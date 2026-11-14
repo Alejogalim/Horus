@@ -25,6 +25,13 @@ const SETTINGS_INBOX_PAGE: &str = "inbox.page_id";
 pub const MAX_INBOX_APP_CHARS: usize = 64;
 /// Largest Markdown body an app may write: a note or a suggested edit.
 pub const MAX_INBOX_BODY_BYTES: usize = 256 * 1024;
+/// Most items (notes plus suggested edits) the Inbox will hold at once. An app
+/// writing at its burst rate could otherwise park gigabytes in the vault
+/// before the owner reviews anything.
+pub const MAX_INBOX_WAITING: i64 = 500;
+/// Most waiting items one app may have at once, so no single app can fill the
+/// shared Inbox and crowd out the others.
+pub const MAX_INBOX_WAITING_PER_APP: i64 = 200;
 
 /// A page waiting in the Inbox, with the app that wrote it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -98,18 +105,10 @@ impl Workspace {
     }
 
     /// How many things wait in the Inbox: notes plus suggested edits. The
-    /// sidebar hides the number when this is 0.
+    /// sidebar hides the number when this is 0. Suggestions whose target page
+    /// was trashed are not reviewable, so they are not counted.
     pub fn inbox_count(&self) -> Result<i64> {
-        let notes: i64 = self.store.conn().query_row(
-            "SELECT count(*) FROM pages WHERE inbox_pending = 1 AND deleted_at IS NULL",
-            [],
-            |r| r.get(0),
-        )?;
-        let suggestions: i64 =
-            self.store
-                .conn()
-                .query_row("SELECT count(*) FROM inbox_suggestions", [], |r| r.get(0))?;
-        Ok(notes + suggestions)
+        waiting_count(self.store.conn())
     }
 
     /// Notes waiting in the Inbox, oldest first.
@@ -173,6 +172,7 @@ impl Workspace {
         let title = clean_title(title)?;
         let app = clean_app(app)?;
         check_body(markdown)?;
+        self.check_inbox_room(&app)?;
         let root = self.ensure_inbox()?;
         let state = {
             let conn = self.store.conn();
@@ -204,6 +204,7 @@ impl Workspace {
             )
             .optional()?
             .ok_or(Error::PageNotFound(target_page_id))?;
+        self.check_inbox_room(&app)?;
         let id = Uuid::now_v7();
         let (now, hlc) = self.clock.tick();
         self.store.conn().execute(
@@ -337,6 +338,25 @@ impl Workspace {
         })
     }
 
+    /// There is room for one more waiting item from `app`, or the Inbox asks
+    /// the owner to review it first.
+    fn check_inbox_room(&self, app: &str) -> Result<()> {
+        let conn = self.store.conn();
+        if waiting_count(conn)? >= MAX_INBOX_WAITING {
+            return Err(Error::InboxFull(format!(
+                "the Inbox already holds {MAX_INBOX_WAITING} items waiting for review; \
+                 the owner must review the Inbox before more can be added"
+            )));
+        }
+        if waiting_from(conn, app)? >= MAX_INBOX_WAITING_PER_APP {
+            return Err(Error::InboxFull(format!(
+                "{app} already has {MAX_INBOX_WAITING_PER_APP} items waiting in the Inbox; \
+                 the owner must review the Inbox before it can add more"
+            )));
+        }
+        Ok(())
+    }
+
     /// Drop a suggested edit without touching the page.
     pub fn reject_suggestion(&mut self, id: Uuid) -> Result<()> {
         let changed = self.store.conn().execute(
@@ -387,6 +407,43 @@ pub(crate) fn has_pending(conn: &Connection) -> Result<bool> {
         |r| r.get(0),
     )?;
     Ok(count > 0)
+}
+
+/// Waiting items the owner can see: pending notes plus suggestions whose
+/// target page is still live. A suggestion against a trashed page is not
+/// listed for review, so it must not hold the Inbox full either.
+fn waiting_count(conn: &Connection) -> Result<i64> {
+    let notes: i64 = conn.query_row(
+        "SELECT count(*) FROM pages WHERE inbox_pending = 1 AND deleted_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    let suggestions: i64 = conn.query_row(
+        "SELECT count(*) FROM inbox_suggestions s
+         JOIN pages p ON p.id = s.target_page_id
+         WHERE p.deleted_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(notes + suggestions)
+}
+
+/// The same count, narrowed to the items one app wrote.
+fn waiting_from(conn: &Connection, app: &str) -> Result<i64> {
+    let notes: i64 = conn.query_row(
+        "SELECT count(*) FROM pages
+         WHERE inbox_pending = 1 AND deleted_at IS NULL AND origin_app = ?1",
+        [app],
+        |r| r.get(0),
+    )?;
+    let suggestions: i64 = conn.query_row(
+        "SELECT count(*) FROM inbox_suggestions s
+         JOIN pages p ON p.id = s.target_page_id
+         WHERE p.deleted_at IS NULL AND s.origin_app = ?1",
+        [app],
+        |r| r.get(0),
+    )?;
+    Ok(notes + suggestions)
 }
 
 fn inbox_root_id(conn: &Connection) -> Result<Option<Uuid>> {
@@ -502,6 +559,14 @@ mod tests {
             )
             .unwrap();
         note.id
+    }
+
+    /// Put `count` waiting notes from one app into the Inbox, the cheap way:
+    /// the cap only looks at the rows, not at how they got there.
+    fn fill_notes(ws: &mut Workspace, app: &str, count: i64) {
+        for i in 0..count {
+            waiting_note(ws, &format!("{app} note {i}"), app);
+        }
     }
 
     #[test]
@@ -694,6 +759,105 @@ mod tests {
             Err(Error::InvalidInput(_))
         ));
         assert_eq!(ws.inbox_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn the_inbox_refuses_more_than_its_total_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        // Three apps fill the shared Inbox without any of them going over its
+        // own share.
+        fill_notes(&mut ws, "One", MAX_INBOX_WAITING_PER_APP);
+        fill_notes(&mut ws, "Two", MAX_INBOX_WAITING_PER_APP);
+        fill_notes(
+            &mut ws,
+            "Three",
+            MAX_INBOX_WAITING - 2 * MAX_INBOX_WAITING_PER_APP,
+        );
+        assert_eq!(ws.inbox_count().unwrap(), MAX_INBOX_WAITING);
+
+        let error = ws.add_to_inbox("One too many", "text", "Four").unwrap_err();
+        assert!(
+            matches!(&error, Error::InboxFull(message) if message.contains("review the Inbox")),
+            "{error}"
+        );
+        assert_eq!(ws.inbox_count().unwrap(), MAX_INBOX_WAITING);
+
+        // A suggested edit waits in the same Inbox, so it is refused too.
+        let target = ws.create_page("Target", None, None).unwrap();
+        assert!(matches!(
+            ws.suggest_edit(target.id, "text", "Four"),
+            Err(Error::InboxFull(_))
+        ));
+    }
+
+    #[test]
+    fn one_app_cannot_take_more_than_its_share() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        fill_notes(&mut ws, "Busy App", MAX_INBOX_WAITING_PER_APP);
+
+        let error = ws
+            .add_to_inbox("Over the share", "text", "Busy App")
+            .unwrap_err();
+        assert!(
+            matches!(&error, Error::InboxFull(message)
+                if message.contains("Busy App") && message.contains("review the Inbox")),
+            "{error}"
+        );
+
+        // Another app still has room in the shared Inbox.
+        ws.add_to_inbox("From elsewhere", "text", "Patient App")
+            .unwrap();
+
+        // Suggestions count against the share as well as notes.
+        let target = ws.create_page("Target", None, None).unwrap();
+        assert!(matches!(
+            ws.suggest_edit(target.id, "text", "Busy App"),
+            Err(Error::InboxFull(_))
+        ));
+        assert_eq!(ws.inbox_count().unwrap(), MAX_INBOX_WAITING_PER_APP + 1);
+    }
+
+    #[test]
+    fn keeping_or_discarding_frees_a_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        fill_notes(&mut ws, "Busy App", MAX_INBOX_WAITING_PER_APP);
+        assert!(matches!(
+            ws.add_to_inbox("Refused", "text", "Busy App"),
+            Err(Error::InboxFull(_))
+        ));
+
+        // Keeping a note frees its slot.
+        let kept = ws.list_inbox().unwrap()[0].page.id;
+        ws.keep_inbox_item(kept, None).unwrap();
+        ws.add_to_inbox("After a keep", "text", "Busy App").unwrap();
+        assert_eq!(ws.inbox_count().unwrap(), MAX_INBOX_WAITING_PER_APP);
+
+        // So does discarding one.
+        let discarded = ws.list_inbox().unwrap()[0].page.id;
+        ws.discard_inbox_item(discarded).unwrap();
+        ws.add_to_inbox("After a discard", "text", "Busy App")
+            .unwrap();
+        assert_eq!(ws.inbox_count().unwrap(), MAX_INBOX_WAITING_PER_APP);
+    }
+
+    #[test]
+    fn a_suggestion_whose_page_was_trashed_stops_counting() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let page = ws.create_page("Notes", None, None).unwrap();
+        let original = crate::domain::markdown_to_page("one", &|_| None).unwrap();
+        ws.append_update(page.id, &original).unwrap();
+        ws.suggest_edit(page.id, "two", "Claude Code").unwrap();
+        assert_eq!(ws.inbox_count().unwrap(), 1);
+
+        // The owner trashes the target, so the suggestion can no longer be
+        // reviewed; it must not hold a slot in the Inbox.
+        ws.trash_page(page.id).unwrap();
+        assert_eq!(ws.inbox_count().unwrap(), 0);
+        assert!(ws.list_suggestions().unwrap().is_empty());
     }
 
     #[test]

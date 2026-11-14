@@ -31,7 +31,7 @@ pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_
 pub use git::{git_info, ChangedFile, Commit, GitInfo};
 pub use inbox::{
     InboxNote, InboxSuggestion, PageOrigin, SuggestionAccept, INBOX_TITLE, MAX_INBOX_APP_CHARS,
-    MAX_INBOX_BODY_BYTES,
+    MAX_INBOX_BODY_BYTES, MAX_INBOX_WAITING, MAX_INBOX_WAITING_PER_APP,
 };
 pub use index::{PageGraph, SearchHit, INDEX_BATCH, MAX_SEARCH_RESULTS};
 pub use markdown::{
