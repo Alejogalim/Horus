@@ -13,6 +13,7 @@ function page(id: string, parentId: string | null = null, title = id): Page {
     deletedAt: null,
     parentId,
     private: false,
+    collectionId: null,
   };
 }
 
