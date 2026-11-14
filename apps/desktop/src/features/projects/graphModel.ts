@@ -226,3 +226,155 @@ export function pagesOfTag(pages: Page[], graph: PageGraph, tag: string): Page[]
 export function pageSignature(pages: Page[]): string {
   return pages.map((page) => `${page.id}:${page.title}:${page.projectId ?? ""}`).join("|");
 }
+
+/** How the graph colours file nodes. */
+export type ColourMode = "language" | "folder";
+
+/** Colours in the palette, one per theme custom property (`--g0` to `--g9`). */
+export const PALETTE_SIZE = 10;
+
+/** The families a file extension is grouped into for colouring. */
+export type LanguageKey =
+  | "typescript"
+  | "javascript"
+  | "rust"
+  | "python"
+  | "config"
+  | "css"
+  | "markup"
+  | "markdown"
+  | "shell"
+  | "other";
+
+const LANGUAGE_EXTENSIONS: Record<string, LanguageKey> = {
+  ts: "typescript",
+  tsx: "typescript",
+  mts: "typescript",
+  cts: "typescript",
+  js: "javascript",
+  jsx: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  rs: "rust",
+  py: "python",
+  pyi: "python",
+  json: "config",
+  jsonc: "config",
+  toml: "config",
+  yaml: "config",
+  yml: "config",
+  ini: "config",
+  conf: "config",
+  css: "css",
+  scss: "css",
+  sass: "css",
+  less: "css",
+  html: "markup",
+  htm: "markup",
+  xml: "markup",
+  svg: "markup",
+  vue: "markup",
+  svelte: "markup",
+  md: "markdown",
+  mdx: "markdown",
+  markdown: "markdown",
+  rst: "markdown",
+  sh: "shell",
+  bash: "shell",
+  zsh: "shell",
+  fish: "shell",
+};
+
+/** One palette slot per family, shared by the legend. */
+const LANGUAGE_SLOT: Record<LanguageKey, number> = {
+  typescript: 0,
+  javascript: 1,
+  rust: 2,
+  python: 3,
+  config: 4,
+  css: 5,
+  markup: 6,
+  markdown: 7,
+  shell: 8,
+  other: 9,
+};
+
+const LANGUAGE_LABEL: Record<LanguageKey, string> = {
+  typescript: "TypeScript",
+  javascript: "JavaScript",
+  rust: "Rust",
+  python: "Python",
+  config: "Config",
+  css: "CSS",
+  markup: "Markup",
+  markdown: "Markdown",
+  shell: "Shell",
+  other: "Other",
+};
+
+/** The family a file belongs to, from the last extension of its label. */
+export function languageOf(label: string): LanguageKey {
+  const dot = label.lastIndexOf(".");
+  if (dot <= 0 || dot === label.length - 1) return "other";
+  return LANGUAGE_EXTENSIONS[label.slice(dot + 1).toLowerCase()] ?? "other";
+}
+
+export function languageLabel(key: LanguageKey): string {
+  return LANGUAGE_LABEL[key];
+}
+
+export function languageSlot(key: LanguageKey): number {
+  return LANGUAGE_SLOT[key];
+}
+
+/** The project id and relative path an entry node stands for, from its id. */
+export function entryParts(nodeId: string): { projectId: string; relPath: string } | null {
+  if (!nodeId.startsWith("f:")) return null;
+  const rest = nodeId.slice(2);
+  const split = rest.indexOf(":");
+  if (split <= 0) return null;
+  return { projectId: rest.slice(0, split), relPath: rest.slice(split + 1) };
+}
+
+/** The top-level folder a project file sits in; "" when it sits at the root. */
+export function topFolder(relPath: string): string {
+  const slash = relPath.indexOf("/");
+  return slash <= 0 ? "" : relPath.slice(0, slash);
+}
+
+/** A stable palette slot for a folder, so a name keeps its colour. */
+export function folderSlot(key: string): number {
+  let hash = 0;
+  for (let index = 0; index < key.length; index++) {
+    hash = (hash * 31 + key.charCodeAt(index)) >>> 0;
+  }
+  return hash % PALETTE_SIZE;
+}
+
+/**
+ * The nodes reachable from `start` within `depth` edges, with the number of
+ * edges each took. Null when nothing is selected, so the caller can tell
+ * "show everything" from "this node has no neighbours".
+ */
+export function withinHops(
+  start: string | null,
+  neighbours: Map<string, Set<string>>,
+  depth: number,
+): Map<string, number> | null {
+  if (!start) return null;
+  const seen = new Map([[start, 0]]);
+  let frontier = [start];
+  for (let hop = 1; hop <= depth; hop++) {
+    const next: string[] = [];
+    for (const id of frontier) {
+      for (const near of neighbours.get(id) ?? []) {
+        if (seen.has(near)) continue;
+        seen.set(near, hop);
+        next.push(near);
+      }
+    }
+    if (next.length === 0) break;
+    frontier = next;
+  }
+  return seen;
+}

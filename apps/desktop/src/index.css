@@ -3005,3 +3005,116 @@ button.twisty:hover {
     width: min(100% - 1.5rem, 60rem);
   }
 }
+
+/* ---------- Graph controls ---------- */
+
+/* One hue per language or top-level folder. Tuned separately per theme so a
+   swatch reads on the dark canvas and on paper, and read by the canvas like
+   the other tokens. */
+:root,
+[data-theme="dark"] {
+  --g0: #6ea8fe;
+  --g1: #e8c15a;
+  --g2: #f08a5d;
+  --g3: #7dd3a8;
+  --g4: #c792ea;
+  --g5: #4dd0e1;
+  --g6: #ff8fab;
+  --g7: #b8b8f3;
+  --g8: #a3d977;
+  --g9: #b0a8a6;
+}
+[data-theme="light"] {
+  --g0: #1f5fb8;
+  --g1: #8a6400;
+  --g2: #b44711;
+  --g3: #1f7a4d;
+  --g4: #71358f;
+  --g5: #006d80;
+  --g6: #ac2a5e;
+  --g7: #4a4796;
+  --g8: #4a7418;
+  --g9: #625b59;
+}
+
+.graph:focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: -2px;
+}
+
+.graph-controls {
+  position: absolute;
+  left: 1rem;
+  bottom: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  max-width: 17rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  animation: settle 0.25s var(--ease) both;
+}
+.graph-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.graph-controls-label {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.graph-depth {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.graph-depth input[type="range"] {
+  width: 6.5rem;
+  accent-color: var(--red);
+  cursor: pointer;
+}
+.graph-depth-value {
+  color: var(--text);
+}
+.graph-modes {
+  display: flex;
+  gap: 0.3rem;
+}
+.graph-legend {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.3rem 0.7rem;
+  padding-top: 0.15rem;
+  border-top: 1px solid var(--line);
+}
+.graph-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.graph-swatch {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--g9);
+}
+.graph-swatch-0 { background: var(--g0); }
+.graph-swatch-1 { background: var(--g1); }
+.graph-swatch-2 { background: var(--g2); }
+.graph-swatch-3 { background: var(--g3); }
+.graph-swatch-4 { background: var(--g4); }
+.graph-swatch-5 { background: var(--g5); }
+.graph-swatch-6 { background: var(--g6); }
+.graph-swatch-7 { background: var(--g7); }
+.graph-swatch-8 { background: var(--g8); }
+.graph-swatch-9 { background: var(--g9); }
