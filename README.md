@@ -30,7 +30,7 @@ Self-Managed Memory: a local, encrypted desktop app that keeps your notes, proje
 - Tools: search, semantic search, pages as Markdown, page tree and links, collections and entries, add to Inbox, suggest an edit, changes since a cursor, and the Projects tools (list, graph, notes, tags, links, tours), which also answer while the vault is locked. Keys are never reachable. See [`docs/API.md`](docs/API.md).
 
 **Vault**
-- Passphrase with Argon2id, SQLCipher database, recovery key, passphrase change, auto-lock, daily backups with restore, and a data folder you can point somewhere else in debug builds.
+- Passphrase with Argon2id and a strength meter, SQLCipher database, recovery key, passphrase change, lock on idle, on sleep and on screen lock (Linux), daily backups with an optional second folder, retention and verification, and restore. The threat model is in [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
 
 **Planned:** Calendar (Vklass, Google and your own events, built separately), an editor inside Horus for documents, then release work. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
