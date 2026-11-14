@@ -553,6 +553,9 @@ export const DocumentsScreen = memo(function DocumentsScreen({
                         }}
                       >
                         <span className="page-name">
+                          <span className="documents-row-icon">
+                            <Icon name="documents" />
+                          </span>
                           <span className="documents-kind" data-private={document.private}>
                             {kindLabel(document)}
                           </span>

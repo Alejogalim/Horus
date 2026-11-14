@@ -5718,3 +5718,7 @@ button.twisty:hover {
   padding: 4px 8px;
   font-size: 12px;
 }
+
+.documents-row-icon {
+  color: var(--faint);
+}

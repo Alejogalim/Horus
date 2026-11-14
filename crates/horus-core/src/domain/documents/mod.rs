@@ -1280,6 +1280,9 @@ impl Workspace {
             "document_index",
             "document_embeddings",
             "document_chunks",
+            // The extracted text is a cache of a version; a trashed document
+            // should not keep it. Restoring extracts it again.
+            "document_text",
         ] {
             self.store.conn().execute(
                 &format!("DELETE FROM {table} WHERE document_id = ?1"),
