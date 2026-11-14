@@ -1015,6 +1015,44 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn the_socket_is_private_and_the_http_port_is_published() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (door, _token) = running_door(dir.path());
+        let (socket, port_file) = paths(dir.path());
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while (!socket.exists() || !port_file.exists()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // Only the owner can enter the socket's directory, and only the owner
+        // can open the socket itself.
+        let dir_mode = std::fs::metadata(socket.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(dir_mode, 0o700, "the socket directory is 0700");
+        let socket_mode = std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
+        assert_eq!(socket_mode, 0o600, "the socket is 0600");
+
+        // The HTTP port is published where an app can find it.
+        let port: u16 = std::fs::read_to_string(&port_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .expect("a port number");
+        assert!(port > 0, "a real port was chosen");
+
+        door.stop();
+        // Both files are cleaned up when the door stops.
+        assert!(!socket.exists(), "the socket is removed on stop");
+        assert!(!port_file.exists(), "the port file is removed on stop");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_half_line_from_one_client_does_not_corrupt_the_next() {
         use std::io::{BufRead, BufReader, Write};
         let dir = tempfile::tempdir().unwrap();
