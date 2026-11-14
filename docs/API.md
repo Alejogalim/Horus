@@ -140,7 +140,9 @@ add their own scope; the model does not change.
   them.
 - **collections** — when set, the app sees only the named collections (ids or
   names) and their entries, even inside `collections:read`. When empty, every
-  collection its `collections:read` scope opens is visible.
+  collection its `collections:read` scope opens is visible. An **id** matches
+  one collection; a **name** matches every collection with that name (built-ins
+  and custom lists alike), so prefer ids when two lists could share a name.
 
 A filter narrows its scope; it never widens it. Private always wins. A
 **Private** collection is invisible to every app, whatever its scopes: its
@@ -329,7 +331,10 @@ yourself; with neither you get every entry.
 | `link` | `{"id": "0194…", "title": "Dune"}`, or omitted when the value is empty or the target is not visible |
 | `url` | an `http://` or `https://` address |
 
-An empty cell is left out of `values` rather than sent as `null`. A link's
+An empty cell is left out of `values` rather than sent as `null`. A link
+field's `link_collection_id` is also `null` when that collection is Private or
+outside the app's allow-list, so the field never names a list the app cannot
+read. A link's
 `title` is resolved at read time, so renaming the target follows. `linked_from`
 is the reverse side of every relation that points at this entry; a source the
 app may not read is left out, as is a relation whose field's collection is
@@ -364,6 +369,11 @@ so "Todo" may come before "Done" whatever their ids.
 ```json
 [{"field_id": "0193…", "direction": "asc"}, {"direction": "asc"}]
 ```
+
+Entry pages require the `collections:read` scope in addition to `life:read`:
+an app that may read Life but not collections does not find an entry through
+`search`, `list_pages`, `get_page` or `page_links`, and an entry's title is
+redacted from a snippet just like a Private page's.
 
 **Saved views.** Pass `"view": "<id>"` to use a view saved in Horus. Its filter,
 sort and board grouping replace the arguments, and the response's `view.kind`

@@ -53,6 +53,8 @@ pub struct AppScopes {
     pub subtrees: BTreeSet<Uuid>,
     /// Collection ids or names whose entries this app may read. Empty (the
     /// default) means every collection its scopes open, minus Private ones.
+    /// An id matches one collection; a name matches every collection with that
+    /// name, so an id is the precise choice.
     #[serde(default)]
     pub collections: BTreeSet<String>,
 }
