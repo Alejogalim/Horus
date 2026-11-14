@@ -1,6 +1,13 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../components/Icon";
-import type { FileEntry, Page, Project } from "../../lib/ipc";
+import type {
+  FileEntry,
+  Page,
+  PendingTour,
+  Project,
+  ProjectContent,
+  ProjectTour,
+} from "../../lib/ipc";
 import type { ProjectFile } from "../../lib/projectInfo";
 import { countLabel, formatBytes, percentOf, relativeTime, shortenFilePath } from "./dashboard";
 import { recentFiles } from "./files";
@@ -13,6 +20,8 @@ import { findTourNote } from "./tour";
 interface Props {
   project: Project;
   pages: Page[];
+  /** The plain project data: notes, tags, links, tours and activity. */
+  content: ProjectContent | null;
   /** Expanded folders and their contents, shared with the Map. */
   open: Map<string, FileEntry[]>;
   /** Every file of the project; null while it is being read. */
@@ -22,6 +31,12 @@ interface Props {
   onBack: () => void;
   onMap: () => void;
   onStartTour: () => void;
+  /** Follows a tour that is stored as data. */
+  onStartTourId: (tour: ProjectTour) => void;
+  /** Writes a plain Markdown note owned by the person. */
+  onNewNoteSave: (markdown: string) => Promise<boolean>;
+  onAcceptTour: (draft: PendingTour) => void;
+  onRejectTour: (draft: PendingTour) => void;
   onOpenFolder: () => void;
   onOpenFile: (relPath: string) => void;
   onToggleFolder: (relDir: string) => void;
@@ -99,6 +114,7 @@ const MAX_CHANGES = 20;
 export function ProjectPage({
   project,
   pages,
+  content,
   open,
   files,
   preview,
@@ -115,7 +131,16 @@ export function ProjectPage({
   onNewNote,
   onOpenPage,
   onReport,
+  onStartTourId,
+  onNewNoteSave,
+  onAcceptTour,
+  onRejectTour,
 }: Props) {
+  /** The note composer, and which plain notes are open. */
+  const [composing, setComposing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [openNote, setOpenNote] = useState<string | null>(null);
   const list = useMemo(() => [project], [project]);
   const details = useProjectDetails(list);
   const summary = details.get(project.id)?.summary ?? null;
@@ -128,6 +153,9 @@ export function ProjectPage({
     () => pages.filter((page) => page.projectId === project.id).sort((a, b) => b.updatedAt - a.updatedAt),
     [pages, project.id],
   );
+  const plainNotes = content?.notes ?? [];
+  const drafts = content?.pendingTours ?? [];
+  const tours = content?.tours ?? [];
 
   const languages = summary?.languages ?? [];
   const tourNote = useMemo(() => findTourNote(pages, project.id), [pages, project.id]);
@@ -322,11 +350,27 @@ export function ProjectPage({
           )}
         </Panel>
 
-        <Panel title={`Notes · ${notes.length}`}>
-          {notes.length === 0 ? (
+        <Panel title={`Notes · ${notes.length + plainNotes.length}`}>
+          {notes.length === 0 && plainNotes.length === 0 ? (
             <p className="project-none">No notes for this project yet.</p>
           ) : (
             <ul className="project-notes">
+              {plainNotes.map((note) => (
+                <li key={note.id}>
+                  <button
+                    className="note-link"
+                    aria-expanded={openNote === note.id}
+                    onClick={() => setOpenNote((current) => (current === note.id ? null : note.id))}
+                  >
+                    <span className="note-title">
+                      {note.title || "Untitled"}
+                      {note.originApp && <span className="origin-badge">from {note.originApp}</span>}
+                    </span>
+                    <span className="note-when">{relativeTime(note.updatedAt)}</span>
+                  </button>
+                  {openNote === note.id && <pre className="note-plain">{note.markdown}</pre>}
+                </li>
+              ))}
               {notes.map((page) => (
                 <li key={page.id}>
                   <button className="note-link" onClick={() => onOpenPage(page.id)}>
@@ -337,11 +381,128 @@ export function ProjectPage({
               ))}
             </ul>
           )}
-          <button className="btn btn-quiet project-note-btn" onClick={onNewNote}>
-            <Icon name="plus" />
-            New note
-          </button>
+          {composing ? (
+            <div className="note-compose">
+              <textarea
+                className="note-input"
+                value={draft}
+                placeholder="Write a note in Markdown…"
+                aria-label="New project note"
+                rows={5}
+                onChange={(event) => setDraft(event.target.value)}
+              />
+              <div className="note-compose-actions">
+                <button
+                  className="btn btn-primary"
+                  disabled={saving || draft.trim() === ""}
+                  onClick={async () => {
+                    setSaving(true);
+                    const saved = await onNewNoteSave(draft);
+                    setSaving(false);
+                    if (saved) {
+                      setDraft("");
+                      setComposing(false);
+                    }
+                  }}
+                >
+                  Save note
+                </button>
+                <button
+                  className="btn btn-quiet"
+                  onClick={() => {
+                    setComposing(false);
+                    setDraft("");
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              className="btn btn-quiet project-note-btn"
+              onClick={() => {
+                setComposing(true);
+                onNewNote();
+              }}
+            >
+              <Icon name="plus" />
+              New note
+            </button>
+          )}
         </Panel>
+
+        {drafts.length > 0 && (
+          <Panel title={`Tours waiting · ${drafts.length}`} wide>
+            <p className="project-none">
+              An app drafted these walks through the project. Accept one to make it playable.
+            </p>
+            <ul className="project-notes">
+              {drafts.map((tour) => (
+                <li key={tour.id} className="draft-tour">
+                  <span className="note-title">
+                    {tour.title}
+                    <span className="origin-badge">from {tour.originApp}</span>
+                  </span>
+                  <span className="note-when">
+                    {countLabel(tour.steps.length, "stop", "stops")}
+                  </span>
+                  <span className="draft-actions">
+                    <button className="btn btn-primary" onClick={() => onAcceptTour(tour)}>
+                      Accept
+                    </button>
+                    <button className="btn btn-quiet" onClick={() => onRejectTour(tour)}>
+                      Reject
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )}
+
+        {tours.length > 0 && (
+          <Panel title={`Tours · ${tours.length}`}>
+            <ul className="project-notes">
+              {tours.map((tour) => (
+                <li key={tour.id}>
+                  <button className="note-link" onClick={() => onStartTourId(tour)}>
+                    <span className="note-title">
+                      {tour.title}
+                      {tour.originApp && <span className="origin-badge">from {tour.originApp}</span>}
+                    </span>
+                    <span className="note-when">
+                      {countLabel(tour.steps.length, "stop", "stops")}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        )}
+
+        {content && content.apps.length > 0 && (
+          <Panel title="What apps added">
+            <ul className="agent-list">
+              {content.apps.map((app) => (
+                <li key={app.appName} className="agent-row">
+                  <span className="agent-name">{app.appName}</span>
+                  <span className="agent-what">
+                    {[
+                      app.notes > 0 ? countLabel(app.notes, "note", "notes") : null,
+                      app.tags > 0 ? countLabel(app.tags, "tag", "tags") : null,
+                      app.links > 0 ? countLabel(app.links, "link", "links") : null,
+                      app.tourSteps > 0 ? countLabel(app.tourSteps, "tour step", "tour steps") : null,
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="project-foot">Marked in the graph for a day after each write.</p>
+          </Panel>
+        )}
       </div>
     </div>
   );

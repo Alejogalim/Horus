@@ -21,6 +21,16 @@ export const KNOWN_SCOPES: { id: string; label: string; hint: string }[] = [
     label: "Search by meaning",
     hint: "Find notes by what they mean. Arrives with semantic search.",
   },
+  {
+    id: "projects:read",
+    label: "Read projects",
+    hint: "List projects, read their map and notes, and keep doing it while the vault is locked.",
+  },
+  {
+    id: "projects:write",
+    label: "Write to projects",
+    hint: "Add notes, tags, links, tour steps and draft tours. Never changes files on disk.",
+  },
 ];
 
 /** The scopes a new app gets: reading Life, which is the whole first door. */

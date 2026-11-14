@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { CommandPalette, type PaletteItem } from "../../components/CommandPalette";
-import { ipc, type InboxNote, type InboxSuggestion, type Page } from "../../lib/ipc";
+import {
+  ipc,
+  type InboxNote,
+  type InboxSuggestion,
+  type Page,
+  type PendingTour,
+} from "../../lib/ipc";
 import { lineDiff } from "./diff";
 import { filingTargets } from "./inboxModel";
 
@@ -21,10 +27,12 @@ interface Props {
 export function InboxScreen({ inboxPageId, pages, openPage, report, onChanged }: Props) {
   const [notes, setNotes] = useState<InboxNote[]>([]);
   const [suggestions, setSuggestions] = useState<InboxSuggestion[]>([]);
+  const [drafts, setDrafts] = useState<PendingTour[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyNote, setBusyNote] = useState<string | null>(null);
   const [busySuggestion, setBusySuggestion] = useState<string | null>(null);
+  const [busyDraft, setBusyDraft] = useState<string | null>(null);
   /** The note whose "Keep" picker is open. */
   const [picking, setPicking] = useState<string | null>(null);
   /** The suggestion that needs a second look because its page changed. */
@@ -32,9 +40,14 @@ export function InboxScreen({ inboxPageId, pages, openPage, report, onChanged }:
 
   const load = useCallback(async () => {
     try {
-      const [waiting, proposals] = await Promise.all([ipc.inboxList(), ipc.inboxSuggestions()]);
+      const [waiting, proposals, tourDrafts] = await Promise.all([
+        ipc.inboxList(),
+        ipc.inboxSuggestions(),
+        ipc.projectPendingTours(null),
+      ]);
       setNotes(waiting);
       setSuggestions(proposals);
+      setDrafts(tourDrafts);
       setError(null);
     } catch {
       setError("The Inbox couldn't be read.");
@@ -160,7 +173,39 @@ export function InboxScreen({ inboxPageId, pages, openPage, report, onChanged }:
     ];
   }, [inboxPageId, keep, notes, pages, picking]);
 
-  const waiting = notes.length + suggestions.length;
+  const acceptDraft = useCallback(
+    async (draft: PendingTour) => {
+      setBusyDraft(draft.id);
+      try {
+        await ipc.projectAcceptTour(draft.id);
+        report(`Accepted the tour “${draft.title}” for ${draft.projectName}.`);
+        await load();
+      } catch {
+        report("That tour couldn't be accepted.");
+      } finally {
+        setBusyDraft(null);
+      }
+    },
+    [load, report],
+  );
+
+  const rejectDraft = useCallback(
+    async (draft: PendingTour) => {
+      setBusyDraft(draft.id);
+      try {
+        await ipc.projectRejectTour(draft.id);
+        report(`Rejected the draft tour “${draft.title}”.`);
+        await load();
+      } catch {
+        report("That draft tour couldn't be rejected.");
+      } finally {
+        setBusyDraft(null);
+      }
+    },
+    [load, report],
+  );
+
+  const waiting = notes.length + suggestions.length + drafts.length;
 
   return (
     <article className="doc inbox">
@@ -170,7 +215,8 @@ export function InboxScreen({ inboxPageId, pages, openPage, report, onChanged }:
         </p>
         <h1 className="doc-title">Inbox</h1>
         <p className="inbox-lead">
-          What your apps sent: new notes and proposed edits. Nothing touches your pages until you accept it.
+          What your apps sent: new notes, proposed edits and drafted project tours. Nothing touches your pages or
+          projects until you accept it.
         </p>
       </header>
 
@@ -190,6 +236,52 @@ export function InboxScreen({ inboxPageId, pages, openPage, report, onChanged }:
 
       {!error && !loading && waiting === 0 && (
         <p className="inbox-empty">Nothing waiting. Notes and edits your apps send will appear here.</p>
+      )}
+
+      {drafts.length > 0 && (
+        <section className="inbox-section" aria-label="Tours waiting">
+          <h2 className="inbox-section-title">Tours waiting</h2>
+          <ul className="inbox-list">
+            {drafts.map((draft) => (
+              <li key={draft.id} className="inbox-item">
+                <p className="inbox-item-title">
+                  {draft.title}
+                  <span className="inbox-item-project"> · {draft.projectName}</span>
+                </p>
+                <p className="inbox-item-meta">
+                  <span className="origin-badge">drafted by {draft.originApp}</span>
+                  <span className="inbox-date">
+                    {draft.steps.length} {draft.steps.length === 1 ? "stop" : "stops"}
+                  </span>
+                </p>
+                <ol className="tour-draft-steps">
+                  {draft.steps.slice(0, 6).map((step, index) => (
+                    <li key={index} className="tour-draft-step">
+                      <code>{step.path}</code> — {step.note}
+                    </li>
+                  ))}
+                  {draft.steps.length > 6 && <li className="inbox-none">and {draft.steps.length - 6} more</li>}
+                </ol>
+                <div className="inbox-item-actions">
+                  <button
+                    className="btn btn-primary"
+                    disabled={busyDraft === draft.id}
+                    onClick={() => void acceptDraft(draft)}
+                  >
+                    Accept
+                  </button>
+                  <button
+                    className="btn btn-quiet"
+                    disabled={busyDraft === draft.id}
+                    onClick={() => void rejectDraft(draft)}
+                  >
+                    Reject
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {suggestions.length > 0 && (

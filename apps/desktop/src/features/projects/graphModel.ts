@@ -3,9 +3,18 @@
  * into the nodes and edges the graph draws. Pure data, no DOM, so the shape of
  * the graph can be tested on its own.
  */
-import type { FileEntry, Page, PageGraph, Project } from "../../lib/ipc";
+import type {
+  FileEntry,
+  Page,
+  PageGraph,
+  PendingTour,
+  Project,
+  ProjectContent,
+  ProjectNote,
+  ProjectTour,
+} from "../../lib/ipc";
 
-export type NodeKind = "project" | "dir" | "file" | "note" | "tag" | "more";
+export type NodeKind = "project" | "dir" | "file" | "note" | "tag" | "tour" | "more";
 
 export interface GraphNode {
   id: string;
@@ -15,10 +24,12 @@ export interface GraphNode {
   open?: boolean;
   /** Drawn faded: a project whose folder is missing. */
   faded?: boolean;
+  /** Touched by an agent in the last 24 hours. */
+  agent?: boolean;
 }
 
 /** A tree edge follows folders; links and tags join pages that are not nested. */
-export type EdgeKind = "tree" | "link" | "tag";
+export type EdgeKind = "tree" | "link" | "tag" | "tour";
 
 export type GraphEdge = [source: string, target: string, kind?: EdgeKind];
 
@@ -27,6 +38,9 @@ export type Target =
   | { kind: "project"; project: Project }
   | { kind: "entry"; project: Project; entry: FileEntry }
   | { kind: "note"; page: Page }
+  | { kind: "projectNote"; project: Project; note: ProjectNote }
+  | { kind: "tour"; project: Project; tour: ProjectTour }
+  | { kind: "draftTour"; project: Project; draft: PendingTour }
   | { kind: "tag"; tag: string };
 
 export interface Built {
@@ -48,6 +62,34 @@ export const projectNode = (projectId: string) => `p:${projectId}`;
 export const entryNode = (projectId: string, relPath: string) => `f:${projectId}:${relPath}`;
 export const noteNode = (pageId: string) => `n:${pageId}`;
 export const tagNode = (tag: string) => `t:${tag}`;
+export const tourNode = (tourId: string) => `tr:${tourId}`;
+export const draftTourNode = (draftId: string) => `pt:${draftId}`;
+
+/** The graph node a project target string stands for. */
+export function targetNode(projectId: string, target: string): string {
+  if (target === "project") return projectNode(projectId);
+  if (target.startsWith("folder:") || target.startsWith("file:")) {
+    const rel = target.slice(target.indexOf(":") + 1);
+    return entryNode(projectId, rel);
+  }
+  if (target.startsWith("note:")) return noteNode(target.slice(5));
+  if (target.startsWith("tour:")) return tourNode(target.slice(5));
+  return target;
+}
+
+/** The label and kind of a target the folder walk did not reach. */
+function targetFallback(nodeId: string): { label: string; kind: NodeKind } {
+  if (nodeId.startsWith("f:")) {
+    const rel = nodeId.slice(nodeId.indexOf(":") + 1);
+    const slash = rel.indexOf(":");
+    const path = slash >= 0 ? rel.slice(slash + 1) : rel;
+    const name = path.slice(path.lastIndexOf("/") + 1) || path;
+    return { label: name || "File", kind: "file" };
+  }
+  if (nodeId.startsWith("n:")) return { label: "Note", kind: "note" };
+  if (nodeId.startsWith("tr:")) return { label: "Tour", kind: "tour" };
+  return { label: nodeId, kind: "file" };
+}
 
 export function buildGraph(
   projects: Project[],
@@ -55,6 +97,8 @@ export function buildGraph(
   open: Map<string, FileEntry[]>,
   graph: PageGraph,
   show: Show,
+  content: Map<string, ProjectContent> = new Map(),
+  agentTargets: ReadonlySet<string> = new Set(),
 ): Built {
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
@@ -126,6 +170,78 @@ export function buildGraph(
         edges.push([noteNode(pageId), id, "tag"]);
       }
     }
+  }
+
+  // The plain project data: notes an agent wrote, tags, links and tours.
+  const seen = new Set(nodes.map((node) => node.id));
+  const addNode = (id: string, label: string, kind: NodeKind, target: Target | null) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    nodes.push({ id, label, kind, agent: agentTargets.has(id) });
+    if (target) targets.set(id, target);
+  };
+  const ensure = (id: string) => {
+    if (seen.has(id)) return;
+    const fallback = targetFallback(id);
+    addNode(id, fallback.label, fallback.kind, null);
+  };
+
+  for (const project of projects) {
+    const data = content.get(project.id);
+    if (!data) continue;
+
+    if (show.notes) {
+      for (const note of data.notes) {
+        const id = noteNode(note.id);
+        addNode(id, note.title || "Untitled", "note", { kind: "projectNote", project, note });
+        if (seen.has(projectNode(project.id))) edges.push([projectNode(project.id), id, "tree"]);
+      }
+    }
+
+    if (show.notes) {
+      for (const link of data.links) {
+        const source = targetNode(project.id, link.source);
+        const target = targetNode(project.id, link.target);
+        ensure(source);
+        ensure(target);
+        if (source !== target && seen.has(source) && seen.has(target)) {
+          edges.push([source, target, "link"]);
+        }
+      }
+    }
+
+    if (show.tags) {
+      for (const tag of data.tags) {
+        const target = targetNode(project.id, tag.target);
+        ensure(target);
+        const id = tagNode(tag.tag);
+        addNode(id, `#${tag.tag}`, "tag", { kind: "tag", tag: tag.tag });
+        if (seen.has(target)) edges.push([target, id, "tag"]);
+      }
+    }
+
+    if (show.files) {
+      for (const tour of data.tours) {
+        const id = tourNode(tour.id);
+        addNode(id, tour.title, "tour", { kind: "tour", project, tour });
+        edges.push([projectNode(project.id), id, "tour"]);
+        for (const step of tour.steps) {
+          const file = entryNode(project.id, step.path);
+          ensure(file);
+          if (seen.has(file)) edges.push([id, file, "tour"]);
+        }
+      }
+    }
+
+    for (const draft of data.pendingTours) {
+      const id = draftTourNode(draft.id);
+      addNode(id, `Draft · ${draft.title}`, "tour", { kind: "draftTour", project, draft });
+      edges.push([projectNode(project.id), id, "tour"]);
+    }
+  }
+
+  for (const node of nodes) {
+    if (agentTargets.has(node.id)) node.agent = true;
   }
 
   return { nodes, edges, targets };

@@ -28,7 +28,15 @@ import {
   type FieldOptionsDto_Serialize,
   type SemanticHitDto_Serialize,
   type SemanticStatusDto,
+  type ProjectNoteDto_Serialize,
+  type TourStepDto_Serialize,
+  type TourDto_Serialize,
+  type PendingTourDto_Serialize,
+  type ProjectContentDto_Serialize,
+  type ActivityDto,
+  type AppSummaryDto,
 } from "./bindings";
+import { listen } from "@tauri-apps/api/event";
 import { base64ToBytes, bytesToBase64 } from "./base64";
 
 export type { ScopeInput };
@@ -286,6 +294,104 @@ export interface Project {
   available: boolean;
 }
 
+/** A plain project note, written by the owner or an agent. */
+export interface ProjectNote {
+  id: string;
+  projectId: string;
+  title: string;
+  markdown: string;
+  /** The app that wrote it, when an agent did. */
+  originApp: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** A tag on a project node: project, folder, file, note or tour. */
+export interface ProjectTag {
+  target: string;
+  tag: string;
+  originApp: string | null;
+  createdAt: number;
+}
+
+/** A hand-made link between two project nodes. */
+export interface ProjectLink {
+  id: string;
+  source: string;
+  target: string;
+  originApp: string | null;
+  createdAt: number;
+}
+
+export interface ProjectTourStep {
+  position: number;
+  path: string;
+  note: string;
+  originApp: string | null;
+  createdAt: number;
+}
+
+/** A guided tour stored as data. */
+export interface ProjectTour {
+  id: string;
+  projectId: string;
+  title: string;
+  originApp: string | null;
+  createdAt: number;
+  updatedAt: number;
+  steps: ProjectTourStep[];
+}
+
+/** A tour an agent drafted, waiting for review. */
+export interface PendingTour {
+  id: string;
+  projectId: string;
+  projectName: string;
+  title: string;
+  originApp: string;
+  createdAt: number;
+  steps: ProjectTourStep[];
+}
+
+/** What an app added or changed in a project. */
+export interface ProjectActivity {
+  id: string;
+  projectId: string;
+  appId: string;
+  appName: string;
+  kind: string;
+  /** The graph node the app touched. */
+  target: string;
+  /** A short readable label: a note title, "#rust", a path. */
+  label: string;
+  at: number;
+}
+
+export interface ProjectAppSummary {
+  appName: string;
+  notes: number;
+  tags: number;
+  links: number;
+  tourSteps: number;
+}
+
+/** Everything the Projects screens show about one project's plain data. */
+export interface ProjectContent {
+  notes: ProjectNote[];
+  tags: ProjectTag[];
+  links: ProjectLink[];
+  tours: ProjectTour[];
+  pendingTours: PendingTour[];
+  activity: ProjectActivity[];
+  apps: ProjectAppSummary[];
+}
+
+/** One graph of every project, joined by shared tags and Life mentions. */
+export interface CrossGraph {
+  nodes: { id: string; label: string; kind: string; open: boolean; faded: boolean; agent: boolean }[];
+  edges: { source: string; target: string; kind: string }[];
+}
+
 export interface Backup {
   /** Identifies the backup when restoring it. */
   name: string;
@@ -424,6 +530,98 @@ function toLogEntry(dto: {
     name: dto.name,
     itemCount: dto.item_count ?? 0,
     resultCode: dto.result_code,
+  };
+}
+
+function toProjectNote(dto: ProjectNoteDto_Serialize): ProjectNote {
+  return {
+    id: dto.id,
+    projectId: dto.project_id,
+    title: dto.title,
+    markdown: dto.markdown,
+    originApp: dto.origin_app,
+    createdAt: dto.created_at ?? 0,
+    updatedAt: dto.updated_at ?? 0,
+  };
+}
+
+function toTourStep(dto: TourStepDto_Serialize): ProjectTourStep {
+  return {
+    position: dto.position ?? 0,
+    path: dto.path,
+    note: dto.note,
+    originApp: dto.origin_app,
+    createdAt: dto.created_at ?? 0,
+  };
+}
+
+function toTour(dto: TourDto_Serialize): ProjectTour {
+  return {
+    id: dto.id,
+    projectId: dto.project_id,
+    title: dto.title,
+    originApp: dto.origin_app,
+    createdAt: dto.created_at ?? 0,
+    updatedAt: dto.updated_at ?? 0,
+    steps: dto.steps.map(toTourStep),
+  };
+}
+
+function toPendingTour(dto: PendingTourDto_Serialize): PendingTour {
+  return {
+    id: dto.id,
+    projectId: dto.project_id,
+    projectName: dto.project_name,
+    title: dto.title,
+    originApp: dto.origin_app,
+    createdAt: dto.created_at ?? 0,
+    steps: dto.steps.map(toTourStep),
+  };
+}
+
+function toActivity(dto: ActivityDto): ProjectActivity {
+  return {
+    id: dto.id,
+    projectId: dto.project_id,
+    appId: dto.app_id,
+    appName: dto.app_name,
+    kind: dto.kind,
+    target: dto.target,
+    label: dto.label,
+    at: dto.at ?? 0,
+  };
+}
+
+function toAppSummary(dto: AppSummaryDto): ProjectAppSummary {
+  return {
+    appName: dto.app_name,
+    notes: dto.notes ?? 0,
+    tags: dto.tags ?? 0,
+    links: dto.links ?? 0,
+    tourSteps: dto.tour_steps ?? 0,
+  };
+}
+
+function toProjectContent(dto: ProjectContentDto_Serialize): ProjectContent {
+  return {
+    notes: dto.notes.map(toProjectNote),
+    tags: dto.tags.map((tag) => ({
+      target: tag.target,
+      tag: tag.tag,
+      originApp: tag.origin_app,
+      createdAt: tag.created_at ?? 0,
+    })),
+    links: dto.links.map((link) => ({
+      id: link.id,
+      source: link.source,
+      target: link.target,
+      originApp: link.origin_app,
+      createdAt: link.created_at ?? 0,
+    })),
+    tours: dto.tours.map(toTour),
+    pendingTours: dto.pending_tours.map(toPendingTour),
+    activity: dto.activity.map(toActivity),
+    apps: dto.apps.map(toAppSummary),
   };
 }
 
@@ -607,6 +805,23 @@ function toImportSummary(dto: ImportSummaryDto): ImportSummary {
 }
 
 const done = (): undefined => undefined;
+
+/**
+ * Run `listener` whenever the door writes to a project, so an open Projects
+ * screen redraws without a reload. Returns an unsubscribe function.
+ */
+export function onProjectsChanged(listener: () => void): () => void {
+  let stop: (() => void) | null = null;
+  let cancelled = false;
+  void listen("horus-projects-changed", () => listener()).then((unlisten) => {
+    if (cancelled) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
+}
 
 export const ipc = {
   vaultStatus: (): Promise<VaultStatus> => call(commands.vaultStatus()),
@@ -877,6 +1092,9 @@ export const ipc = {
     call(commands.doorRevokeApp(appId)).then(done),
   doorAppLog: async (appId: string): Promise<AccessLogEntry[]> =>
     (await call(commands.doorAppLog(appId))).map(toLogEntry),
+  /** The same app's Projects requests, from the plain store. */
+  doorProjectsLog: async (appId: string): Promise<AccessLogEntry[]> =>
+    (await call(commands.doorProjectsLog(appId))).map(toLogEntry),
   doorStatus: async (): Promise<DoorStatus> => {
     const status = await call(commands.doorStatus());
     return {
@@ -894,6 +1112,22 @@ export const ipc = {
   projectAdd: (): Promise<Project | null> => call(commands.projectAdd()),
   projectRemove: (projectId: string): Promise<void> =>
     call(commands.projectRemove(projectId)).then(done),
+  /** The plain project data: notes, tags, links, tours and agent activity. */
+  projectContent: async (projectId: string): Promise<ProjectContent> =>
+    toProjectContent(await call(commands.projectContent(projectId))),
+  /** Write a plain Markdown note into a project as its owner. */
+  projectNoteAdd: async (projectId: string, markdown: string): Promise<ProjectNote> =>
+    toProjectNote(await call(commands.projectNoteAdd(projectId, markdown))),
+  /** Draft tours waiting for review, for one project or every project. */
+  projectPendingTours: async (projectId: string | null = null): Promise<PendingTour[]> =>
+    (await call(commands.projectPendingTours(projectId))).map(toPendingTour),
+  /** Turn a draft into a real tour. */
+  projectAcceptTour: async (id: string): Promise<ProjectTour> =>
+    toTour(await call(commands.projectAcceptTour(id))),
+  projectRejectTour: (id: string): Promise<void> =>
+    call(commands.projectRejectTour(id)).then(done),
+  /** One graph of every project, joined by shared tags and Life mentions. */
+  projectCrossGraph: (): Promise<CrossGraph> => call(commands.projectCrossGraph()),
   projectEntries: async (projectId: string, relDir: string): Promise<FileEntry[]> =>
     (await call(commands.projectEntries(projectId, relDir))).map((entry) => ({
       name: entry.name,

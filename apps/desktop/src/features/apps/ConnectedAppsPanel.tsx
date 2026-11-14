@@ -253,9 +253,15 @@ function AppLog({ app }: { app: ConnectedApp }) {
 
   useEffect(() => {
     let cancelled = false;
-    ipc.doorAppLog(app.id).then(
-      (log) => {
-        if (!cancelled) setEntries(log);
+    // The vault log and the Projects log, shown as one list. Projects entries
+    // live in the plain store, so they are read even while the rest is locked.
+    Promise.all([
+      ipc.doorAppLog(app.id).catch(() => [] as AccessLogEntry[]),
+      ipc.doorProjectsLog(app.id).catch(() => [] as AccessLogEntry[]),
+    ]).then(
+      ([vaultLog, projectsLog]) => {
+        if (cancelled) return;
+        setEntries([...vaultLog, ...projectsLog].sort((a, b) => b.at - a.at));
       },
       () => {
         if (!cancelled) setEntries([]);

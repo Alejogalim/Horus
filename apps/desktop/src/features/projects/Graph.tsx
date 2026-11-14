@@ -34,11 +34,11 @@ interface Props {
   onPick: (id: string | null) => void;
 }
 
-const RADIUS: Record<NodeKind, number> = { project: 9, dir: 5, note: 4.5, tag: 3.5, file: 3, more: 2 };
-const MASS: Record<NodeKind, number> = { project: 6, dir: 2, note: 1, tag: 1, file: 1, more: 1 };
-const LINK_LENGTH: Record<NodeKind, number> = { project: 150, dir: 120, note: 100, tag: 70, file: 84, more: 60 };
+const RADIUS: Record<NodeKind, number> = { project: 9, dir: 5, note: 4.5, tour: 5, tag: 3.5, file: 3, more: 2 };
+const MASS: Record<NodeKind, number> = { project: 6, dir: 2, note: 1, tour: 1.5, tag: 1, file: 1, more: 1 };
+const LINK_LENGTH: Record<NodeKind, number> = { project: 150, dir: 120, note: 100, tour: 130, tag: 70, file: 84, more: 60 };
 /** Resting lengths of the edges that are not part of the folder tree. */
-const EDGE_LENGTH = { link: 190, tag: 74 };
+const EDGE_LENGTH = { link: 190, tag: 74, tour: 120 };
 const LABEL_ZOOM = 0.8;
 const LABEL_SIZE = 12;
 /** Below the first zoom only project, folder, note and tag nodes are drawn. */
@@ -176,7 +176,10 @@ export function Graph({ nodes, edges, selected, query, focus, onPick }: Props) {
       const a = next.get(source);
       const b = next.get(target);
       if (!a || !b) continue;
-      const length = kind === "link" || kind === "tag" ? EDGE_LENGTH[kind] : LINK_LENGTH[b.node.kind];
+      const length =
+        kind === "link" || kind === "tag" || kind === "tour"
+          ? EDGE_LENGTH[kind]
+          : LINK_LENGTH[b.node.kind];
       state.links.push({ a, b, length, kind: kind ?? "tree" });
       (state.neighbours.get(source) ?? state.neighbours.set(source, new Set()).get(source)!).add(target);
       (state.neighbours.get(target) ?? state.neighbours.set(target, new Set()).get(target)!).add(source);
@@ -362,8 +365,9 @@ export function Graph({ nodes, edges, selected, query, focus, onPick }: Props) {
         tree: { dash: [] as number[], color: colors.line },
         link: { dash: [4 / camera.k, 4 / camera.k], color: colors.muted },
         tag: { dash: [1.5 / camera.k, 3.5 / camera.k], color: colors.red },
+        tour: { dash: [2 / camera.k, 3 / camera.k], color: colors.muted },
       };
-      for (const kind of ["tree", "link", "tag"] as const) {
+      for (const kind of ["tree", "link", "tag", "tour"] as const) {
         for (const pass of [false, true]) {
           // Edges with an end inside the focus depth stay readable; the rest
           // join the fade.
@@ -408,8 +412,8 @@ export function Graph({ nodes, edges, selected, query, focus, onPick }: Props) {
 
         ctx.beginPath();
         ctx.arc(body.x, body.y, radius, 0, Math.PI * 2);
-        if (node.kind === "note") {
-          // Notes are rings: they are yours, not files on disk.
+        if (node.kind === "note" || node.kind === "tour") {
+          // Notes and tours are rings: they are yours, not files on disk.
           ctx.fillStyle = colors.base;
           ctx.fill();
           ctx.lineWidth = 1.6;
@@ -438,6 +442,16 @@ export function Graph({ nodes, edges, selected, query, focus, onPick }: Props) {
           ctx.lineWidth = 1 / camera.k;
           ctx.strokeStyle = node.id === state.selected ? colors.red : colors.faint;
           ctx.stroke();
+        }
+        if (node.agent) {
+          // A subtle mark for what an agent touched in the last day.
+          ctx.beginPath();
+          ctx.arc(body.x, body.y, radius + 1.8, 0, Math.PI * 2);
+          ctx.lineWidth = 1.2 / camera.k;
+          ctx.strokeStyle = colors.red;
+          ctx.globalAlpha = alpha * 0.55;
+          ctx.stroke();
+          ctx.globalAlpha = alpha;
         }
 
         const labelled =

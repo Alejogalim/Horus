@@ -273,3 +273,87 @@ test("focus keeps the selected node and its neighbours within N hops", () => {
   // A node with no edges still keeps itself visible.
   expect(withinHops("solo", neighbours, 3)).toEqual(new Map([["solo", 0]]));
 });
+
+test("plain project data uses the same node ids the Rust graph emits", () => {
+  const projects = [project("p1", "Horus")];
+  const open = new Map<string, FileEntry[]>([
+    [projectNode("p1"), [entry("src", "src", true), entry("README.md", "README.md")]],
+    [entryNode("p1", "src"), [entry("main.rs", "src/main.rs")]],
+  ]);
+  const content = {
+    notes: [
+      {
+        id: "note-1",
+        projectId: "p1",
+        title: "Auth lives in session.rs",
+        markdown: "It rotates tokens.",
+        originApp: "Claude Code",
+        createdAt: 1,
+        updatedAt: 2,
+      },
+    ],
+    tags: [{ target: "file:src/main.rs", tag: "auth", originApp: "Claude Code", createdAt: 1 }],
+    links: [
+      { id: "l1", source: "note:note-1", target: "file:src/main.rs", originApp: "Claude Code", createdAt: 1 },
+    ],
+    tours: [
+      {
+        id: "tour-1",
+        projectId: "p1",
+        title: "The walk",
+        originApp: null,
+        createdAt: 1,
+        updatedAt: 1,
+        steps: [{ position: 0, path: "src/main.rs", note: "Start here.", originApp: null, createdAt: 1 }],
+      },
+    ],
+    pendingTours: [
+      {
+        id: "draft-1",
+        projectId: "p1",
+        projectName: "Horus",
+        title: "Drafted",
+        originApp: "Claude Code",
+        createdAt: 1,
+        steps: [],
+      },
+    ],
+    activity: [
+      {
+        id: "a1",
+        projectId: "p1",
+        appId: "app-1",
+        appName: "Claude Code",
+        kind: "note",
+        target: "n:note-1",
+        label: "Auth lives in session.rs",
+        at: 1,
+      },
+    ],
+    apps: [],
+  };
+  const built = buildGraph(
+    projects,
+    [],
+    open,
+    noGraph,
+    ALL,
+    new Map([["p1", content]]),
+    new Set(["n:note-1", "f:p1:src/main.rs"]),
+  );
+  const ids = built.nodes.map((node) => node.id);
+  // The same scheme crates/horus-core/src/projects/graph.rs produces.
+  expect(ids).toContain("p:p1");
+  expect(ids).toContain("n:note-1");
+  expect(ids).toContain("t:auth");
+  expect(ids).toContain("tr:tour-1");
+  expect(ids).toContain("pt:draft-1");
+  expect(ids).toContain("f:p1:src/main.rs");
+  expect(built.edges).toContainEqual(["n:note-1", "f:p1:src/main.rs", "link"]);
+  expect(built.edges).toContainEqual(["f:p1:src/main.rs", "t:auth", "tag"]);
+  expect(built.edges).toContainEqual(["p:p1", "tr:tour-1", "tour"]);
+  const note = built.nodes.find((node) => node.id === "n:note-1");
+  expect(note?.agent).toBe(true);
+  expect(built.targets.get("n:note-1")?.kind).toBe("projectNote");
+  expect(built.targets.get("tr:tour-1")?.kind).toBe("tour");
+});

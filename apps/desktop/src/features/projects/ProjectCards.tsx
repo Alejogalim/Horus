@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { HorusMark } from "../../components/HorusMark";
-import type { Page, Project } from "../../lib/ipc";
+import type { Page, Project, ProjectContent } from "../../lib/ipc";
 import {
   countLabel,
   formatBytes,
@@ -21,6 +21,8 @@ import { useProjectDetails, type ProjectDetails } from "./projectData";
 interface Props {
   projects: Project[];
   pages: Page[];
+  /** Plain project data, so the note count includes agent-written notes. */
+  content: Map<string, ProjectContent>;
   adding: boolean;
   onAdd: () => void;
   onOpen: (project: Project) => void;
@@ -109,7 +111,7 @@ function Card({
 }
 
 /** The Projects view: one card per project, pinned first, in the chosen order. */
-export function ProjectCards({ projects, pages, adding, onAdd, onOpen, onRelink }: Props) {
+export function ProjectCards({ projects, pages, content, adding, onAdd, onOpen, onRelink }: Props) {
   const [prefs, setPrefs] = useState<ProjectPrefs>(readProjectPrefs);
   const details = useProjectDetails(projects);
 
@@ -123,8 +125,11 @@ export function ProjectCards({ projects, pages, adding, onAdd, onOpen, onRelink 
     for (const page of pages) {
       if (page.projectId) counts.set(page.projectId, (counts.get(page.projectId) ?? 0) + 1);
     }
+    for (const [projectId, data] of content) {
+      counts.set(projectId, (counts.get(projectId) ?? 0) + data.notes.length);
+    }
     return counts;
-  }, [pages]);
+  }, [pages, content]);
 
   const ordered = useMemo(
     () => orderProjects(projects, prefs, (project) => details.get(project.id)?.summary?.modifiedAt ?? 0),

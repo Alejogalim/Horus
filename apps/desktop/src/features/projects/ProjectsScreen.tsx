@@ -3,8 +3,20 @@ import type { Workspace } from "../../app/Shell";
 import { CommandPalette, type PaletteItem } from "../../components/CommandPalette";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
-import { IpcCallError, ipc, type FileEntry, type PageGraph, type Project } from "../../lib/ipc";
+import {
+  IpcCallError,
+  ipc,
+  onProjectsChanged,
+  type CrossGraph,
+  type FileEntry,
+  type PageGraph,
+  type PendingTour,
+  type Project,
+  type ProjectContent,
+  type ProjectTour,
+} from "../../lib/ipc";
 import { projectInfo, type ProjectFile } from "../../lib/projectInfo";
+import { countLabel, relativeTime } from "./dashboard";
 import { extensionOf } from "./files";
 import { Graph, type FocusTarget } from "./Graph";
 import { ProjectCards } from "./ProjectCards";
@@ -16,11 +28,15 @@ import {
   entryNode,
   firstMatch,
   foldersIn,
+  noteNode,
   pageSignature,
   pagesOfTag,
   projectNode,
   sameEntries,
   samePageGraph,
+  type EdgeKind,
+  type GraphEdge,
+  type NodeKind,
   type Show,
   type Target,
 } from "./graphModel";
@@ -34,8 +50,10 @@ const PROJECT_POLL_MS = 12_000;
 
 const NO_GRAPH: PageGraph = { links: [], tags: [] };
 
-/** What the Map is showing: the graph, or the size map. */
-type MapMode = "graph" | "size";
+/** What the Map is showing: one project's graph, every project, or the size map. */
+type MapMode = "graph" | "cross" | "size";
+
+const NO_CROSS: CrossGraph = { nodes: [], edges: [] };
 
 /** A tour being followed, and the stop it is on. */
 interface TourSession {
@@ -67,6 +85,10 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
   const [query, setQuery] = useState("");
   const [focus, setFocus] = useState<FocusTarget | null>(null);
   const [pageGraph, setPageGraph] = useState<PageGraph>(NO_GRAPH);
+  /** Plain project data: notes, tags, links, tours and agent activity. */
+  const [content, setContent] = useState<Map<string, ProjectContent>>(new Map());
+  const [cross, setCross] = useState<CrossGraph>(NO_CROSS);
+  const [crossSelected, setCrossSelected] = useState<string | null>(null);
   /** The file previewed on the project page, relative to its folder. */
   const [preview, setPreview] = useState<string | null>(null);
   /** The project's whole file list, for quick open and recent files; null while unread. */
@@ -85,7 +107,25 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
     openNow.current = open;
   }, [open]);
 
-  const graph = useMemo(() => buildGraph(projects, pages, open, pageGraph, show), [projects, pages, open, pageGraph, show]);
+  const agentTargets = useMemo(() => {
+    const targets = new Set<string>();
+    for (const data of content.values()) {
+      for (const entry of data.activity) targets.add(entry.target);
+    }
+    return targets;
+  }, [content]);
+  const graph = useMemo(
+    () => buildGraph(projects, pages, open, pageGraph, show, content, agentTargets),
+    [projects, pages, open, pageGraph, show, content, agentTargets],
+  );
+  const crossNodes = useMemo(
+    () => cross.nodes.map((node) => ({ ...node, kind: node.kind as NodeKind })),
+    [cross],
+  );
+  const crossEdges = useMemo(
+    () => cross.edges.map((edge) => [edge.source, edge.target, edge.kind as EdgeKind] as GraphEdge),
+    [cross],
+  );
   const target = selected ? graph.targets.get(selected) : undefined;
   const openedProject = opened ? (projects.find((project) => project.id === opened) ?? null) : null;
   /** The project the size map shows: the chosen one, else the first that exists. */
@@ -120,6 +160,45 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
     // tags) may have changed.
     void readGraph();
   }, [pageKey, readGraph]);
+
+  const reloadContent = useCallback(async () => {
+    const results = await Promise.all(
+      projects.map(async (project) => {
+        try {
+          return [project.id, await ipc.projectContent(project.id)] as const;
+        } catch {
+          return [project.id, null] as const;
+        }
+      }),
+    );
+    const next = new Map<string, ProjectContent>();
+    for (const [id, data] of results) if (data) next.set(id, data);
+    setContent(next);
+  }, [projects]);
+
+  useEffect(() => {
+    void reloadContent();
+  }, [reloadContent, pageKey]);
+
+  // A Projects write through the door emits this event, so an open screen
+  // redraws without a reload. Regaining focus reads the store too.
+  useEffect(() => {
+    const stop = onProjectsChanged(() => void reloadContent());
+    const onFocus = () => void reloadContent();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      stop();
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [reloadContent]);
+
+  // The cross-project map is read while it is showing.
+  useEffect(() => {
+    if (view !== "map" || mapMode !== "cross") return;
+    ipc
+      .projectCrossGraph()
+      .then(setCross, () => report("The cross-project map couldn't be read."));
+  }, [view, mapMode, content, report]);
 
   const loadEntries = useCallback(
     async (projectId: string, relDir: string): Promise<FileEntry[] | null> => {
@@ -317,6 +396,55 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
     const project = projects.find((candidate) => candidate.id === tour.projectId);
     const stop = tour.stops[index];
     if (project && stop) await focusPath(project, stop.path);
+  };
+
+  /** Follows a tour stored as data, the same way a tour note is followed. */
+  const startTourId = async (project: Project, tour: ProjectTour) => {
+    if (tour.steps.length === 0) {
+      report("That tour has no stops yet.");
+      return;
+    }
+    setView("map");
+    setMapMode("graph");
+    setMapProjectId(project.id);
+    setTour({
+      projectId: project.id,
+      stops: tour.steps.map((step) => ({ path: step.path, text: step.note })),
+      index: 0,
+    });
+    await focusPath(project, tour.steps[0]!.path);
+  };
+
+  const saveNote = async (project: Project, markdown: string): Promise<boolean> => {
+    try {
+      await ipc.projectNoteAdd(project.id, markdown);
+      report("Note saved.");
+      await reloadContent();
+      return true;
+    } catch {
+      report("The note couldn't be saved.");
+      return false;
+    }
+  };
+
+  const acceptDraft = async (draft: PendingTour) => {
+    try {
+      await ipc.projectAcceptTour(draft.id);
+      report(`Accepted “${draft.title}”.`);
+      await reloadContent();
+    } catch {
+      report("That draft tour couldn't be accepted.");
+    }
+  };
+
+  const rejectDraft = async (draft: PendingTour) => {
+    try {
+      await ipc.projectRejectTour(draft.id);
+      report("The draft tour was rejected.");
+      await reloadContent();
+    } catch {
+      report("That draft tour couldn't be rejected.");
+    }
   };
 
   const openFileFromMap = (project: Project, relPath: string) => {
@@ -629,6 +757,14 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                 </span>
               </>
             )}
+            {view === "map" && mapMode === "cross" && (
+              <>
+                <span className="crumbs-sep" aria-hidden="true">
+                  /
+                </span>
+                <span className="crumbs-here">all projects</span>
+              </>
+            )}
             {view === "map" && mapMode === "size" && mapProject && (
               <>
                 <span className="crumbs-sep" aria-hidden="true">
@@ -660,6 +796,9 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
             <div className="view-tabs" role="group" aria-label="Map view">
               <button className="view-tab" aria-pressed={mapMode === "graph"} onClick={() => setMapMode("graph")}>
                 Graph
+              </button>
+              <button className="view-tab" aria-pressed={mapMode === "cross"} onClick={() => setMapMode("cross")}>
+                All projects
               </button>
               <button className="view-tab" aria-pressed={mapMode === "size"} onClick={() => setMapMode("size")}>
                 Size map
@@ -719,7 +858,9 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
             {view === "map"
               ? mapMode === "size"
                 ? `${mapFiles?.length ?? 0} ${mapFiles?.length === 1 ? "file" : "files"}`
-                : `${graph.nodes.length} ${graph.nodes.length === 1 ? "node" : "nodes"}`
+                : mapMode === "cross"
+                  ? `${cross.nodes.length} ${cross.nodes.length === 1 ? "node" : "nodes"}`
+                  : `${graph.nodes.length} ${graph.nodes.length === 1 ? "node" : "nodes"}`
               : `${projects.length} ${projects.length === 1 ? "project" : "projects"}`}
           </p>
         </header>
@@ -737,6 +878,35 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
               <Icon name="plus" />
               Add folder
             </button>
+          </div>
+        ) : mapMode === "cross" ? (
+          <div className="graph-wrap">
+            <Graph
+              nodes={crossNodes}
+              edges={crossEdges}
+              selected={crossSelected}
+              query=""
+              focus={null}
+              onPick={(id) => {
+                setCrossSelected(id);
+                if (!id || !id.startsWith("p:")) return;
+                const project = projects.find((candidate) => projectNode(candidate.id) === id);
+                if (!project) return;
+                setMapMode("graph");
+                setMapProjectId(project.id);
+                setSelected(id);
+                setFocus({ id, nonce: (focus?.nonce ?? 0) + 1 });
+              }}
+            />
+            <aside className="inspector" aria-label="Selection" aria-live="polite">
+              <h3 className="inspector-title">
+                {cross.nodes.find((node) => node.id === crossSelected)?.label ?? "All projects"}
+              </h3>
+              <p className="inspector-text">
+                Projects joined by shared tags, and Life pages that mention more than one project.
+                Click a project to open its Map.
+              </p>
+            </aside>
           </div>
         ) : mapMode === "size" && mapProject ? (
           <div className="graph-wrap">
@@ -803,6 +973,20 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                   )}
                   <p className="inspector-label">Notes</p>
                   <ul className="inspector-list">
+                    {(content.get(target.project.id)?.notes ?? []).map((note) => (
+                      <li key={note.id}>
+                        <button
+                          className="inspector-link"
+                          onClick={() => {
+                            setSelected(noteNode(note.id));
+                            setView("map");
+                          }}
+                        >
+                          {note.title || "Untitled"}
+                          {note.originApp && <span className="origin-badge">from {note.originApp}</span>}
+                        </button>
+                      </li>
+                    ))}
                     {notesOf(target.project).map((page) => (
                       <li key={page.id}>
                         <button className="inspector-link" onClick={() => workspace.openPage(page.id)}>
@@ -810,12 +994,53 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                         </button>
                       </li>
                     ))}
-                    {notesOf(target.project).length === 0 && <li className="inspector-none">None yet</li>}
+                    {notesOf(target.project).length === 0 &&
+                      (content.get(target.project.id)?.notes.length ?? 0) === 0 && (
+                        <li className="inspector-none">None yet</li>
+                      )}
                   </ul>
-                  <button className="btn btn-quiet btn-wide" onClick={() => void workspace.newPage(target.project.id)}>
+                  <button
+                    className="btn btn-quiet btn-wide"
+                    onClick={() => {
+                      setView("projects");
+                      setOpened(target.project.id);
+                    }}
+                  >
                     <Icon name="plus" />
                     New note
                   </button>
+                  {(content.get(target.project.id)?.apps.length ?? 0) > 0 && (
+                    <>
+                      <p className="inspector-label">Agent activity</p>
+                      <ul className="inspector-list">
+                        {content.get(target.project.id)?.apps.map((app) => (
+                          <li key={app.appName} className="agent-row">
+                            <span className="agent-name">{app.appName}</span>
+                            <span className="inspector-none">
+                              {[
+                                app.notes > 0 ? `${app.notes} notes` : null,
+                                app.tags > 0 ? `${app.tags} tags` : null,
+                                app.links > 0 ? `${app.links} links` : null,
+                                app.tourSteps > 0 ? `${app.tourSteps} tour steps` : null,
+                              ]
+                                .filter(Boolean)
+                                .join(", ")}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      <ul className="inspector-list">
+                        {(content.get(target.project.id)?.activity ?? []).slice(0, 5).map((entry) => (
+                          <li key={entry.id} className="agent-row">
+                            <span className="agent-what" title={entry.label}>
+                              {entry.label}
+                            </span>
+                            <span className="inspector-none">{relativeTime(entry.at)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
                   <button className="btn btn-quiet btn-wide btn-danger" onClick={() => void remove(target.project)}>
                     Remove from Horus
                   </button>
@@ -845,6 +1070,50 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                   <p className="inspector-text">A note of yours, kept in the vault.</p>
                   <button className="btn btn-primary btn-wide" onClick={() => workspace.openPage(target.page.id)}>
                     Open in Life
+                  </button>
+                </>
+              )}
+
+              {target?.kind === "projectNote" && (
+                <>
+                  <h3 className="inspector-title">{target.note.title || "Untitled"}</h3>
+                  <p className="inspector-text">
+                    {target.note.originApp ? `Written by ${target.note.originApp}` : "A note of yours"}
+                    {" · "}
+                    {relativeTime(target.note.updatedAt)}
+                  </p>
+                  <pre className="readme-text">{target.note.markdown}</pre>
+                </>
+              )}
+
+              {target?.kind === "tour" && (
+                <>
+                  <h3 className="inspector-title">{target.tour.title}</h3>
+                  <p className="inspector-text">
+                    A tour with {countLabel(target.tour.steps.length, "stop", "stops")}
+                    {target.tour.originApp && ` · written by ${target.tour.originApp}`}.
+                  </p>
+                  <button
+                    className="btn btn-primary btn-wide"
+                    onClick={() => void startTourId(target.project, target.tour)}
+                  >
+                    Start tour
+                  </button>
+                </>
+              )}
+
+              {target?.kind === "draftTour" && (
+                <>
+                  <h3 className="inspector-title">Draft · {target.draft.title}</h3>
+                  <p className="inspector-text">
+                    {target.draft.originApp} drafted {countLabel(target.draft.steps.length, "stop", "stops")}. Accept
+                    it to make it playable.
+                  </p>
+                  <button className="btn btn-primary btn-wide" onClick={() => void acceptDraft(target.draft)}>
+                    Accept tour
+                  </button>
+                  <button className="btn btn-quiet btn-wide" onClick={() => void rejectDraft(target.draft)}>
+                    Reject
                   </button>
                 </>
               )}
@@ -902,12 +1171,17 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
               <ProjectPage
                 project={openedProject}
                 pages={pages}
+                content={content.get(openedProject.id) ?? null}
                 open={open}
                 files={files}
                 preview={preview}
                 onBack={() => setOpened(null)}
                 onMap={() => showOnMap(openedProject)}
                 onStartTour={() => void startTour(openedProject)}
+                onStartTourId={(tour) => void startTourId(openedProject, tour)}
+                onNewNoteSave={(markdown) => saveNote(openedProject, markdown)}
+                onAcceptTour={(draft) => void acceptDraft(draft)}
+                onRejectTour={(draft) => void rejectDraft(draft)}
                 onOpenFolder={() => void openInSystem(openedProject, "")}
                 onOpenFile={(relPath) => void openInSystem(openedProject, relPath)}
                 onToggleFolder={(relDir) => {
@@ -919,7 +1193,7 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                 onRevealFile={(relPath) => revealFile(openedProject, relPath)}
                 onRelink={() => void relink(openedProject)}
                 onRename={(name) => rename(openedProject, name)}
-                onNewNote={() => void workspace.newPage(openedProject.id)}
+                onNewNote={() => undefined}
                 onOpenPage={workspace.openPage}
                 onReport={report}
               />
@@ -927,6 +1201,7 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
               <ProjectCards
                 projects={projects}
                 pages={pages}
+                content={content}
                 adding={adding}
                 onAdd={() => void add()}
                 onOpen={(project) => setOpened(project.id)}

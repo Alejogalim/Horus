@@ -4847,3 +4847,95 @@ button.twisty:hover {
   outline: none;
   border-color: var(--red);
 }
+
+/* Plain project notes, drafts and what apps added (Feature 2). */
+.note-plain {
+  margin: 0.15rem 0 0.5rem 0.4rem;
+  padding: 0.5rem 0.65rem;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.note-compose {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.45rem;
+}
+.note-input {
+  width: 100%;
+  min-height: 6rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--base);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.55;
+  resize: vertical;
+}
+.note-input:focus-visible {
+  outline: 1px solid var(--red);
+  outline-offset: 1px;
+}
+.note-compose-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+.draft-tour {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.25rem 0.6rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.draft-tour:last-child {
+  border-bottom: none;
+}
+.draft-actions {
+  display: flex;
+  gap: 0.35rem;
+  grid-column: 1 / -1;
+}
+.agent-list {
+  display: grid;
+  gap: 0.35rem;
+}
+.agent-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.agent-name {
+  color: var(--text);
+}
+.agent-what {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  text-align: right;
+}
+.inbox-item-project {
+  color: var(--faint);
+  font-weight: normal;
+}
+.tour-draft-steps {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0.4rem 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.tour-draft-step code {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+}
