@@ -27,7 +27,7 @@ function daysLeft(page: Page): string {
 }
 
 export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: Workspace }) {
-  const { pages, projects, loaded, selected, sidebarOpen } = workspace;
+  const { pages, projects, loaded, selected, sidebarOpen, privateIds } = workspace;
   /** The trash, while its view is open. */
   const [trash, setTrash] = useState<Page[] | null>(null);
 
@@ -195,9 +195,16 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
                         onClick={() => workspace.openPage(item.id)}
                         aria-current={item.id === selected ? "page" : undefined}
                         data-pinned={item.pinned || undefined}
+                        data-private={privateIds.has(item.id) || undefined}
                         className="page-row"
                       >
                         <span className="page-name">{item.title || "Untitled"}</span>
+                        {privateIds.has(item.id) && (
+                          <span className="page-private" title={item.private ? "Private: no app can read it" : "Private through a parent page"}>
+                            <Icon name="lock" />
+                            <span className="sr-only">Private</span>
+                          </span>
+                        )}
                         {item.projectId ? (
                           <span className="page-tag">{projectName(item.projectId) ?? "project"}</span>
                         ) : (
@@ -229,6 +236,17 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
                             </button>
                           </>
                         )}
+                        <button
+                          className="row-btn"
+                          aria-pressed={item.private}
+                          title={item.private ? "Remove the Private mark" : "Mark Private, hidden from every app"}
+                          onClick={() => workspace.setPrivate(item.id, !item.private)}
+                        >
+                          <Icon name="lock" />
+                          <span className="sr-only">
+                            {item.private ? "Remove the Private mark from" : "Mark Private"} {item.title || "Untitled"}
+                          </span>
+                        </button>
                         <button
                           className="row-btn"
                           aria-pressed={item.pinned}
@@ -302,6 +320,8 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
               <PageEditor key={page.id} page={page} onRename={workspace.renamePage}
                 onReport={workspace.report}
                 pageCount={pages.length}
+                onSetPrivate={(isPrivate) => workspace.setPrivate(page.id, isPrivate)}
+                privateInherited={privateIds.has(page.id) && !page.private}
               />
             </Suspense>
           ) : (

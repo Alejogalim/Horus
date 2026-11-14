@@ -450,7 +450,11 @@ fn split_url(url: &str) -> (&str, &str) {
 }
 
 /// Match a request against the registry's friendly routes.
+///
+/// The registry declares paths relative to `/v1` (`/pages/{id}/links`), so the
+/// prefix is stripped here once rather than repeated in every route.
 fn match_route(method: &str, path: &str) -> Option<(HttpRoute, Vec<(String, String)>)> {
+    let path = path.strip_prefix("/v1").unwrap_or(path);
     // `routes()` allocates; the transport calls it per request, which is fine
     // at this scale and keeps the registry a plain list.
     let routes: Vec<HttpRoute> = registry::routes();
@@ -761,6 +765,24 @@ mod tests {
             assert!(registry::find(tool).is_some(), "{tool} must be registered");
             assert!(method == "GET" || method == "POST");
         }
+    }
+
+    #[test]
+    fn routes_match_the_v1_paths_requests_arrive_on() {
+        // The registry declares paths relative to `/v1`; a request carries the
+        // full path. Getting this wrong is a silent 404, so it is checked here.
+        let (route, params) = match_route("GET", "/v1/pages/abc/links").expect("the links route");
+        assert_eq!(route.tool, "page_links");
+        assert_eq!(params, vec![("id".to_owned(), "abc".to_owned())]);
+
+        let (route, _) = match_route("GET", "/v1/search").expect("the search route");
+        assert_eq!(route.tool, "search");
+
+        assert!(match_route("GET", "/v1/nope").is_none());
+        assert!(
+            match_route("POST", "/v1/search").is_none(),
+            "search is a GET"
+        );
     }
 
     #[test]

@@ -113,8 +113,8 @@ mod tests {
     use crate::door::{apps, scopes::AppScopes};
     use crate::vault::KdfParams;
     use secrecy::SecretString;
-    use std::sync::Mutex;
     use std::path::Path;
+    use std::sync::Mutex;
 
     /// A backend over an owned workspace, which can also stand in for a locked
     /// app by holding no workspace.

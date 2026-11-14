@@ -8,13 +8,17 @@ import {
   type ErrorCode,
   type IpcError,
   type PageDto_Serialize,
+  type AppDto_Serialize,
   type ProjectSummaryDto_Serialize,
   type GitInfoDto_Serialize,
   type ProjectFileDto_Serialize,
   type TextPreviewDto,
   type VaultStatus,
+  type ScopeInput,
 } from "./bindings";
 import { base64ToBytes, bytesToBase64 } from "./base64";
+
+export type { ScopeInput };
 
 export type { ErrorCode, VaultStatus };
 
@@ -30,6 +34,46 @@ export interface Page {
   deletedAt: number | null;
   /** The page this one sits inside, if any. */
   parentId: string | null;
+  /** Whether this page itself carries the Private mark. */
+  private: boolean;
+}
+
+/** A paired app, as the Connected apps screen shows it. */
+export interface ConnectedApp {
+  id: string;
+  name: string;
+  /** The first characters of the token, so two apps can be told apart. */
+  tokenHint: string;
+  scopes: { sections: string[]; tags: string[]; subtrees: string[] };
+  cloudAllowed: boolean;
+  createdAt: number;
+  lastUsedAt: number | null;
+  revoked: boolean;
+}
+
+/** A newly paired app: the token comes back once and cannot be shown again. */
+export interface PairedApp {
+  app: ConnectedApp;
+  token: string;
+  mcpCommand: string;
+}
+
+/** One recorded request. Never holds page content. */
+export interface AccessLogEntry {
+  id: string;
+  appName: string;
+  at: number;
+  kind: string;
+  name: string;
+  itemCount: number;
+  resultCode: string;
+}
+
+/** Whether the door is listening, and where. */
+export interface DoorStatus {
+  listening: boolean;
+  socketPath: string | null;
+  httpPort: number | null;
 }
 
 export interface SearchHit {
@@ -109,6 +153,40 @@ function toPage(dto: PageDto_Serialize): Page {
     projectId: dto.project_id,
     deletedAt: dto.deleted_at,
     parentId: dto.parent_id,
+    private: dto.private,
+  };
+}
+
+function toApp(dto: AppDto_Serialize): ConnectedApp {
+  return {
+    id: dto.id,
+    name: dto.name,
+    tokenHint: dto.token_hint,
+    scopes: dto.scopes,
+    cloudAllowed: dto.cloud_allowed,
+    createdAt: dto.created_at ?? 0,
+    lastUsedAt: dto.last_used_at ?? null,
+    revoked: dto.revoked,
+  };
+}
+
+function toLogEntry(dto: {
+  id: string;
+  app_name: string;
+  at: number | null;
+  kind: string;
+  name: string;
+  item_count: number | null;
+  result_code: string;
+}): AccessLogEntry {
+  return {
+    id: dto.id,
+    appName: dto.app_name,
+    at: dto.at ?? 0,
+    kind: dto.kind,
+    name: dto.name,
+    itemCount: dto.item_count ?? 0,
+    resultCode: dto.result_code,
   };
 }
 
@@ -193,6 +271,40 @@ export const ipc = {
     call(commands.pageRename(pageId, title)).then(done),
   pageSetPinned: (pageId: string, pinned: boolean): Promise<void> =>
     call(commands.pageSetPinned(pageId, pinned)).then(done),
+  /** Mark a page, or clear the mark, as Private. */
+  pageSetPrivate: (pageId: string, isPrivate: boolean): Promise<void> =>
+    call(commands.pageSetPrivate(pageId, isPrivate)).then(done),
+  /** The apps paired with this vault, revoked ones included. */
+  doorPairedApps: async (): Promise<ConnectedApp[]> =>
+    (await call(commands.doorPairedApps())).map(toApp),
+  /** Pair a new app. The token is shown once and kept nowhere. */
+  doorPairApp: async (
+    name: string,
+    scopes: ScopeInput,
+    cloudAllowed: boolean,
+  ): Promise<PairedApp> => {
+    const paired = await call(commands.doorPairApp(name, scopes, cloudAllowed));
+    return { app: toApp(paired.app), token: paired.token, mcpCommand: paired.mcp_command };
+  },
+  doorUpdateApp: async (
+    appId: string,
+    name: string,
+    scopes: ScopeInput,
+    cloudAllowed: boolean,
+  ): Promise<ConnectedApp> =>
+    toApp(await call(commands.doorUpdateApp(appId, name, scopes, cloudAllowed))),
+  doorRevokeApp: (appId: string): Promise<void> =>
+    call(commands.doorRevokeApp(appId)).then(done),
+  doorAppLog: async (appId: string): Promise<AccessLogEntry[]> =>
+    (await call(commands.doorAppLog(appId))).map(toLogEntry),
+  doorStatus: async (): Promise<DoorStatus> => {
+    const status = await call(commands.doorStatus());
+    return {
+      listening: status.listening,
+      socketPath: status.socket_path,
+      httpPort: status.http_port,
+    };
+  },
   pageTrash: (pageId: string): Promise<void> => call(commands.pageTrash(pageId)).then(done),
   pageRestore: (pageId: string): Promise<void> => call(commands.pageRestore(pageId)).then(done),
   pagePurge: (pageId: string): Promise<void> => call(commands.pagePurge(pageId)).then(done),

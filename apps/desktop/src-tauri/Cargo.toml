@@ -29,4 +29,6 @@ uuid = "1.29.2"
 tauri-build = { version = "2", features = [] }
 
 [dev-dependencies]
+secrecy = "0.10.3"
 tempfile = "3.27.0"
+yrs = "0.28.1"

@@ -6,6 +6,7 @@ import { ShortcutSheet } from "../components/ShortcutSheet";
 import { LifeScreen } from "../features/life/LifeScreen";
 import { ProjectsScreen } from "../features/projects/ProjectsScreen";
 import { sameProjects } from "../features/projects/graphModel";
+import { ConnectedAppsPanel } from "../features/apps/ConnectedAppsPanel";
 import { VaultPanel } from "../features/vault/VaultPanel";
 import { autoLockMinutes, shouldLock } from "../lib/autoLock";
 import { ipc, type Page, type Project } from "../lib/ipc";
@@ -32,6 +33,8 @@ export interface Workspace {
   chooseParent: (pageId: string) => void;
   renamePage: (pageId: string, title: string) => void;
   pinPage: (pageId: string, pinned: boolean) => void;
+  /** Mark a page Private, or clear it. Its subpages follow. */
+  setPrivate: (pageId: string, isPrivate: boolean) => void;
   trashPage: (pageId: string) => Promise<void>;
   reloadPages: () => Promise<void>;
   addProject: () => Promise<Project | null>;
@@ -40,6 +43,8 @@ export interface Workspace {
   reloadProjects: () => Promise<void>;
   /** Shows a short message at the bottom of the window. */
   report: (message: string) => void;
+  /** Pages that are Private themselves or under a Private page. */
+  privateIds: ReadonlySet<string>;
 }
 
 /** Pinned first, then oldest first: the order the backend lists them in. */
@@ -60,7 +65,11 @@ export function Shell() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [theme, setThemeState] = useState<Theme>(currentTheme);
   const [locking, setLocking] = useState(false);
-  const [overlay, setOverlay] = useState<"palette" | "shortcuts" | "vault" | "close-blocked" | null>(null);
+  const [overlay, setOverlay] = useState<
+    "palette" | "shortcuts" | "vault" | "apps" | "close-blocked" | null
+  >(null);
+  /** Pages that are Private themselves or under a Private page, for the sidebar mark. */
+  const [privateIds, setPrivateIds] = useState<ReadonlySet<string>>(new Set());
   const [dragging, setDragging] = useState(false);
   /** The page being moved, while the "move inside" picker is open. */
   const [moving, setMoving] = useState<string | null>(null);
@@ -125,6 +134,19 @@ export function Shell() {
       );
       ipc.pageSetPinned(pageId, pinned).catch(() => {
         report("The pin couldn't be saved.");
+        void reloadPages();
+      });
+    },
+    [reloadPages, report],
+  );
+
+  const setPrivate = useCallback(
+    (pageId: string, isPrivate: boolean) => {
+      setPages((current) =>
+        current.map((page) => (page.id === pageId ? { ...page, private: isPrivate } : page)),
+      );
+      ipc.pageSetPrivate(pageId, isPrivate).catch(() => {
+        report(isPrivate ? "The page couldn't be marked Private." : "The Private mark couldn't be removed.");
         void reloadPages();
       });
     },
@@ -448,6 +470,12 @@ export function Shell() {
         label: "Vault: passphrase, recovery key, auto-lock, backups",
         run: () => setOverlay("vault"),
       },
+      {
+        id: "apps",
+        group: "Actions",
+        label: "Connected apps: what other apps may read",
+        run: () => setOverlay("apps"),
+      },
       { id: "lock", group: "Actions", label: "Lock vault", keys: "Ctrl Shift L", run: () => void lock() },
     ];
     const recent = [...pages]
@@ -492,12 +520,14 @@ export function Shell() {
       chooseParent: setMoving,
       renamePage,
       pinPage,
+      setPrivate,
       trashPage,
       reloadPages,
       addProject,
       removeProject,
       reloadProjects,
       report,
+      privateIds,
     }),
     [
       addProject,
@@ -509,10 +539,12 @@ export function Shell() {
       projects,
       reloadPages,
       reloadProjects,
+      privateIds,
       removeProject,
       renamePage,
       report,
       selected,
+      setPrivate,
       sidebarOpen,
       toggleSidebar,
       trashPage,
@@ -558,6 +590,10 @@ export function Shell() {
           <Icon name="keyboard" />
           <span className="sr-only">Keyboard shortcuts</span>
         </button>
+        <button className="ribbon-btn" onClick={() => setOverlay("apps")} title="Connected apps: what other apps may read">
+          <Icon name="apps" />
+          <span className="sr-only">Connected apps</span>
+        </button>
         <button className="ribbon-btn" onClick={() => setOverlay("vault")} title="Vault: passphrase, recovery key, backups">
           <Icon name="shield" />
           <span className="sr-only">Vault settings</span>
@@ -597,6 +633,14 @@ export function Shell() {
       )}
       {overlay === "shortcuts" && <ShortcutSheet onClose={() => setOverlay(null)} />}
       {overlay === "vault" && <VaultPanel onClose={() => setOverlay(null)} onAutoLockChange={setLockAfter} />}
+      {overlay === "apps" && (
+        <ConnectedAppsPanel
+          onClose={() => setOverlay(null)}
+          pages={pages}
+          onReport={report}
+          onPrivateChange={setPrivateIds}
+        />
+      )}
       {overlay === "close-blocked" && (
         <div className="overlay">
           <div className="sheet confirm" role="alertdialog" aria-label="Unsaved changes">

@@ -303,6 +303,8 @@ pub struct PageDto {
     pub deleted_at: Option<f64>,
     /// The page this one sits inside, if any.
     pub parent_id: Option<String>,
+    /// Whether this page itself carries the Private mark.
+    pub private: bool,
 }
 
 #[derive(Debug, Serialize, Type)]
@@ -430,6 +432,7 @@ impl From<PageSummary> for PageDto {
             project_id: p.project_id.map(|id| id.to_string()),
             deleted_at: p.deleted_at.map(|ms| ms as f64),
             parent_id: p.parent_id.map(|id| id.to_string()),
+            private: p.private,
         }
     }
 }
@@ -1183,9 +1186,9 @@ pub async fn page_rename(
 pub async fn page_set_private(
     state: State<'_, AppState>,
     page_id: String,
-    private: bool,
+    is_private: bool,
 ) -> IpcResult<()> {
-    state.with_page(&page_id, |ws, id| ws.set_page_private(id, private))
+    state.with_page(&page_id, |ws, id| ws.set_page_private(id, is_private))
 }
 
 #[tauri::command]

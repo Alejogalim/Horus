@@ -129,7 +129,7 @@ export const commands = {
 	 *  Mark a page, or clear the mark, as Private. Private pages and their
 	 *  subpages are invisible to every paired app, whatever its scopes.
 	 */
-	pageSetPrivate: (pageId: string, private: boolean) => __TAURI_INVOKE<null>("page_set_private", { pageId, private }),
+	pageSetPrivate: (pageId: string, isPrivate: boolean) => __TAURI_INVOKE<null>("page_set_private", { pageId, isPrivate }),
 	doorPairedApps: () => __TAURI_INVOKE<AppDto_Serialize[]>("door_paired_apps"),
 	/**  Pair a new app. The token is returned once and never stored. */
 	doorPairApp: (name: string, scopes: ScopeInput, cloudAllowed: boolean) => __TAURI_INVOKE<PairedAppDto_Serialize>("door_pair_app", { name, scopes, cloudAllowed }),
@@ -303,6 +303,8 @@ export type PageDto_Deserialize = {
 	deleted_at?: number | null,
 	/**  The page this one sits inside, if any. */
 	parent_id?: string | null,
+	/**  Whether this page itself carries the Private mark. */
+	private: boolean,
 };
 
 export type PageDto_Serialize = {
@@ -318,6 +320,8 @@ export type PageDto_Serialize = {
 	deleted_at: number | null,
 	/**  The page this one sits inside, if any. */
 	parent_id: string | null,
+	/**  Whether this page itself carries the Private mark. */
+	private: boolean,
 };
 
 export type PageGraphDto = {
