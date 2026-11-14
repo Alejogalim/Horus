@@ -1,0 +1,19 @@
+{
+  "title": "Pictures",
+  "pages": {},
+  "doc": {
+    "type": "doc",
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [{ "type": "text", "text": "Before the picture." }]
+      },
+      { "type": "image", "attrs": { "src": "data:image/png;base64,iVBORw0KGgo=", "name": "colourimeter.png" } },
+      {
+        "type": "paragraph",
+        "content": [{ "type": "text", "text": "And after it." }]
+      },
+      { "type": "image", "attrs": { "src": "data:image/jpeg;base64,/9j/4AAQ", "name": "second photo.jpg" } }
+    ]
+  }
+}

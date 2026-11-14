@@ -1,0 +1,18 @@
+{
+  "title": "",
+  "pages": {},
+  "doc": {
+    "type": "doc",
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [{ "type": "text", "text": "An untitled page keeps its words." }]
+      },
+      {
+        "type": "mystery",
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "unknown blocks keep their text" }] }]
+      },
+      { "type": "paragraph", "content": [] }
+    ]
+  }
+}
