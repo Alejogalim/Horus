@@ -135,16 +135,37 @@ impl Workspace {
 
     /// Create a new page, and a template's subpages under it, inside
     /// `parent_id` (or at the top level).
+    ///
+    /// Either every page is made or none is: a failure along the way removes
+    /// the pages already written, so a broken template never leaves a
+    /// half-built copy in the vault.
     pub fn create_page_from_template(
         &mut self,
         template_id: &str,
         parent_id: Option<Uuid>,
+    ) -> Result<super::PageSummary> {
+        let mut created: Vec<Uuid> = Vec::new();
+        let result = self.instantiate_template(template_id, parent_id, &mut created);
+        if result.is_err() {
+            // The pages are brand new and unreferenced; removing the rows
+            // entirely is cleaner than a tombstone for something never shown.
+            let _ = self.delete_created_pages(&created);
+        }
+        result
+    }
+
+    fn instantiate_template(
+        &mut self,
+        template_id: &str,
+        parent_id: Option<Uuid>,
+        created: &mut Vec<Uuid>,
     ) -> Result<super::PageSummary> {
         if let Some((_, name, body)) = BUILTIN_TEMPLATES
             .iter()
             .find(|(id, _, _)| *id == template_id)
         {
             let page = self.create_page(name, None, parent_id)?;
+            created.push(page.id);
             let state = markdown::markdown_to_page(body, &|_| None)?;
             self.append_update(page.id, &state)?;
             return Ok(page);
@@ -158,7 +179,7 @@ impl Workspace {
         }
         // Parents before children: the snapshot is a tree, so each pass takes
         // the rows whose parent (if any) already has a new id.
-        let mut created: Vec<super::PageSummary> = Vec::new();
+        let mut made: Vec<super::PageSummary> = Vec::new();
         let mut mapping: std::collections::HashMap<Uuid, Uuid> = Default::default();
         let parent_of = parent_id;
         while !pages.is_empty() {
@@ -176,13 +197,14 @@ impl Workspace {
                     },
                 };
                 let mut new_page = self.create_page(&page.title, None, new_parent)?;
+                created.push(new_page.id);
                 if let Some(icon) = &page.icon {
                     self.set_page_icon(new_page.id, Some(icon))?;
                     new_page.icon = Some(icon.clone());
                 }
                 self.append_update(new_page.id, &page.state)?;
                 mapping.insert(page.id, new_page.id);
-                created.push(new_page);
+                made.push(new_page);
                 progress = true;
             }
             if !progress {
@@ -192,10 +214,30 @@ impl Workspace {
             }
             pages = rest;
         }
-        created
-            .into_iter()
+        made.into_iter()
             .next()
             .ok_or_else(|| Error::InvalidInput("that template has no pages".into()))
+    }
+
+    /// Remove pages a failed instantiation had already written. Children go
+    /// first so no foreign key is left pointing at a missing row.
+    fn delete_created_pages(&mut self, ids: &[Uuid]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let tx = self.store.conn_mut().transaction()?;
+        for id in ids.iter().rev() {
+            let id = id.to_string();
+            tx.execute("DELETE FROM page_updates WHERE page_id = ?1", [id.as_str()])?;
+            tx.execute("DELETE FROM page_docs WHERE page_id = ?1", [id.as_str()])?;
+            tx.execute("DELETE FROM page_links WHERE source_id = ?1", [id.as_str()])?;
+            tx.execute("DELETE FROM page_tags WHERE page_id = ?1", [id.as_str()])?;
+            tx.execute("DELETE FROM page_index WHERE page_id = ?1", [id.as_str()])?;
+            tx.execute("DELETE FROM page_fts WHERE page_id = ?1", [id.as_str()])?;
+            tx.execute("DELETE FROM pages WHERE id = ?1", [id.as_str()])?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Remove a saved template. Built-ins cannot be removed.
@@ -284,11 +326,19 @@ impl Workspace {
         }
         let mut pages: Vec<TemplatePage> = Vec::new();
         for id in ids {
-            let page_id = super::parse_uuid(0, &id).map_err(Error::Database)?;
-            let loaded = self.load_page(page_id)?;
+            let snapshot_id = super::parse_uuid(0, &id).map_err(Error::Database)?;
+            let loaded = self.load_page(snapshot_id)?;
+            // The snapshot is a tree of its own. The root's real parent is
+            // outside it, so it becomes the template's first page; keeping it
+            // would make instantiation wait for a page that is not there.
+            let parent_id = if snapshot_id == page_id {
+                None
+            } else {
+                loaded.page.parent_id
+            };
             pages.push(TemplatePage {
                 id: loaded.page.id,
-                parent_id: loaded.page.parent_id,
+                parent_id,
                 title: loaded.page.title,
                 icon: loaded.page.icon,
                 position: loaded.page.position,
@@ -382,6 +432,79 @@ mod tests {
         );
         // Copies are independent pages.
         assert_ne!(copied_child.id, child.id);
+    }
+
+    #[test]
+    fn a_nested_page_is_saved_with_its_own_subtree_and_instantiated_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let outside = ws.create_page("Outside", None, None).unwrap();
+        let child = ws.create_page("Child", None, Some(outside.id)).unwrap();
+        let grandchild = ws.create_page("Grand", None, Some(child.id)).unwrap();
+        ws.append_update(grandchild.id, &update("deep body"))
+            .unwrap();
+
+        // The root's real parent is outside the snapshot; the copy must start
+        // inside the parent chosen at instantiation, not wait for `outside`.
+        let template = ws.save_page_as_template(child.id, "Subtree").unwrap();
+        assert_eq!(template.pages, 2);
+        let elsewhere = ws.create_page("Elsewhere", None, None).unwrap();
+        let copy = ws
+            .create_page_from_template(&template.id, Some(elsewhere.id))
+            .unwrap();
+        assert_eq!(copy.title, "Child");
+        assert_eq!(copy.parent_id, Some(elsewhere.id));
+
+        let pages = ws.list_pages().unwrap();
+        let copied_grand = pages
+            .iter()
+            .find(|page| page.parent_id == Some(copy.id) && page.title == "Grand")
+            .expect("the grandchild is copied");
+        assert_eq!(
+            text_of(&ws.load_page(copied_grand.id).unwrap().state),
+            "deep body"
+        );
+        // The original tree is untouched.
+        assert_eq!(
+            pages
+                .iter()
+                .find(|page| page.id == grandchild.id)
+                .and_then(|page| page.parent_id),
+            Some(child.id)
+        );
+    }
+
+    #[test]
+    fn a_broken_template_leaves_no_stray_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let parent = ws.create_page("Parent", None, None).unwrap();
+        let source = ws.create_page("Source", None, None).unwrap();
+        let template = ws.save_page_as_template(source.id, "Broken").unwrap();
+        // A row whose parent is missing from the snapshot cannot be placed.
+        ws.store()
+            .conn()
+            .execute(
+                "INSERT INTO page_template_pages
+                 (template_id, id, parent_id, title, icon, position, state)
+                 VALUES (?1, ?2, ?3, 'Orphan', NULL, 'VZ', ?4)",
+                params![
+                    template.id,
+                    Uuid::now_v7().to_string(),
+                    Uuid::now_v7().to_string(),
+                    Vec::<u8>::new()
+                ],
+            )
+            .unwrap();
+
+        let before = ws.list_pages().unwrap().len();
+        let error = ws
+            .create_page_from_template(&template.id, Some(parent.id))
+            .unwrap_err();
+        assert!(matches!(error, Error::InvalidInput(_)), "{error:?}");
+        let after = ws.list_pages().unwrap();
+        assert_eq!(after.len(), before, "no half-built copy stays behind");
+        assert!(after.iter().all(|page| page.title != "Orphan"));
     }
 
     #[test]
