@@ -20,6 +20,9 @@ const FRAGMENT: &str = "default";
 const PAGE_LINK: &str = "pageLink";
 const MAX_TAG_CHARS: usize = 40;
 pub const MAX_SEARCH_RESULTS: usize = 30;
+/// Stale pages one refresh call indexes. A large vault is caught up over
+/// several calls, each its own transaction, instead of one long write.
+pub const INDEX_BATCH: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SearchHit {
@@ -152,15 +155,28 @@ fn fts_query(input: &str) -> Option<String> {
 
 impl Workspace {
     /// Bring the index up to date with the pages. Cheap when nothing changed.
+    /// Runs one batch per transaction, so a search on a large vault lets the
+    /// database go between batches instead of writing everything at once.
     pub fn refresh_index(&mut self) -> Result<()> {
+        while self.refresh_index_batch()? == INDEX_BATCH {}
+        Ok(())
+    }
+
+    /// Index at most [`INDEX_BATCH`] stale pages in one transaction and return
+    /// how many were indexed (fewer than a full batch means the index is now
+    /// up to date).
+    pub fn refresh_index_batch(&mut self) -> Result<usize> {
         let stale: Vec<(String, String, i64)> = {
             let mut stmt = self.store.conn().prepare(
                 "SELECT p.id, p.title, p.updated_at FROM pages p
                  LEFT JOIN page_index i ON i.page_id = p.id
                  WHERE p.deleted_at IS NULL
-                   AND (i.page_id IS NULL OR i.indexed_at <> p.updated_at)",
+                   AND (i.page_id IS NULL OR i.indexed_at <> p.updated_at)
+                 LIMIT ?1",
             )?;
-            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let rows = stmt.query_map([INDEX_BATCH as i64], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?;
             rows.collect::<rusqlite::Result<_>>()?
         };
         let tx = self.store.conn_mut().transaction()?;
@@ -179,6 +195,7 @@ impl Workspace {
              (SELECT id FROM pages WHERE deleted_at IS NOT NULL)",
             [],
         )?;
+        let indexed = stale.len();
         for (id, title, updated_at) in stale {
             let page_id = parse_uuid(0, &id)?;
             let (base, updates) = read_doc_parts(&tx, page_id)?;
@@ -209,7 +226,7 @@ impl Workspace {
             )?;
         }
         tx.commit()?;
-        Ok(())
+        Ok(indexed)
     }
 
     /// Pages whose title or content contains every word of `query`, best first.
@@ -381,6 +398,33 @@ mod tests {
         assert!(ws.search("colorimeter").unwrap().is_empty());
         ws.restore_page(chem.id).unwrap();
         assert_eq!(ws.search("colorimeter").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn index_refreshes_in_batches_of_fifty() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        for n in 0..60 {
+            let page = ws.create_page(&format!("Page {n}"), None, None).unwrap();
+            ws.append_update(page.id, &page_update(&[("unique batch marker", None)]))
+                .unwrap();
+        }
+        let indexed = |ws: &Workspace| -> i64 {
+            ws.store()
+                .conn()
+                .query_row("SELECT COUNT(*) FROM page_index", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(indexed(&ws), 0);
+
+        // One call indexes one batch, not the whole vault.
+        assert_eq!(ws.refresh_index_batch().unwrap(), INDEX_BATCH);
+        assert_eq!(indexed(&ws), INDEX_BATCH as i64);
+
+        // The full refresh finishes the remaining batches, one at a time.
+        ws.refresh_index().unwrap();
+        assert_eq!(indexed(&ws), 60);
+        assert_eq!(ws.refresh_index_batch().unwrap(), 0);
     }
 
     #[test]
