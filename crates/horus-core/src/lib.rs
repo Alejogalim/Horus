@@ -7,6 +7,7 @@
 pub mod domain;
 pub mod door;
 mod error;
+pub mod projects;
 pub mod store;
 pub mod vault;
 

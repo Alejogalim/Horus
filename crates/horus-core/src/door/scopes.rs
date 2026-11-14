@@ -25,9 +25,21 @@ pub const LIFE_INBOX: &str = "life:inbox";
 pub const COLLECTIONS_READ: &str = "collections:read";
 /// Search by meaning. Arrives with the semantic search part.
 pub const SEMANTIC_READ: &str = "semantic:read";
+/// Read projects, their graph, notes, tags, links and tours — even while the
+/// vault is locked.
+pub const PROJECTS_READ: &str = "projects:read";
+/// Write notes, tags, links, tour steps and draft tours into a project.
+pub const PROJECTS_WRITE: &str = "projects:write";
 
 /// Every scope the door knows, for validating a pairing.
-pub const KNOWN_SCOPES: &[&str] = &[LIFE_READ, LIFE_INBOX, COLLECTIONS_READ, SEMANTIC_READ];
+pub const KNOWN_SCOPES: &[&str] = &[
+    LIFE_READ,
+    LIFE_INBOX,
+    COLLECTIONS_READ,
+    SEMANTIC_READ,
+    PROJECTS_READ,
+    PROJECTS_WRITE,
+];
 
 pub const MAX_TAG_CHARS: usize = 40;
 const MAX_SCOPES: usize = 64;

@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use ignore::{DirEntry, WalkBuilder};
 
-use super::projects::SKIPPED_DIRS;
+use crate::projects::SKIPPED_DIRS;
 
 /// A walk stops after this many entries (files and folders together).
 pub const MAX_WALK_ENTRIES: usize = 50_000;

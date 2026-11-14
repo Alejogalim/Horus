@@ -55,6 +55,12 @@ fn sha256(token: &str) -> [u8; HASH_LEN] {
     out
 }
 
+/// The token digest the vault and the Projects mirror both store. Shared so
+/// the two lookups can never drift apart.
+pub fn token_digest(token: &str) -> [u8; HASH_LEN] {
+    sha256(token)
+}
+
 fn random_token() -> String {
     let mut bytes = [0u8; TOKEN_BYTES];
     rand::fill(&mut bytes[..]);
@@ -127,6 +133,8 @@ pub fn create(
     if !scopes.allows_life()
         && !scopes.allows(super::scopes::COLLECTIONS_READ)
         && !scopes.allows(super::scopes::SEMANTIC_READ)
+        && !scopes.allows(super::scopes::PROJECTS_READ)
+        && !scopes.allows(super::scopes::PROJECTS_WRITE)
     {
         return Err(Error::InvalidInput(
             "the app needs at least one read scope".into(),

@@ -28,6 +28,10 @@ pub enum Error {
     /// it. The message says which limit was reached.
     #[error("{0}")]
     InboxFull(String),
+    /// A project is holding as much of one thing as it will take until the
+    /// owner cleans up. The message says which cap was reached.
+    #[error("{0}")]
+    ProjectFull(String),
     #[error("page {0} not found")]
     PageNotFound(Uuid),
     #[error("that is not a valid recovery key: check it for typos")]

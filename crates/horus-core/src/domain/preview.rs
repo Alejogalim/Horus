@@ -11,7 +11,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use serde::Serialize;
 
-use super::projects::SKIPPED_DIRS;
+use crate::projects::SKIPPED_DIRS;
 use crate::{Error, Result};
 
 /// How much of a text file the preview shows.
@@ -75,7 +75,7 @@ fn resolve_file(root: &Path, rel_path: &str) -> Result<PathBuf> {
         .filter(|path| path.starts_with(&root) && path.is_file())
         .ok_or_else(invalid)?;
     let rel = path.strip_prefix(&root).map_err(|_| invalid())?;
-    if !is_visible(rel) || super::projects::is_gitignored(&root, &path) {
+    if !is_visible(rel) || crate::projects::is_gitignored(&root, &path) {
         return Err(invalid());
     }
     Ok(path)

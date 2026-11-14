@@ -28,12 +28,12 @@ mod markdown;
 mod markdown_test;
 mod order;
 mod preview;
-mod projects;
 pub mod semantic;
 mod summary;
 mod tags;
 mod templates;
 mod transfer;
+pub use crate::projects::{FileEntry, ProjectSummary, MAX_DIR_ENTRIES};
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
 pub use collections::{
     apply as apply_view, collection_csv, guess_field_type, import_csv, matches as entry_matches,
@@ -55,7 +55,6 @@ pub use markdown::{
 pub use preview::{
     image_mime, read_image, read_text, TextPreview, MAX_IMAGE_BYTES, MAX_TEXT_BYTES,
 };
-pub use projects::{FileEntry, ProjectSummary, MAX_DIR_ENTRIES};
 pub use summary::{
     folder_modified_ms, folder_summary, FileInfo, FolderSummary, LanguageInfo, ReadmeExcerpt,
     MAX_WALK_ENTRIES,
@@ -285,9 +284,6 @@ impl Workspace {
         parent_id: Option<Uuid>,
     ) -> Result<PageSummary> {
         let title = clean_title(title)?;
-        if let Some(project_id) = project_id {
-            projects::ensure_project(self.store.conn(), project_id)?;
-        }
         if let Some(parent_id) = parent_id {
             ensure_page(self.store.conn(), parent_id)?;
         }

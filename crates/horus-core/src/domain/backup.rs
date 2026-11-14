@@ -88,6 +88,9 @@ impl Workspace {
             // A consistent copy of the live database, encrypted with the same key.
             self.store.conn().execute("VACUUM INTO ?1", [target])?;
             vault::copy_header(vault_dir, &partial.join(HEADER_FILE))?;
+            // Projects are plain data, but they belong in a backup just the
+            // same: a consistent copy of the live database.
+            crate::projects::backup_into(vault_dir, &partial)?;
             fs::File::open(partial.join(DATABASE_FILE))?.sync_all()?;
             fs::rename(&partial, root.join(&name))?;
             Ok(())
@@ -145,6 +148,14 @@ pub fn restore_backup(vault_dir: &Path, name: &str) -> Result<()> {
         return Err(e);
     }
 
+    // Projects are plain, so they can be staged before anything is moved.
+    let staged_projects = vault_dir.join("restore.partial.projects.db");
+    let backup_projects = source.join(crate::projects::DATABASE_FILE);
+    if backup_projects.is_file() {
+        fs::copy(&backup_projects, &staged_projects)?;
+        fs::File::open(&staged_projects)?.sync_all()?;
+    }
+
     let aside = backups_dir(vault_dir).join(format!("replaced-{}", now_ms()));
     fs::create_dir_all(&aside)?;
     // The header goes first: without it there is no vault to half-open.
@@ -153,6 +164,9 @@ pub fn restore_backup(vault_dir: &Path, name: &str) -> Result<()> {
         DATABASE_FILE.to_owned(),
         format!("{DATABASE_FILE}-wal"),
         format!("{DATABASE_FILE}-shm"),
+        crate::projects::DATABASE_FILE.to_owned(),
+        format!("{}-wal", crate::projects::DATABASE_FILE),
+        format!("{}-shm", crate::projects::DATABASE_FILE),
     ] {
         let current = vault_dir.join(&file);
         if current.exists() {
@@ -161,6 +175,12 @@ pub fn restore_backup(vault_dir: &Path, name: &str) -> Result<()> {
     }
     fs::rename(&staged_db, vault::database_path(vault_dir))?;
     fs::rename(&staged_header, vault::header_path(vault_dir))?;
+    if staged_projects.exists() {
+        fs::rename(
+            &staged_projects,
+            vault_dir.join(crate::projects::DATABASE_FILE),
+        )?;
+    }
     fs::File::open(vault_dir)?.sync_all()?;
     Ok(())
 }
@@ -254,6 +274,35 @@ mod tests {
         assert_eq!(kept.len(), BACKUPS_KEPT);
         assert_eq!(kept[0].name, *names.last().unwrap());
         assert!(!kept.iter().any(|b| b.name == names[0]));
+    }
+
+    #[test]
+    fn a_backup_carries_projects_db_and_restoring_brings_it_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let code = tempfile::tempdir().unwrap();
+        let ws = create(dir.path());
+        let mut projects = crate::projects::ProjectStore::open(dir.path()).unwrap();
+        let project = projects.add_project(code.path()).unwrap();
+        let backup = ws.backup(dir.path()).unwrap();
+        assert!(backups_dir(dir.path())
+            .join(&backup.name)
+            .join(crate::projects::DATABASE_FILE)
+            .is_file());
+
+        // Change the plain store after the backup.
+        projects
+            .add_note(project.id, "Written after the backup", None)
+            .unwrap();
+        assert_eq!(projects.notes(project.id).unwrap().len(), 1);
+        drop(projects);
+        drop(ws);
+
+        restore_backup(dir.path(), &backup.name).unwrap();
+        let projects = crate::projects::ProjectStore::open(dir.path()).unwrap();
+        assert_eq!(projects.list_projects().unwrap().len(), 1);
+        assert!(projects.notes(project.id).unwrap().is_empty());
+        // The vault itself still opens with its passphrase.
+        vault::unlock(dir.path(), &pass("correct horse battery")).unwrap();
     }
 
     #[test]
