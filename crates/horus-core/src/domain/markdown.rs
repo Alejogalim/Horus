@@ -340,6 +340,15 @@ fn render_plain(nodes: &[Node], options: &MarkdownOptions) -> String {
         match node {
             Node::Chunk { text, .. } => out.push_str(text),
             Node::Element { tag, children, .. } => {
+                if tag == "mathInline" || tag == "mathBlock" {
+                    // The LaTeX is the page's words, so search can find a
+                    // topic by the symbols it is written with.
+                    out.push_str(math_latex(node));
+                    if tag == "mathBlock" && !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    continue;
+                }
                 if tag == "pageLink" {
                     // A link stands for the page it names, unless the reader may
                     // not see that page: then its title stays out of the text.
@@ -376,8 +385,13 @@ fn render_plain(nodes: &[Node], options: &MarkdownOptions) -> String {
 fn is_inline(tag: &str) -> bool {
     matches!(
         tag,
-        "#text" | "#fragment" | "hardBreak" | "pageLink" | "image"
+        "#text" | "#fragment" | "hardBreak" | "pageLink" | "image" | "mathInline"
     )
+}
+
+/// The source of a math node, whichever kind it is.
+fn math_latex(node: &Node) -> &str {
+    node.attr("latex").and_then(Value::as_str).unwrap_or("")
 }
 
 // --- Rendering ---------------------------------------------------------
@@ -391,6 +405,7 @@ fn inline(nodes: &[Node], options: &MarkdownOptions) -> String {
                 "hardBreak" => out.push_str("\\\n"),
                 "pageLink" => out.push_str(&page_link(node, options)),
                 "image" => out.push_str(&image(node, options)),
+                "mathInline" => out.push_str(&format!("${}$", math_latex(node))),
                 _ => out.push_str(&inline(children, options)),
             },
         }
@@ -698,6 +713,7 @@ fn block(node: &Node, options: &MarkdownOptions) -> String {
             "horizontalRule" => "---".to_owned(),
             "table" => table(node, options),
             "image" => image(node, options),
+            "mathBlock" => format!("$$\n{}\n$$", math_latex(node)),
             "#text" | "#fragment" => blocks(children, "\n\n", options),
             _ => {
                 if children.is_empty() {
@@ -794,6 +810,16 @@ enum Block {
         src: String,
         name: String,
     },
+    DisplayMath {
+        latex: String,
+    },
+}
+
+/// A math run carved out before CommonMark parsing; `$...$` and `$$...$$`.
+#[derive(Debug, Clone, PartialEq)]
+enum Equation {
+    Inline(String),
+    Block(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -818,6 +844,9 @@ enum Inline {
     Picture {
         src: String,
         name: String,
+    },
+    Math {
+        latex: String,
     },
 }
 
@@ -856,25 +885,98 @@ const LINK_TAG: &str = "horus-page-link";
 /// same way and turned back into an image node.
 const IMAGE_TAG: &str = "horus-image-embed";
 
+/// `$...$` and `$$...$$` are not CommonMark either. They become placeholders
+/// the builder turns into math nodes, so the LaTeX never passes through the
+/// Markdown parser (which would eat backslashes and underscores).
+const MATH_TAG: &str = "horus-math";
+
 fn parse(markdown: &str, resolvers: Resolvers<'_>) -> Vec<Block> {
-    // `[[Page]]` and `![[picture]]` are not CommonMark, so they are carved out
-    // first: each becomes an inline HTML placeholder that the builder turns
-    // back into a page link or a picture. The placeholder holds the index into
-    // these lists.
+    // `$...$`, `$$...$$`, `[[Page]]` and `![[picture]]` are not CommonMark, so
+    // they are carved out first: each becomes an HTML placeholder that the
+    // builder turns back into a math node, page link or picture.
+    let (markdown, maths) = replace_math(markdown);
     let mut links: Vec<(String, Option<Uuid>)> = Vec::new();
     let mut embeds: Vec<String> = Vec::new();
-    let replaced = replace_links(markdown, resolvers.link, &mut links, &mut embeds);
+    let replaced = replace_links(&markdown, resolvers.link, &mut links, &mut embeds);
 
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_STRIKETHROUGH);
 
-    let mut builder = Builder::new(links, embeds, resolvers);
+    let mut builder = Builder::new(links, embeds, maths, resolvers);
     for event in Parser::new_ext(&replaced, options) {
         builder.event(event);
     }
     builder.finish()
+}
+
+/// Carve `$...$` and `$$...$$` out of the Markdown.
+///
+/// Inline math needs no space right inside its dollars, so prices such as
+/// `$5 and $10` do not turn into equations. A backslash before a dollar keeps
+/// it a dollar. Block math keeps its own line.
+fn replace_math(markdown: &str) -> (String, Vec<Equation>) {
+    let bytes = markdown.as_bytes();
+    let mut out = String::with_capacity(markdown.len());
+    let mut maths = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'\\' && bytes.get(at + 1) == Some(&b'$') {
+            out.push_str("\\$");
+            at += 2;
+            continue;
+        }
+        if bytes[at] != b'$' {
+            let ch = markdown[at..].chars().next().unwrap_or('\0');
+            out.push(ch);
+            at += ch.len_utf8();
+            continue;
+        }
+        // Block math: `$$ ... $$`, possibly over several lines.
+        if bytes.get(at + 1) == Some(&b'$') {
+            if let Some(end) = markdown[at + 2..].find("$$").map(|offset| at + 2 + offset) {
+                let latex = markdown[at + 2..end].trim().to_owned();
+                let index = maths.len();
+                maths.push(Equation::Block(latex));
+                if !out.ends_with('\n') && !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(&format!("<{MATH_TAG}-block-{index}>"));
+                out.push('\n');
+                at = end + 2;
+                continue;
+            }
+        }
+        if let Some((close, latex)) = inline_math(markdown, at) {
+            let index = maths.len();
+            maths.push(Equation::Inline(latex.to_owned()));
+            out.push_str(&format!("<{MATH_TAG}-inline-{index}>"));
+            at = close + 1;
+            continue;
+        }
+        out.push('$');
+        at += 1;
+    }
+    (out, maths)
+}
+
+/// The closing dollar of an inline equation starting at `open`, and its LaTeX.
+fn inline_math(markdown: &str, open: usize) -> Option<(usize, &str)> {
+    let rest = markdown.get(open + 1..)?;
+    let first = rest.chars().next()?;
+    if first.is_whitespace() || first == '$' {
+        return None;
+    }
+    let close = rest.find('$')?;
+    let before = rest[..close].chars().next_back()?;
+    if close == 0 || before.is_whitespace() || before == '$' {
+        return None;
+    }
+    if rest[..close].contains('\n') {
+        return None;
+    }
+    Some((open + 1 + close, &rest[..close]))
 }
 
 /// Swap `[[target]]` and `[[target|alias]]` for a placeholder tag, recording
@@ -979,6 +1081,8 @@ struct Builder<'a> {
     links: Vec<(String, Option<Uuid>)>,
     /// The picture each `![[embed]]` placeholder stands for.
     embeds: Vec<String>,
+    /// The LaTeX each math placeholder stands for.
+    maths: Vec<Equation>,
     /// Reads a picture this page refers to into the page.
     resolvers: Resolvers<'a>,
 }
@@ -987,6 +1091,7 @@ impl<'a> Builder<'a> {
     fn new(
         links: Vec<(String, Option<Uuid>)>,
         embeds: Vec<String>,
+        maths: Vec<Equation>,
         resolvers: Resolvers<'a>,
     ) -> Self {
         Builder {
@@ -1001,6 +1106,7 @@ impl<'a> Builder<'a> {
             pending_page_link: None,
             links,
             embeds,
+            maths,
             resolvers,
         }
     }
@@ -1349,6 +1455,23 @@ impl<'a> Builder<'a> {
                     .and_then(|rest| rest.strip_suffix('>'))
                     .unwrap_or("");
                 if let Some(index) = inner
+                    .strip_prefix(&format!("{MATH_TAG}-inline-"))
+                    .and_then(|digits| digits.parse::<usize>().ok())
+                {
+                    if let Some(Equation::Inline(latex)) = self.maths.get(index) {
+                        self.inlines.push(Inline::Math {
+                            latex: latex.clone(),
+                        });
+                    }
+                } else if let Some(index) = inner
+                    .strip_prefix(&format!("{MATH_TAG}-block-"))
+                    .and_then(|digits| digits.parse::<usize>().ok())
+                {
+                    if let Some(Equation::Block(latex)) = self.maths.get(index).cloned() {
+                        self.flush_inlines();
+                        self.push_block(Block::DisplayMath { latex });
+                    }
+                } else if let Some(index) = inner
                     .strip_prefix(LINK_TAG)
                     .and_then(|rest| rest.strip_prefix('-'))
                     .and_then(|digits| digits.parse::<usize>().ok())
@@ -1563,6 +1686,10 @@ fn write_block<P: XmlFragment>(parent: &P, txn: &mut yrs::TransactionMut, block:
             element.insert_attribute(txn, "src", src.clone());
             element.insert_attribute(txn, "name", name.clone());
         }
+        Block::DisplayMath { latex } => {
+            let element = parent.push_back(txn, XmlElementPrelim::empty("mathBlock"));
+            element.insert_attribute(txn, "latex", latex.clone());
+        }
     }
 }
 
@@ -1614,6 +1741,10 @@ fn write_inline(parent: &yrs::XmlElementRef, txn: &mut yrs::TransactionMut, cont
                 let element = parent.push_back(txn, XmlElementPrelim::empty("image"));
                 element.insert_attribute(txn, "src", src.clone());
                 element.insert_attribute(txn, "name", name.clone());
+            }
+            Inline::Math { latex } => {
+                let element = parent.push_back(txn, XmlElementPrelim::empty("mathInline"));
+                element.insert_attribute(txn, "latex", latex.clone());
             }
         }
     }

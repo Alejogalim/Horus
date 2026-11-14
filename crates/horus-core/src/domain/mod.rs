@@ -23,9 +23,12 @@ mod index;
 mod markdown;
 #[cfg(test)]
 mod markdown_test;
+mod order;
 mod preview;
 mod projects;
 mod summary;
+mod tags;
+mod templates;
 mod transfer;
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
 pub use git::{git_info, ChangedFile, Commit, GitInfo};
@@ -42,6 +45,8 @@ pub use summary::{
     folder_modified_ms, folder_summary, FileInfo, FolderSummary, LanguageInfo, ReadmeExcerpt,
     MAX_WALK_ENTRIES,
 };
+pub use tags::TagSummary;
+pub use templates::{TemplatePage, TemplateSummary, BUILTIN_TEMPLATES};
 pub use transfer::{
     checked_root, ExportSummary, ImportSummary, ASSETS_DIR, INDEX_FILE, MAX_IMPORT_PAGES,
 };
@@ -51,11 +56,13 @@ pub const COMPACT_AFTER_UPDATES: i64 = 200;
 /// Largest single Yjs update accepted from the webview.
 pub const MAX_UPDATE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TITLE_CHARS: usize = 200;
+/// Longest page icon accepted: an emoji (a few bytes) or `icon:<name>`.
+pub const MAX_ICON_CHARS: usize = 32;
 /// Trashed pages are removed for good after this long.
 pub const TRASH_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 const PAGE_COLUMNS: &str =
-    "id, title, created_at, updated_at, pinned, project_id, deleted_at, parent_id, private";
+    "id, title, created_at, updated_at, pinned, project_id, deleted_at, parent_id, private, icon, position";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PageSummary {
@@ -72,6 +79,10 @@ pub struct PageSummary {
     /// Whether this page itself carries the Private mark. Its subpages inherit
     /// it, which is worked out from the tree rather than stored per row.
     pub private: bool,
+    /// An emoji, or `icon:<name>` for one of the app's icons.
+    pub icon: Option<String>,
+    /// Fractional index among this page's siblings (see [`order`]).
+    pub position: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -226,15 +237,17 @@ impl Workspace {
             ensure_page(self.store.conn(), parent_id)?;
         }
         let id = Uuid::now_v7();
+        let position = last_position(self.store.conn(), parent_id)?;
         let (now, hlc) = self.clock.tick();
         self.store.conn().execute(
-            "INSERT INTO pages (id, title, project_id, parent_id, created_at, updated_at, hlc, device_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
+            "INSERT INTO pages (id, title, project_id, parent_id, position, created_at, updated_at, hlc, device_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
             params![
                 id.to_string(),
                 title,
                 project_id.map(|p| p.to_string()),
                 parent_id.map(|p| p.to_string()),
+                position,
                 now,
                 hlc,
                 self.device_id.to_string()
@@ -250,38 +263,109 @@ impl Workspace {
             deleted_at: None,
             parent_id,
             private: false,
+            icon: None,
+            position,
         })
     }
 
     /// Put a page inside another page, or at the top level (`None`). A page
-    /// cannot be moved inside itself or one of its own subpages.
+    /// cannot be moved inside itself or one of its own subpages. The page
+    /// becomes the last sibling in its new home.
     pub fn move_page(&mut self, page_id: Uuid, new_parent: Option<Uuid>) -> Result<()> {
         if let Some(parent) = new_parent {
             ensure_page(self.store.conn(), parent)?;
-            let inside_itself: bool = self.store.conn().query_row(
-                "WITH RECURSIVE up(id) AS (
-                     SELECT ?1 UNION SELECT p.parent_id FROM pages p JOIN up ON p.id = up.id
-                     WHERE p.parent_id IS NOT NULL)
-                 SELECT EXISTS (SELECT 1 FROM up WHERE id = ?2)",
-                params![parent.to_string(), page_id.to_string()],
-                |r| r.get(0),
-            )?;
-            if inside_itself {
-                return Err(Error::InvalidInput(
-                    "a page cannot be moved inside itself".into(),
-                ));
-            }
+            ensure_not_inside(self.store.conn(), page_id, parent)?;
         }
+        let position = last_position(self.store.conn(), new_parent)?;
         let (_, hlc) = self.clock.tick();
         let changed = self.store.conn().execute(
-            "UPDATE pages SET parent_id = ?2, hlc = ?3, device_id = ?4
+            "UPDATE pages SET parent_id = ?2, position = ?3, hlc = ?4, device_id = ?5
              WHERE id = ?1 AND deleted_at IS NULL",
             params![
                 page_id.to_string(),
                 new_parent.map(|p| p.to_string()),
+                position,
                 hlc,
                 self.device_id.to_string()
             ],
+        )?;
+        if changed == 0 {
+            return Err(Error::PageNotFound(page_id));
+        }
+        Ok(())
+    }
+
+    /// Move a page to a place a drag or a keyboard command chose: inside
+    /// `new_parent` and directly before `before_id`, or last when that is
+    /// `None`. Only the moved row changes, so the rest of the order is kept.
+    pub fn move_page_ordered(
+        &mut self,
+        page_id: Uuid,
+        new_parent: Option<Uuid>,
+        before_id: Option<Uuid>,
+    ) -> Result<()> {
+        if before_id == Some(page_id) {
+            return Err(Error::InvalidInput(
+                "a page cannot be placed before itself".into(),
+            ));
+        }
+        if let Some(parent) = new_parent {
+            ensure_page(self.store.conn(), parent)?;
+            ensure_not_inside(self.store.conn(), page_id, parent)?;
+        }
+        // The siblings in their current order, with the moved page taken out:
+        // it is re-inserted, not used as its own neighbour.
+        let siblings = sibling_positions(self.store.conn(), new_parent, Some(page_id))?;
+        let at = before_id
+            .map(|before| {
+                siblings
+                    .iter()
+                    .position(|(id, _)| *id == before)
+                    .ok_or(Error::InvalidInput(
+                        "that page is not a sibling of the new place".into(),
+                    ))
+            })
+            .transpose()?
+            .unwrap_or(siblings.len());
+        let before = at.checked_sub(1).and_then(|i| siblings.get(i));
+        let after = siblings.get(at);
+        let position = order::between(
+            before.map(|(_, position)| position.as_str()),
+            after.map(|(_, position)| position.as_str()),
+        )
+        .ok_or_else(|| Error::InvalidInput("there is no room left in that place".into()))?;
+
+        let (_, hlc) = self.clock.tick();
+        let changed = self.store.conn().execute(
+            "UPDATE pages SET parent_id = ?2, position = ?3, hlc = ?4, device_id = ?5
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![
+                page_id.to_string(),
+                new_parent.map(|p| p.to_string()),
+                position,
+                hlc,
+                self.device_id.to_string()
+            ],
+        )?;
+        if changed == 0 {
+            return Err(Error::PageNotFound(page_id));
+        }
+        Ok(())
+    }
+
+    /// Set a page's icon, or clear it with `None`.
+    pub fn set_page_icon(&mut self, page_id: Uuid, icon: Option<&str>) -> Result<()> {
+        let icon = icon.map(str::trim).filter(|value| !value.is_empty());
+        if let Some(icon) = icon {
+            if icon.chars().count() > MAX_ICON_CHARS || icon.chars().any(char::is_control) {
+                return Err(Error::InvalidInput("that is not a page icon".into()));
+            }
+        }
+        let (_, hlc) = self.clock.tick();
+        let changed = self.store.conn().execute(
+            "UPDATE pages SET icon = ?2, hlc = ?3, device_id = ?4
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![page_id.to_string(), icon, hlc, self.device_id.to_string()],
         )?;
         if changed == 0 {
             return Err(Error::PageNotFound(page_id));
@@ -336,7 +420,7 @@ impl Workspace {
 
     /// Live pages: pinned first, then oldest first (UUIDv7 order is creation order).
     pub fn list_pages(&self) -> Result<Vec<PageSummary>> {
-        self.query_pages("deleted_at IS NULL ORDER BY pinned DESC, id")
+        self.query_pages("deleted_at IS NULL ORDER BY pinned DESC, position, id")
     }
 
     /// Pages in the trash, most recently deleted first.
@@ -665,6 +749,8 @@ fn summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PageSummary> {
             .map(|p| parse_uuid(7, p))
             .transpose()?,
         private: r.get::<_, i64>(8)? != 0,
+        icon: r.get(9)?,
+        position: r.get(10)?,
     })
 }
 
@@ -679,6 +765,60 @@ fn ensure_page(conn: &Connection, page_id: Uuid) -> Result<()> {
     } else {
         Err(Error::PageNotFound(page_id))
     }
+}
+
+/// Refuse a move that would put a page inside its own subtree.
+fn ensure_not_inside(conn: &Connection, page_id: Uuid, parent: Uuid) -> Result<()> {
+    let inside_itself: bool = conn.query_row(
+        "WITH RECURSIVE up(id) AS (
+             SELECT ?1 UNION SELECT p.parent_id FROM pages p JOIN up ON p.id = up.id
+             WHERE p.parent_id IS NOT NULL)
+         SELECT EXISTS (SELECT 1 FROM up WHERE id = ?2)",
+        params![parent.to_string(), page_id.to_string()],
+        |r| r.get(0),
+    )?;
+    if inside_itself {
+        Err(Error::InvalidInput(
+            "a page cannot be moved inside itself".into(),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// The position a page gets when it is added last to `parent`.
+fn last_position(conn: &Connection, parent: Option<Uuid>) -> Result<String> {
+    let last: Option<String> = conn
+        .query_row(
+            "SELECT position FROM pages
+             WHERE deleted_at IS NULL AND parent_id IS ?1
+             ORDER BY position DESC, id DESC LIMIT 1",
+            [parent.map(|p| p.to_string())],
+            |r| r.get(0),
+        )
+        .optional()?;
+    order::between(last.as_deref(), None)
+        .ok_or_else(|| Error::InvalidInput("that place has no room left".into()))
+}
+
+/// The siblings of `parent` in display order, optionally without one page.
+fn sibling_positions(
+    conn: &Connection,
+    parent: Option<Uuid>,
+    exclude: Option<Uuid>,
+) -> Result<Vec<(Uuid, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, position FROM pages
+         WHERE deleted_at IS NULL AND parent_id IS ?1
+         ORDER BY position, id",
+    )?;
+    let rows = stmt.query_map([parent.map(|p| p.to_string())], |r| {
+        let id: String = r.get(0)?;
+        Ok((parse_uuid(0, &id)?, r.get(1)?))
+    })?;
+    let mut siblings = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    siblings.retain(|(id, _)| Some(*id) != exclude);
+    Ok(siblings)
 }
 
 type DocParts = (Option<Vec<u8>>, Vec<Vec<u8>>);
@@ -1128,6 +1268,122 @@ mod tests {
                 .collect::<Vec<_>>(),
             [chem.id]
         );
+    }
+
+    fn sibling_titles(ws: &Workspace, parent: Option<Uuid>) -> Vec<String> {
+        ws.list_pages()
+            .unwrap()
+            .into_iter()
+            .filter(|page| page.parent_id == parent)
+            .map(|page| page.title)
+            .collect()
+    }
+
+    #[test]
+    fn pages_keep_a_fractional_order_that_only_touches_one_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let a = ws.create_page("A", None, None).unwrap();
+        let b = ws.create_page("B", None, None).unwrap();
+        let c = ws.create_page("C", None, None).unwrap();
+        assert_eq!(sibling_titles(&ws, None), ["A", "B", "C"]);
+
+        // C to the front, then A between C and B.
+        ws.move_page_ordered(c.id, None, Some(a.id)).unwrap();
+        assert_eq!(sibling_titles(&ws, None), ["C", "A", "B"]);
+        ws.move_page_ordered(b.id, None, None).unwrap();
+        assert_eq!(sibling_titles(&ws, None), ["C", "A", "B"]);
+
+        // The positions stayed unique and only the moved row changed keys.
+        let positions: Vec<String> = ws
+            .list_pages()
+            .unwrap()
+            .into_iter()
+            .map(|page| page.position)
+            .collect();
+        let mut unique = positions.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), positions.len());
+
+        // A reorder survives a lock and unlock.
+        drop(ws);
+        let ws = open(dir.path());
+        assert_eq!(sibling_titles(&ws, None), ["C", "A", "B"]);
+    }
+
+    #[test]
+    fn drop_rules_refuse_a_subtree_and_place_before_a_sibling() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let school = ws.create_page("School", None, None).unwrap();
+        let chem = ws.create_page("Chemistry", None, Some(school.id)).unwrap();
+        let lab = ws.create_page("Lab", None, Some(chem.id)).unwrap();
+        let other = ws.create_page("Other", None, None).unwrap();
+
+        // No page may be dropped inside itself or one of its subpages.
+        for target in [school.id, chem.id, lab.id] {
+            assert!(matches!(
+                ws.move_page_ordered(school.id, Some(target), None),
+                Err(Error::InvalidInput(_))
+            ));
+        }
+        // A page cannot be placed before itself, nor before a stranger.
+        assert!(matches!(
+            ws.move_page_ordered(other.id, None, Some(other.id)),
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            ws.move_page_ordered(other.id, None, Some(chem.id)),
+            Err(Error::InvalidInput(_))
+        ));
+
+        // Dropping Lab above Chemistry moves it out of Chemistry's subtree.
+        ws.move_page_ordered(lab.id, Some(school.id), Some(chem.id))
+            .unwrap();
+        assert_eq!(sibling_titles(&ws, Some(school.id)), ["Lab", "Chemistry"]);
+        assert_eq!(sibling_titles(&ws, Some(chem.id)), Vec::<String>::new());
+
+        // Inside Other: it becomes the last child.
+        ws.move_page_ordered(lab.id, Some(other.id), None).unwrap();
+        assert_eq!(sibling_titles(&ws, Some(other.id)), ["Lab"]);
+    }
+
+    #[test]
+    fn a_page_icon_is_stored_and_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let page = ws.create_page("Icon", None, None).unwrap();
+        assert_eq!(page.icon, None);
+
+        ws.set_page_icon(page.id, Some("\u{1F4DA}")).unwrap();
+        assert_eq!(
+            ws.list_pages().unwrap()[0].icon.as_deref(),
+            Some("\u{1F4DA}")
+        );
+        ws.set_page_icon(page.id, Some("icon:life")).unwrap();
+        drop(ws);
+        let ws = open(dir.path());
+        assert_eq!(
+            ws.list_pages().unwrap()[0].icon.as_deref(),
+            Some("icon:life")
+        );
+
+        let mut ws = ws;
+        ws.set_page_icon(page.id, Some("   ")).unwrap();
+        assert_eq!(ws.list_pages().unwrap()[0].icon, None);
+        assert!(matches!(
+            ws.set_page_icon(page.id, Some(&"x".repeat(MAX_ICON_CHARS + 1))),
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            ws.set_page_icon(page.id, Some("bad\nicon")),
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            ws.set_page_icon(Uuid::now_v7(), Some("x")),
+            Err(Error::PageNotFound(_))
+        ));
     }
 
     #[test]

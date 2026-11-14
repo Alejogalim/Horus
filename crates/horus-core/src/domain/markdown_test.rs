@@ -278,6 +278,20 @@ fn page_title(fixture: &Fixture) -> &str {
     }
 }
 
+#[test]
+fn math_round_trips_and_keeps_prices_as_text() {
+    let body = "Inline $E = mc^2$ and more.\n\n$$\n\\frac{a}{b} = c\n$$";
+    let state = markdown_to_page(body, &|_| None).unwrap();
+    let again = markdown::page_to_markdown(&state, &MarkdownOptions::default()).unwrap();
+    assert_eq!(again, body);
+
+    // A dollar that does not wrap an equation stays a dollar.
+    let prices = markdown_to_page("It costs $5 and $10, or \\$20.", &|_| None).unwrap();
+    let text = page_plain_text(&prices, &MarkdownOptions::default()).unwrap();
+    assert!(text.contains("$5"), "{text:?}");
+    assert!(!text.contains("math"), "{text:?}");
+}
+
 /// The written document must be one the editor can open: every node named as
 /// the schema names it, every mark as the schema knows it.
 #[test]

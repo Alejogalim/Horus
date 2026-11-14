@@ -13,6 +13,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (2, include_str!("migrations/0002_organise.sql")),
     (3, include_str!("migrations/0003_index.sql")),
     (4, include_str!("migrations/0004_door.sql")),
+    (9, include_str!("migrations/0009_polish.sql")),
 ];
 
 /// One open, keyed connection. M0 uses a single connection; the writer
@@ -122,7 +123,7 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(v, MIGRATIONS.len() as u32);
+            assert_eq!(v, MIGRATIONS.last().expect("migrations exist").0);
             let fk: i64 = store
                 .conn()
                 .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
