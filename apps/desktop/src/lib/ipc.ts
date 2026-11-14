@@ -101,6 +101,8 @@ export interface SemanticStatus {
   modelBytes: number;
   downloaded: boolean;
   ready: boolean;
+  /** Bytes the model has on disk right now; rises while it downloads. */
+  diskBytes: number;
   totalPages: number;
   indexedPages: number;
   pendingPages: number;
@@ -269,6 +271,7 @@ function toSemanticStatus(dto: SemanticStatusDto): SemanticStatus {
     modelBytes: dto.model_bytes ?? 0,
     downloaded: dto.downloaded,
     ready: dto.ready,
+    diskBytes: dto.disk_bytes ?? 0,
     totalPages: dto.total_pages ?? 0,
     indexedPages: dto.indexed_pages ?? 0,
     pendingPages: dto.pending_pages ?? 0,

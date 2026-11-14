@@ -141,10 +141,7 @@ fn now_ms() -> i64 {
 
 /// The model folder sits beside the vault database, inside the data folder.
 fn model_dir_for(database_path: &Path) -> PathBuf {
-    database_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("models")
+    semantic::model_dir(database_path.parent().unwrap_or_else(|| Path::new(".")))
 }
 
 /// Ids of a live page and every live page inside it, including the page.

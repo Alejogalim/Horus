@@ -16,7 +16,7 @@ mod refresh;
 mod search;
 mod store;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(crate) use changes::record as record_change;
 pub use changes::{
@@ -58,12 +58,21 @@ pub struct SemanticStatus {
     pub downloaded: bool,
     /// Whether it is loaded in this session (semantic search can run now).
     pub ready: bool,
+    /// Bytes the model currently occupies on disk. Rises during a download,
+    /// which is what the settings screen shows as progress.
+    pub disk_bytes: u64,
     pub total_pages: usize,
     pub indexed_pages: usize,
     pub pending_pages: usize,
     pub chunks: usize,
     /// Bytes the vectors occupy inside the vault.
     pub vector_bytes: u64,
+}
+
+/// Where the model lives for a data folder. This is the one path a download
+/// needs, so it can run without the vault open or its lock held.
+pub fn model_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("models")
 }
 
 impl Workspace {
@@ -115,12 +124,13 @@ impl Workspace {
         });
         let counts = store::counts(self.store.conn(), &model)?;
         let indexed_pages = if matches { counts.indexed_pages } else { 0 };
+        let disk_bytes = model_folder_bytes(&self.model_dir);
         Ok(SemanticStatus {
             model,
             model_bytes: MODEL_BYTES,
-            downloaded: self.embedder.is_some()
-                || model_folder_bytes(&self.model_dir) >= MODEL_READY_BYTES,
+            downloaded: self.embedder.is_some() || disk_bytes >= MODEL_READY_BYTES,
             ready: self.embedder.is_some(),
+            disk_bytes,
             total_pages: counts.total_pages,
             indexed_pages,
             pending_pages: counts.total_pages.saturating_sub(indexed_pages),

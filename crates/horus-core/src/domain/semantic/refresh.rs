@@ -266,6 +266,7 @@ mod tests {
         assert_eq!(before.total_pages, 1);
         assert_eq!(before.indexed_pages, 0);
         assert_eq!(before.pending_pages, 1);
+        assert_eq!(before.disk_bytes, 0, "the fake model is not on disk");
 
         ws.refresh_embeddings_batch().unwrap();
         let after: SemanticStatus = ws.semantic_status().unwrap();

@@ -161,7 +161,8 @@ export const commands = {
 	semanticPrepare: () => __TAURI_INVOKE<SemanticStatusDto>("semantic_prepare"),
 	/**
 	 *  Fetch the model (a few hundred megabytes) and load it. Only the owner's
-	 *  explicit click may run this; the size is shown first.
+	 *  explicit click may run this; the size is shown first. The network work runs
+	 *  outside the vault lock, so the rest of Horus stays usable while it runs.
 	 */
 	semanticDownloadModel: () => __TAURI_INVOKE<SemanticStatusDto>("semantic_download_model"),
 	/**
@@ -558,6 +559,8 @@ export type SemanticStatusDto = {
 	downloaded: boolean,
 	/**  Whether it is loaded and semantic search can answer now. */
 	ready: boolean,
+	/**  Bytes the model has on disk right now. Rises while it downloads. */
+	disk_bytes: number | null,
 	total_pages: number | null,
 	indexed_pages: number | null,
 	pending_pages: number | null,

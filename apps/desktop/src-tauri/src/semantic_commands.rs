@@ -7,14 +7,17 @@
 
 use std::sync::Arc;
 
-use horus_core::domain::semantic::{SemanticHit, SemanticStatus, DEFAULT_SEMANTIC_RESULTS};
+use horus_core::domain::semantic::{
+    model_dir, model_folder_bytes, Embedder, FastEmbedder, SemanticHit, SemanticStatus,
+    DEFAULT_SEMANTIC_RESULTS, MODEL_READY_BYTES,
+};
 use horus_core::domain::Workspace;
 use serde::Serialize;
 use specta::Type;
 use tauri::State;
 
 use crate::commands::{AppState, PageDto};
-use crate::error::{ErrorCode, IpcError};
+use crate::error::IpcError;
 use crate::session::Session;
 
 type IpcResult<T> = Result<T, IpcError>;
@@ -28,6 +31,8 @@ pub struct SemanticStatusDto {
     pub downloaded: bool,
     /// Whether it is loaded and semantic search can answer now.
     pub ready: bool,
+    /// Bytes the model has on disk right now. Rises while it downloads.
+    pub disk_bytes: f64,
     pub total_pages: f64,
     pub indexed_pages: f64,
     pub pending_pages: f64,
@@ -43,6 +48,7 @@ impl From<SemanticStatus> for SemanticStatusDto {
             model_bytes: status.model_bytes as f64,
             downloaded: status.downloaded,
             ready: status.ready,
+            disk_bytes: status.disk_bytes as f64,
             total_pages: status.total_pages as f64,
             indexed_pages: status.indexed_pages as f64,
             pending_pages: status.pending_pages as f64,
@@ -92,6 +98,24 @@ async fn blocking<T: Send + 'static>(
     }
 }
 
+/// Do the slow work (a model download or load) with **no vault lock held**,
+/// then adopt the result under a brief lock. A 127 MB fetch must never stall a
+/// save, a door request or `vault_lock`.
+async fn load_off_lock<T, F>(state: &AppState, work: F) -> IpcResult<()>
+where
+    T: Embedder + 'static,
+    F: FnOnce(std::path::PathBuf) -> horus_core::Result<T> + Send + 'static,
+{
+    let dir = model_dir(state.data_dir());
+    let embedder = tauri::async_runtime::spawn_blocking(move || work(dir))
+        .await
+        .map_err(|_| IpcError::internal())??;
+    state.with_workspace(|ws| {
+        ws.set_embedder(Box::new(embedder));
+        Ok(())
+    })
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn semantic_status(state: State<'_, AppState>) -> IpcResult<SemanticStatusDto> {
@@ -104,24 +128,28 @@ pub async fn semantic_status(state: State<'_, AppState>) -> IpcResult<SemanticSt
 #[tauri::command]
 #[specta::specta]
 pub async fn semantic_prepare(state: State<'_, AppState>) -> IpcResult<SemanticStatusDto> {
-    let session = state.session_arc();
-    blocking(session, |ws| ws.prepare_embedder(false)).await?;
+    if !state.is_unlocked() {
+        return Err(IpcError::locked());
+    }
+    // Both the check and the load only need the folder, so neither touches the
+    // vault lock.
+    let dir = model_dir(state.data_dir());
+    if model_folder_bytes(&dir) >= MODEL_READY_BYTES {
+        load_off_lock(state.inner(), |dir| FastEmbedder::load(&dir)).await?;
+    }
     state.with_workspace(|ws| Ok(ws.semantic_status()?.into()))
 }
 
 /// Fetch the model (a few hundred megabytes) and load it. Only the owner's
-/// explicit click may run this; the size is shown first.
+/// explicit click may run this; the size is shown first. The network work runs
+/// outside the vault lock, so the rest of Horus stays usable while it runs.
 #[tauri::command]
 #[specta::specta]
 pub async fn semantic_download_model(state: State<'_, AppState>) -> IpcResult<SemanticStatusDto> {
-    let session = state.session_arc();
-    let loaded = blocking(session, |ws| ws.prepare_embedder(true)).await?;
-    if !loaded {
-        return Err(IpcError::new(
-            ErrorCode::Unavailable,
-            "the model could not be loaded",
-        ));
+    if !state.is_unlocked() {
+        return Err(IpcError::locked());
     }
+    load_off_lock(state.inner(), |dir| FastEmbedder::load(&dir)).await?;
     state.with_workspace(|ws| Ok(ws.semantic_status()?.into()))
 }
 
@@ -168,4 +196,75 @@ pub async fn semantic_search(
 pub async fn semantic_rebuild(state: State<'_, AppState>) -> IpcResult<SemanticStatusDto> {
     state.with_workspace(|ws| ws.clear_embeddings())?;
     state.with_workspace(|ws| Ok(ws.semantic_status()?.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horus_core::domain::semantic::FakeEmbedder;
+    use horus_core::vault::KdfParams;
+    use secrecy::SecretString;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc};
+    use std::time::{Duration, Instant};
+
+    fn unlocked_state(dir: &Path) -> AppState {
+        let state = AppState::new(dir.to_path_buf());
+        let workspace = Workspace::create_with_params(
+            dir,
+            &SecretString::from("correct horse battery".to_owned()),
+            KdfParams::OWASP_MIN,
+        )
+        .unwrap();
+        let (_, ticket) = state.session().begin().unwrap();
+        assert!(state.session().finish(ticket.unwrap(), Some(workspace)));
+        state
+    }
+
+    /// A model load or download runs on its own thread; the vault must stay
+    /// usable while it does. The 250 ms fake stands in for the network.
+    #[test]
+    fn loading_the_model_does_not_hold_the_vault_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(unlocked_state(dir.path()));
+        let started = Arc::new(AtomicBool::new(false));
+        let (finished, wait_for_finish) = mpsc::channel();
+        let worker = {
+            let state = state.clone();
+            let started = started.clone();
+            std::thread::spawn(move || {
+                let result = tauri::async_runtime::block_on(load_off_lock(&*state, move |_| {
+                    started.store(true, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(250));
+                    Ok(FakeEmbedder::new())
+                }));
+                finished.send(result.is_ok()).unwrap();
+            })
+        };
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !started.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            started.load(Ordering::SeqCst),
+            "the fake load never started"
+        );
+
+        // The vault lock is free while the slow work runs.
+        let began = Instant::now();
+        state.with_workspace(|_| Ok(())).unwrap();
+        let waited = began.elapsed();
+        assert!(
+            waited < Duration::from_millis(100),
+            "the vault lock was held for {waited:?}"
+        );
+
+        assert!(wait_for_finish
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap());
+        worker.join().unwrap();
+        assert!(state.with_workspace(|ws| Ok(ws.embedder_ready())).unwrap());
+    }
 }

@@ -75,6 +75,16 @@ export function VaultPanel({ onClose, onAutoLockChange, onSemanticReady }: Props
     );
   }, [onSemanticReady]);
 
+  // While the model downloads, its size on disk is the only honest progress:
+  // poll it, since the vault lock is free and status stays cheap.
+  useEffect(() => {
+    if (semanticBusy !== "download") return;
+    const timer = window.setInterval(() => {
+      ipc.semanticStatus().then(setSemantic, () => undefined);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [semanticBusy]);
+
   /** Embed the remaining stale pages, one batch per call. */
   const indexAll = async (status: SemanticStatus) => {
     setSemanticBusy("index");
@@ -321,29 +331,41 @@ export function VaultPanel({ onClose, onAutoLockChange, onSemanticReady }: Props
                   <span>{semantic.model}</span>
                   <span className="semantic-size">{sizeLabel(semantic.modelBytes)}</span>
                 </div>
-                {semantic.totalPages > 0 && (
+                {semanticBusy === "download" ? (
                   <>
                     <progress
                       className="semantic-progress"
-                      value={indexPercent(semantic.indexedPages, semantic.totalPages)}
+                      value={indexPercent(semantic.diskBytes, semantic.modelBytes)}
                       max={100}
-                      aria-label="Pages indexed for search by meaning"
+                      aria-label="Model download progress"
                     />
                     <p className="panel-text semantic-counts">
-                      {semantic.indexedPages} of {semantic.totalPages} pages · {semantic.chunks} chunks ·{" "}
-                      {sizeLabel(semantic.vectorBytes)} of vectors
+                      {sizeLabel(semantic.diskBytes)} of {sizeLabel(semantic.modelBytes)}
                     </p>
                   </>
+                ) : (
+                  semantic.totalPages > 0 && (
+                    <>
+                      <progress
+                        className="semantic-progress"
+                        value={indexPercent(semantic.indexedPages, semantic.totalPages)}
+                        max={100}
+                        aria-label="Pages indexed for search by meaning"
+                      />
+                      <p className="panel-text semantic-counts">
+                        {semantic.indexedPages} of {semantic.totalPages} pages · {semantic.chunks} chunks ·{" "}
+                        {sizeLabel(semantic.vectorBytes)} of vectors
+                      </p>
+                    </>
+                  )
                 )}
-                {!semantic.downloaded ? (
-                  <button
-                    className="btn btn-quiet"
-                    disabled={semanticBusy !== null}
-                    onClick={() => void downloadModel()}
-                  >
-                    {semanticBusy === "download"
-                      ? "Downloading…"
-                      : `Download model (${sizeLabel(semantic.modelBytes)})`}
+                {semanticBusy === "download" ? (
+                  <button className="btn btn-quiet" disabled>
+                    Downloading…
+                  </button>
+                ) : !semantic.downloaded ? (
+                  <button className="btn btn-quiet" onClick={() => void downloadModel()}>
+                    {`Download model (${sizeLabel(semantic.modelBytes)})`}
                   </button>
                 ) : !semantic.ready ? (
                   <button
