@@ -129,7 +129,7 @@ test("math keeps its source and is not escaped", () => {
     titles,
   );
   expect(md).toBe(
-    ["# Math", "", "Inline $E = mc^2$ and a lone $.", "", "$$", "\\frac{a}{b} = c", "$$", ""].join("\n"),
+    ["# Math", "", "Inline $E = mc^2$ and a lone \\$.", "", "$$", "\\frac{a}{b} = c", "$$", ""].join("\n"),
   );
 });
 

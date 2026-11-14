@@ -482,11 +482,12 @@ fn href_of(value: &Value) -> String {
     }
 }
 
-/// Escape what would otherwise turn into formatting.
+/// Escape what would otherwise turn into formatting. A lone `$` is escaped
+/// too, so it comes back as text instead of becoming an equation.
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
-        if matches!(ch, '\\' | '`' | '*' | '_' | '[' | ']') {
+        if matches!(ch, '\\' | '`' | '*' | '_' | '[' | ']' | '$') {
             out.push('\\');
         }
         out.push(ch);
@@ -962,21 +963,40 @@ fn replace_math(markdown: &str) -> (String, Vec<Equation>) {
 }
 
 /// The closing dollar of an inline equation starting at `open`, and its LaTeX.
+///
+/// An escaped `\$` is never the closing dollar, so `$5 and \$10` stays text
+/// instead of becoming an equation that runs across the escape.
 fn inline_math(markdown: &str, open: usize) -> Option<(usize, &str)> {
     let rest = markdown.get(open + 1..)?;
     let first = rest.chars().next()?;
     if first.is_whitespace() || first == '$' {
         return None;
     }
-    let close = rest.find('$')?;
-    let before = rest[..close].chars().next_back()?;
-    if close == 0 || before.is_whitespace() || before == '$' {
-        return None;
+    let mut escaped = false;
+    for (offset, ch) in rest.char_indices() {
+        if ch == '\n' {
+            return None;
+        }
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '$' {
+            if offset == 0 {
+                return None;
+            }
+            let before = rest[..offset].chars().next_back()?;
+            if before.is_whitespace() {
+                return None;
+            }
+            return Some((open + 1 + offset, &rest[..offset]));
+        }
     }
-    if rest[..close].contains('\n') {
-        return None;
-    }
-    Some((open + 1 + close, &rest[..close]))
+    None
 }
 
 /// Swap `[[target]]` and `[[target|alias]]` for a placeholder tag, recording

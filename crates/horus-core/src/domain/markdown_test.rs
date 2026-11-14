@@ -285,11 +285,20 @@ fn math_round_trips_and_keeps_prices_as_text() {
     let again = markdown::page_to_markdown(&state, &MarkdownOptions::default()).unwrap();
     assert_eq!(again, body);
 
-    // A dollar that does not wrap an equation stays a dollar.
+    // A dollar that does not wrap an equation stays a dollar, and is escaped
+    // on the way out so it cannot re-import as math.
     let prices = markdown_to_page("It costs $5 and $10, or \\$20.", &|_| None).unwrap();
     let text = page_plain_text(&prices, &MarkdownOptions::default()).unwrap();
     assert!(text.contains("$5"), "{text:?}");
     assert!(!text.contains("math"), "{text:?}");
+    let exported = markdown::page_to_markdown(&prices, &MarkdownOptions::default()).unwrap();
+    assert_eq!(exported, "It costs \\$5 and \\$10, or \\$20.");
+    // The escaped form is a stable round trip.
+    let again = markdown_to_page(&exported, &|_| None).unwrap();
+    assert_eq!(
+        markdown::page_to_markdown(&again, &MarkdownOptions::default()).unwrap(),
+        exported
+    );
 }
 
 /// The written document must be one the editor can open: every node named as

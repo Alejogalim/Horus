@@ -41,8 +41,9 @@ function inline(nodes: DocNode[] | undefined, titles: TitleLookup): string {
       if (marks.some((mark) => mark.type === "code")) {
         text = `\`${text}\``;
       } else {
-        // Escape what would otherwise turn into formatting.
-        text = text.replace(/([\\`*_[\]])/g, "\\$1");
+        // Escape what would otherwise turn into formatting, including a lone
+        // dollar that would otherwise re-import as an equation.
+        text = text.replace(/([\\`*_[\]$])/g, "\\$1");
         // Markers go inside the surrounding spaces, or Markdown ignores them.
         const [, lead = "", core = "", trail = ""] = /^(\s*)(.*?)(\s*)$/s.exec(text) ?? [];
         let wrapped = core;
