@@ -172,6 +172,18 @@ export const commands = {
 	templateCreate: (templateId: string, parentId: string | null) => __TAURI_INVOKE<PageDto_Serialize>("template_create", { templateId, parentId }),
 	/**  Remove a saved template. Built-ins stay. */
 	templateDelete: (templateId: string) => __TAURI_INVOKE<null>("template_delete", { templateId }),
+	/**
+	 *  Open today's Journal entry, creating it the first time. `date` is the
+	 *  local day as `YYYY-MM-DD`, so the note follows the device's calendar
+	 *  rather than UTC.
+	 */
+	dailyNote: (date: string) => __TAURI_INVOKE<PageDto_Serialize>("daily_note", { date }),
+	/**
+	 *  Save a quick capture as a note in the Inbox, with the origin
+	 *  "Quick capture". The Inbox's own limits apply; when it is full the core
+	 *  error says so and the box shows it.
+	 */
+	quickCapture: (text: string) => __TAURI_INVOKE<PageDto_Serialize>("quick_capture", { text }),
 	/**  The Inbox page and how many items wait in it. Creates the page on first use. */
 	inboxStatus: () => __TAURI_INVOKE<InboxStatusDto>("inbox_status"),
 	/**  Notes waiting in the Inbox, oldest first. */

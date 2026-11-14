@@ -111,7 +111,9 @@ export const BlockKeys = Extension.create({
     return {
       "Alt-ArrowUp": run((state) => moveBlock(state, -1)),
       "Alt-ArrowDown": run((state) => moveBlock(state, 1)),
-      "Mod-d": run(duplicateBlock),
+      // Ctrl+D belongs to the daily note; duplicating a block keeps a shifted
+      // variant so both remain reachable.
+      "Mod-Shift-d": run(duplicateBlock),
     };
   },
 });

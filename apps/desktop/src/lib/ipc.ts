@@ -594,6 +594,12 @@ export const ipc = {
   /** Sets a page's emoji or `icon:<name>`, or clears it with null. */
   pageSetIcon: (pageId: string, icon: string | null): Promise<void> =>
     call(commands.pageSetIcon(pageId, icon)).then(done),
+  /** Today's Journal entry, created the first time. `date` is `YYYY-MM-DD`. */
+  dailyNote: async (date: string): Promise<Page> =>
+    toPage(await call(commands.dailyNote(date))),
+  /** A note into the Inbox with the origin "Quick capture". */
+  quickCapture: async (text: string): Promise<Page> =>
+    toPage(await call(commands.quickCapture(text))),
   /** Every tag in the vault, with its page count. */
   tagList: (): Promise<TagSummary[]> => call(commands.tagList()),
   /** The pages that carry one tag. */

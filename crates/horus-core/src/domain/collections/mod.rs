@@ -30,7 +30,7 @@ pub use schema::{
     parse_field_type, Choice, Collection, CollectionField, CollectionView, FieldOptions, FieldType,
     ViewOptions,
 };
-pub use values::{validate_value, MAX_TEXT_CHARS};
+pub use values::{valid_date, validate_value, MAX_TEXT_CHARS};
 pub use views::{
     apply, matches, Filter, FilterCondition, FilterMatch, SortDirection, SortKey, ViewKind,
 };

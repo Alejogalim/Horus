@@ -19,6 +19,7 @@ use crate::{Error, Result};
 
 mod backup;
 mod collections;
+mod daily;
 mod git;
 mod inbox;
 mod index;

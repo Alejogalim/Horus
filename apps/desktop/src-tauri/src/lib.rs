@@ -75,6 +75,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         polish_commands::template_save,
         polish_commands::template_create,
         polish_commands::template_delete,
+        polish_commands::daily_note,
+        polish_commands::quick_capture,
         inbox_commands::inbox_status,
         inbox_commands::inbox_list,
         inbox_commands::inbox_keep,

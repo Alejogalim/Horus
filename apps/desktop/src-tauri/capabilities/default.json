@@ -65,6 +65,8 @@
     "allow-template-save",
     "allow-template-create",
     "allow-template-delete",
+    "allow-daily-note",
+    "allow-quick-capture",
     "allow-inbox-status",
     "allow-inbox-list",
     "allow-inbox-keep",

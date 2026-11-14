@@ -4,6 +4,8 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
     rows: [
       ["Ctrl K", "Find a page, search inside pages, run a command"],
       ["Ctrl N", "New page"],
+      ["Ctrl D", "Today's Journal entry"],
+      ["Ctrl Shift Space", "Quick capture into the Inbox"],
       ["Ctrl 1", "Life"],
       ["Ctrl 2", "Projects"],
       ["Ctrl \\", "Show or hide the side panel"],
@@ -26,7 +28,7 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
       ["Ctrl Shift H", "Highlight"],
       ["Alt ↑", "Move the block up"],
       ["Alt ↓", "Move the block down"],
-      ["Ctrl D", "Duplicate the block"],
+      ["Ctrl Shift D", "Duplicate the block"],
       ["Tab", "Indent a list item"],
       ["Ctrl Z", "Undo"],
     ],

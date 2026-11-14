@@ -6,6 +6,7 @@ import { ShortcutSheet } from "../components/ShortcutSheet";
 import { CollectionsScreen } from "../features/collections/CollectionsScreen";
 import { IconPicker } from "../features/life/IconPicker";
 import { LifeScreen } from "../features/life/LifeScreen";
+import { QuickCapture } from "../features/life/QuickCapture";
 import { TemplatesPanel } from "../features/life/TemplatesPanel";
 import { TransferPanel } from "../features/life/TransferPanel";
 import { ProjectsScreen } from "../features/projects/ProjectsScreen";
@@ -72,6 +73,13 @@ function sortPages(pages: Page[]): Page[] {
 
 const TOAST_MS = 6000;
 
+/** The device's own calendar day, not UTC's. */
+function todayIso(): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
 export function Shell() {
   const [section, setSection] = useState<Section>("life");
   const [pages, setPages] = useState<Page[]>([]);
@@ -82,7 +90,7 @@ export function Shell() {
   const [theme, setThemeState] = useState<Theme>(currentTheme);
   const [locking, setLocking] = useState(false);
   const [overlay, setOverlay] = useState<
-    "palette" | "shortcuts" | "vault" | "apps" | "transfer" | "close-blocked" | "templates" | null
+    "palette" | "shortcuts" | "vault" | "apps" | "transfer" | "close-blocked" | "templates" | "capture" | null
   >(null);
   /** The parent a page made from a template goes inside (null is top level). */
   const [templateParent, setTemplateParent] = useState<string | null>(null);
@@ -249,6 +257,17 @@ export function Shell() {
     setOverlay("templates");
   }, []);
 
+  /** Ctrl+D: today's Journal entry, created on the first press of the day. */
+  const openDailyNote = useCallback(async () => {
+    try {
+      const page = await ipc.dailyNote(todayIso());
+      await reloadPages();
+      openPage(page.id);
+    } catch {
+      report("Today's Journal entry couldn't be opened.");
+    }
+  }, [openPage, reloadPages, report]);
+
   // Page links inside the editor read titles from here and ask to open pages.
   useEffect(() => setPageTitles(pages), [pages]);
   useEffect(() => {
@@ -414,6 +433,7 @@ export function Shell() {
         k: () => setOverlay((current) => (current === "palette" ? null : "palette")),
         "/": () => setOverlay((current) => (current === "shortcuts" ? null : "shortcuts")),
         n: () => void newPage(),
+        d: () => void openDailyNote(),
         "\\": toggleSidebar,
         "1": () => setSection("life"),
         "2": () => setSection("projects"),
@@ -422,6 +442,7 @@ export function Shell() {
       const shifted: Record<string, () => void> = {
         l: () => void lock(),
         e: () => window.dispatchEvent(new Event(EXPORT_PAGE)),
+        " ": () => setOverlay("capture"),
       };
       const action = event.shiftKey ? shifted[key] : actions[key];
       if (!action) return;
@@ -430,7 +451,7 @@ export function Shell() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [iconPage, lock, moving, newPage, overlay, toggleSidebar]);
+  }, [iconPage, lock, moving, newPage, openDailyNote, overlay, toggleSidebar]);
 
   // Every overlay is a dialog. While one is open, Tab stays inside the topmost
   // one, and closing it puts focus back on whatever opened it.
@@ -493,6 +514,20 @@ export function Shell() {
     const centre = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
     const actions: PaletteItem[] = [
       { id: "new", group: "Actions", label: "New page", keys: "Ctrl N", run: () => void newPage() },
+      {
+        id: "daily-note",
+        group: "Actions",
+        label: "Today's Journal entry",
+        keys: "Ctrl D",
+        run: () => void openDailyNote(),
+      },
+      {
+        id: "quick-capture",
+        group: "Actions",
+        label: "Quick capture into the Inbox",
+        keys: "Ctrl Shift Space",
+        run: () => setOverlay("capture"),
+      },
       { id: "life", group: "Actions", label: "Go to Life", keys: "Ctrl 1", run: () => setSection("life") },
       {
         id: "projects",
@@ -639,6 +674,7 @@ export function Shell() {
     lock,
     movePageOrdered,
     newPage,
+    openDailyNote,
     openPage,
     openTemplates,
     pages,
@@ -840,6 +876,9 @@ export function Shell() {
           onReport={report}
           onImported={openPage}
         />
+      )}
+      {overlay === "capture" && (
+        <QuickCapture onClose={() => setOverlay(null)} onSaved={() => void reloadPages()} />
       )}
       {overlay === "templates" && (
         <TemplatesPanel
