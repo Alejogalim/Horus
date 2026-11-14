@@ -36,6 +36,7 @@ pub mod log;
 pub mod ratelimit;
 pub mod registry;
 pub mod scopes;
+pub mod semantic;
 pub mod service;
 pub mod visibility;
 pub mod wire;

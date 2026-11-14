@@ -51,6 +51,12 @@ const COMMANDS: &[&str] = &[
     "door_revoke_app",
     "door_app_log",
     "door_status",
+    "semantic_status",
+    "semantic_prepare",
+    "semantic_download_model",
+    "semantic_refresh_batch",
+    "semantic_search",
+    "semantic_rebuild",
 ];
 
 fn main() {

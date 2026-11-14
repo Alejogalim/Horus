@@ -58,12 +58,16 @@ function sortPages(pages: Page[]): Page[] {
 }
 
 const TOAST_MS = 6000;
+/** How often to look for newly edited pages while the vault is open. */
+const SEMANTIC_POLL_MS = 30_000;
 
 export function Shell() {
   const [section, setSection] = useState<Section>("life");
   const [pages, setPages] = useState<Page[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loaded, setLoaded] = useState(false);
+  /** True once the local embedding model is loaded, so "by meaning" can run. */
+  const [semanticReady, setSemanticReady] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [theme, setThemeState] = useState<Theme>(currentTheme);
@@ -80,6 +84,8 @@ export function Shell() {
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
 
   const report = useCallback((message: string) => setToast({ message, id: Date.now() }), []);
+  /** Stable so the vault panel does not re-read the model status every render. */
+  const markSemanticReady = useCallback(() => setSemanticReady(true), []);
 
   useEffect(() => {
     if (!toast) return;
@@ -100,6 +106,42 @@ export function Shell() {
       .catch(() => report("Your vault's contents couldn't be loaded. Lock it and unlock it again."))
       .finally(() => setLoaded(true));
   }, [report]);
+
+  // Semantic search is optional: load a model that is already on disk (never
+  // download here) and catch the index up in the background, one batch per
+  // call so the vault lock is released in between.
+  useEffect(() => {
+    let cancelled = false;
+    const catchUp = async () => {
+      while (!cancelled) {
+        try {
+          let status = await ipc.semanticStatus();
+          if (cancelled) return;
+          if (status.downloaded && !status.ready) status = await ipc.semanticPrepare();
+          if (cancelled) return;
+          setSemanticReady(status.ready);
+          while (status.ready && status.pendingPages > 0) {
+            const batch = await ipc.semanticRefreshBatch();
+            if (cancelled) return;
+            status = batch.status;
+            setSemanticReady(status.ready);
+            if (batch.indexed === 0) break;
+            await new Promise((resolve) => window.setTimeout(resolve, 30));
+          }
+        } catch {
+          // No model, or the vault locked while we worked: semantic search is
+          // simply off, and everything else in Horus keeps working.
+        }
+        // Edits during the session become searchable within this window,
+        // without holding the vault lock between batches.
+        await new Promise((resolve) => window.setTimeout(resolve, SEMANTIC_POLL_MS));
+      }
+    };
+    void catchUp();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const openPage = useCallback((pageId: string) => {
     setSection("life");
@@ -649,6 +691,7 @@ export function Shell() {
           items={paletteItems}
           onClose={() => setOverlay(null)}
           search={ipc.search}
+          semanticSearch={semanticReady ? ipc.semanticSearch : undefined}
           onOpenPage={openPage}
         />
       )}
@@ -669,7 +712,13 @@ export function Shell() {
           onImported={openPage}
         />
       )}
-      {overlay === "vault" && <VaultPanel onClose={() => setOverlay(null)} onAutoLockChange={setLockAfter} />}
+      {overlay === "vault" && (
+        <VaultPanel
+          onClose={() => setOverlay(null)}
+          onAutoLockChange={setLockAfter}
+          onSemanticReady={markSemanticReady}
+        />
+      )}
       {overlay === "apps" && (
         <ConnectedAppsPanel
           onClose={() => setOverlay(null)}

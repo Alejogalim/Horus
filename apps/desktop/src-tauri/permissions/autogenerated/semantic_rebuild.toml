@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-semantic-rebuild"
+description = "Enables the semantic_rebuild command without any pre-configured scope."
+commands.allow = ["semantic_rebuild"]
+
+[[permission]]
+identifier = "deny-semantic-rebuild"
+description = "Denies the semantic_rebuild command without any pre-configured scope."
+commands.deny = ["semantic_rebuild"]

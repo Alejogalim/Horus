@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-semantic-prepare"
+description = "Enables the semantic_prepare command without any pre-configured scope."
+commands.allow = ["semantic_prepare"]
+
+[[permission]]
+identifier = "deny-semantic-prepare"
+description = "Denies the semantic_prepare command without any pre-configured scope."
+commands.deny = ["semantic_prepare"]

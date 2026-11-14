@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-semantic-refresh-batch"
+description = "Enables the semantic_refresh_batch command without any pre-configured scope."
+commands.allow = ["semantic_refresh_batch"]
+
+[[permission]]
+identifier = "deny-semantic-refresh-batch"
+description = "Denies the semantic_refresh_batch command without any pre-configured scope."
+commands.deny = ["semantic_refresh_batch"]

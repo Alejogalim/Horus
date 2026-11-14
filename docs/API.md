@@ -130,7 +130,7 @@ add their own scope; the model does not change.
 | `life:read` | Search pages, read their text (as Markdown), walk the tree, read links and tags. |
 | `life:inbox` | Add notes to the Inbox. Arrives with the Inbox. |
 | `collections:read` | Read collections and their entries. Arrives with collections. |
-| `semantic:read` | Search by meaning. Arrives with semantic search. |
+| `semantic:read` | Search by meaning, using the local embedding model. |
 
 **Resource filters**, per app:
 
@@ -234,6 +234,72 @@ A trashed page, a purged page and an id that never existed all answer
 
 `GET /v1/pages/{id}`.
 
+### `semantic_search`
+
+Find pages by what they mean, not only by the words they contain. Horus embeds
+the query with a small model that runs on this computer — no text leaves the
+machine — and returns the closest pages, each with its best matching chunk.
+
+```json
+{"query": "how concentration changes the rate of reaction", "limit": 10}
+```
+
+```json
+[
+  {"id": "0192…", "title": "Chemistry IA",
+   "snippet": "The iodine clock was used to time the reaction at each concentration…",
+   "score": 0.72}
+]
+```
+
+`limit` is optional and capped at 30. The score is cosine similarity, best
+first. Results pass through the same Private and scope filters as every other
+tool, **before** the limit is applied, so an app never gets fewer results while
+more pages it may see exist. A Private page's chunk is never used as a snippet.
+
+The model is optional: the owner downloads it explicitly in **Vault → Search by
+meaning** (the size is shown first), and it is never fetched by a door request.
+If it has not been downloaded, this tool answers `internal` with the readable
+message `search by meaning is not available in Horus: …`; everything else keeps
+working.
+
+`GET /v1/semantic_search?q=how+concentration+changes+the+rate`.
+
+### `changes_since`
+
+What happened to pages since a cursor, so a reader can sync cheaply: call this,
+then `get_page` for the changed ids it wants. No content, no titles — an id, a
+kind and a time.
+
+```json
+{"since": "v1:42", "limit": 100}
+```
+
+```json
+{
+  "changes": [
+    {"id": "0192…", "kind": "updated", "at": 1731580000000},
+    {"id": "0193…", "kind": "removed", "at": 1731580010000}
+  ],
+  "next_cursor": "v1:57",
+  "has_more": false
+}
+```
+
+One entry per page; the page's latest change in the window wins. Kinds are
+`created`, `updated` and `removed`. `removed` means the app may no longer see the
+page — it was trashed, deleted, or made Private (a subpage under a newly Private
+parent counts). A page that is hidden now and was only created or updated while
+hidden is left out entirely, so the feed never discloses that a Private page
+exists. Omit `since` for the first call. The cursor is opaque: store
+`next_cursor` and pass it back; treat it as a string, not a number.
+
+`GET /v1/changes?since=v1:42`.
+
+`changes_since` needs `life:read`; `semantic_search` needs `semantic:read`. A page
+that leaves an app's tag or subtree filter is simply not reported; the app may
+keep a stale id, and `get_page` on it answers `not_found`.
+
 ## HTTP routes
 
 Everything is under `/v1`. `Authorization: Bearer <token>` on every request
@@ -248,6 +314,8 @@ except `GET /v1/health` and `GET /v1/tools`, which carry no vault data.
 | `GET` | `/v1/pages?parent=` | `list_pages` |
 | `GET` | `/v1/pages/{id}/links` | `page_links` |
 | `GET` | `/v1/pages/{id}` | `get_page` |
+| `GET` | `/v1/semantic_search?q=` | `semantic_search` |
+| `GET` | `/v1/changes?since=` | `changes_since` |
 
 Example:
 

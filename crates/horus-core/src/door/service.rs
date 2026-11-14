@@ -213,19 +213,17 @@ mod tests {
     #[test]
     fn a_locked_vault_refuses_every_request_including_the_tool_list() {
         let backend = TestBackend::locked();
-        let error = handle(
-            &backend,
-            "horus_anything",
-            "search",
-            json!({ "query": "x" }),
-        )
-        .unwrap_err();
-        assert_eq!(error.code, super::super::DoorErrorCode::Locked);
-        assert!(
-            error.message.contains("Horus is locked"),
-            "{}",
-            error.message
-        );
+        // The lock is checked before the tool is even looked up, so every tool
+        // — including the semantic ones — answers the same way.
+        for tool in ["search", "semantic_search", "changes_since"] {
+            let error = handle(&backend, "horus_anything", tool, json!({})).unwrap_err();
+            assert_eq!(error.code, super::super::DoorErrorCode::Locked);
+            assert!(
+                error.message.contains("Horus is locked"),
+                "{}",
+                error.message
+            );
+        }
 
         let error = tools_list(&backend, "horus_anything").unwrap_err();
         assert_eq!(error.code, super::super::DoorErrorCode::Locked);

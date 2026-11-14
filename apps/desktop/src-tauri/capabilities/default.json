@@ -54,6 +54,12 @@
     "allow-door-update-app",
     "allow-door-revoke-app",
     "allow-door-app-log",
-    "allow-door-status"
+    "allow-door-status",
+    "allow-semantic-status",
+    "allow-semantic-prepare",
+    "allow-semantic-download-model",
+    "allow-semantic-refresh-batch",
+    "allow-semantic-search",
+    "allow-semantic-rebuild"
   ]
 }
