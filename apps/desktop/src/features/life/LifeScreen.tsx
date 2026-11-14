@@ -1,24 +1,15 @@
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useLayoutEffect, useRef, useState } from "react";
 import type { Workspace } from "../../app/Shell";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
 import { ipc, type Page } from "../../lib/ipc";
 import { treeRows } from "../../lib/pageTree";
-import type { SaveState } from "./PageEditor";
 // The editor (Tiptap, ProseMirror, Yjs) is the heaviest part; load it on demand.
 const PageEditor = lazy(() => import("./PageEditor").then((m) => ({ default: m.PageEditor })));
 
 const SHORT_DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TRASH_DAYS = 30;
-
-const SAVE_LABEL: Record<SaveState, string> = {
-  idle: "",
-  pending: "saving",
-  saving: "saving",
-  saved: "saved",
-  error: "not saved",
-};
 
 function EditorSkeleton() {
   return (
@@ -35,18 +26,10 @@ function daysLeft(page: Page): string {
   return left <= 1 ? "last day" : `${left} days left`;
 }
 
-export function LifeScreen({ workspace }: { workspace: Workspace }) {
+export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: Workspace }) {
   const { pages, projects, loaded, selected, sidebarOpen } = workspace;
-  const [saveState, setSaveState] = useState<SaveState>("idle");
   /** The trash, while its view is open. */
   const [trash, setTrash] = useState<Page[] | null>(null);
-
-  // A different page starts with a clean save indicator.
-  const [shown, setShown] = useState(selected);
-  if (shown !== selected) {
-    setShown(selected);
-    setSaveState("idle");
-  }
 
   const openTrash = async () => {
     try {
@@ -99,6 +82,7 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
       return next;
     });
   const order = rows.map((row) => row.page.id).join();
+  const trashOpen = trash !== null;
   useLayoutEffect(() => {
     const pill = pillRef.current;
     const row = listRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
@@ -123,7 +107,9 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
       pill.style.transition = "";
       pillPlaced.current = true;
     }
-  }, [selected, order, trash]);
+    // Only a change of selection, of row order, or of the list itself (leaving
+    // the trash) moves the marker; a re-render for anything else leaves it be.
+  }, [selected, order, trashOpen]);
 
   const page = pages.find((candidate) => candidate.id === selected) ?? null;
   const projectName = (id: string | null) => projects.find((project) => project.id === id)?.name;
@@ -214,22 +200,28 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
                         )}
                       </button>
                       <span className="row-actions">
-                        <button
-                          className="row-btn"
-                          title="New page inside this one"
-                          onClick={() => void workspace.newPage(null, item.id)}
-                        >
-                          <Icon name="plus" />
-                          <span className="sr-only">New page inside {item.title || "Untitled"}</span>
-                        </button>
-                        <button
-                          className="row-btn"
-                          title="Move inside another page"
-                          onClick={() => workspace.chooseParent(item.id)}
-                        >
-                          <Icon name="move" />
-                          <span className="sr-only">Move {item.title || "Untitled"}</span>
-                        </button>
+                        {/* The two rarer actions ride with the selection, so a
+                            narrow row shows only pin and trash on hover. */}
+                        {item.id === selected && (
+                          <>
+                            <button
+                              className="row-btn"
+                              title="New page inside this one"
+                              onClick={() => void workspace.newPage(null, item.id)}
+                            >
+                              <Icon name="plus" />
+                              <span className="sr-only">New page inside {item.title || "Untitled"}</span>
+                            </button>
+                            <button
+                              className="row-btn"
+                              title="Move inside another page"
+                              onClick={() => workspace.chooseParent(item.id)}
+                            >
+                              <Icon name="move" />
+                              <span className="sr-only">Move {item.title || "Untitled"}</span>
+                            </button>
+                          </>
+                        )}
                         <button
                           className="row-btn"
                           aria-pressed={item.pinned}
@@ -295,16 +287,12 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
               </>
             )}
           </p>
-          <p className="save" data-state={saveState} role="status">
-            {saveState !== "idle" && <span className="save-dot" />}
-            {SAVE_LABEL[saveState]}
-          </p>
         </header>
 
         <div className="stage-scroll">
           {page ? (
             <Suspense fallback={<EditorSkeleton />}>
-              <PageEditor key={page.id} page={page} onSaveState={setSaveState} onRename={workspace.renamePage}
+              <PageEditor key={page.id} page={page} onRename={workspace.renamePage}
                 onReport={workspace.report}
                 pageCount={pages.length}
               />
@@ -342,4 +330,4 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
       </main>
     </>
   );
-}
+});

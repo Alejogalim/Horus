@@ -25,7 +25,8 @@ function inline(nodes: DocNode[] | undefined, titles: TitleLookup): string {
   let out = "";
   for (const node of nodes ?? []) {
     if (node.type === "hardBreak") {
-      out += "  \n";
+      // A backslash break, so no exported line ends in a space.
+      out += "\\\n";
     } else if (node.type === "pageLink") {
       const id = String(node.attrs?.pageId ?? "");
       out += `[[${titles(id) ?? String(node.attrs?.label ?? "Untitled")}]]`;
@@ -139,5 +140,7 @@ function blocks(nodes: DocNode[] | undefined, titles: TitleLookup, separator = "
 /** The whole page: its title as a top heading, then its content. */
 export function toMarkdown(title: string, doc: DocNode, titles: TitleLookup): string {
   const body = blocks(doc.content, titles);
-  return `# ${title || "Untitled"}\n${body ? `\n${body}\n` : ""}`;
+  const page = `# ${title || "Untitled"}\n${body ? `\n${body}\n` : ""}`;
+  // No line ends in a space: a hard break is a backslash, not two spaces.
+  return page.replace(/[ \t]+$/gm, "");
 }

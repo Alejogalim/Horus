@@ -1,4 +1,13 @@
-import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 import * as Y from "yjs";
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
@@ -33,10 +42,16 @@ const FROM_BACKEND = Symbol("backend");
 
 export type SaveState = "idle" | "pending" | "saving" | "saved" | "error";
 
+const SAVE_LABEL: Record<SaveState, string> = {
+  idle: "",
+  pending: "saving",
+  saving: "saving",
+  saved: "saved",
+  error: "not saved",
+};
+
 interface Props {
   page: Page;
-  /** Must be a stable function (a state setter), as it is an effect dependency. */
-  onSaveState: (state: SaveState) => void;
   /** Called with the new title when the person renames the page. */
   onRename: (pageId: string, title: string) => void;
   /** Shows a short message to the person. Must be stable too. */
@@ -60,10 +75,12 @@ const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
 });
 
-export const PageEditor = memo(function PageEditor({ page, onSaveState, onRename, onReport, pageCount }: Props) {
+export const PageEditor = memo(function PageEditor({ page, onRename, onReport, pageCount }: Props) {
   const pageId = page.id;
   const [loaded, setLoaded] = useState<Y.Doc | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Kept here, beside the word count, so typing never re-renders the page list.
+  const [saveState, setSaveState] = useState<SaveState>("idle");
   const [words, setWords] = useState<number | null>(null);
   const [backlinks, setBacklinks] = useState<Page[]>([]);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -132,17 +149,17 @@ export const PageEditor = memo(function PageEditor({ page, onSaveState, onRename
     const batcher = createUpdateBatcher({
       delayMs: SAVE_DELAY_MS,
       send: async (update) => {
-        if (!cancelled) onSaveState("saving");
+        if (!cancelled) setSaveState("saving");
         await ipc.pageAppendUpdate(pageId, update);
         if (!cancelled) {
           setError(null);
-          onSaveState("saved");
+          setSaveState("saved");
         }
       },
       onError: () => {
         if (cancelled) return;
         setError("Your last change isn't saved yet. Keep this page open; Horus will try again.");
-        onSaveState("error");
+        setSaveState("error");
       },
     });
     // Save pending edits, then let Rust fold them into the compacted state.
@@ -154,7 +171,7 @@ export const PageEditor = memo(function PageEditor({ page, onSaveState, onRename
     const onUpdate = (update: Uint8Array, origin: unknown) => {
       if (origin === FROM_BACKEND) return;
       batcher.push(update);
-      onSaveState("pending");
+      setSaveState("pending");
     };
 
     ipc
@@ -190,7 +207,7 @@ export const PageEditor = memo(function PageEditor({ page, onSaveState, onRename
         () => undefined,
       );
     };
-  }, [pageId, onSaveState]);
+  }, [pageId]);
 
   if (error && !loaded) {
     return (
@@ -209,6 +226,10 @@ export const PageEditor = memo(function PageEditor({ page, onSaveState, onRename
         <p className="doc-meta">
           {page.createdAt > 0 && <span>Created {DATE_FORMAT.format(new Date(page.createdAt))}</span>}
           {words !== null && <span>{readingTime(words)}</span>}
+          <span className="save" data-state={saveState} role="status">
+            {saveState !== "idle" && <span className="save-dot" />}
+            {SAVE_LABEL[saveState]}
+          </span>
         </p>
         <h1
           ref={titleRef}
@@ -281,6 +302,22 @@ const MARKS = [
 ] as const;
 
 const SLASH_MENU_HEIGHT = 300;
+/** A floating menu never comes closer than this to a window edge. */
+const EDGE = 8;
+
+/** Nudges a floating menu back inside the window; they sit at the cursor. */
+function fit(element: HTMLElement) {
+  const box = element.getBoundingClientRect();
+  let dx = 0;
+  let dy = 0;
+  if (box.left < EDGE) dx = EDGE - box.left;
+  else if (box.right > window.innerWidth - EDGE) dx = window.innerWidth - EDGE - box.right;
+  if (box.top < EDGE) dy = EDGE - box.top;
+  else if (box.bottom > window.innerHeight - EDGE) dy = window.innerHeight - EDGE - box.bottom;
+  if (dx === 0 && dy === 0) return;
+  element.style.left = `${(Number.parseFloat(element.style.left) || 0) + dx}px`;
+  element.style.top = `${(Number.parseFloat(element.style.top) || 0) + dy}px`;
+}
 
 function countWords(editor: Editor): number {
   const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, " ", " ");
@@ -314,6 +351,9 @@ function Surface({
   const [bubble, setBubble] = useState<Floating | null>(null);
   /** Position of a "/" whose menu was closed with Escape. */
   const dismissed = useRef<number | null>(null);
+  /** The floating pieces, held on to so they can be kept inside the window. */
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const items = slash ? filterCommands(slash.query, inTable) : [];
   const pageChoices = linkMenu
@@ -540,6 +580,12 @@ function Surface({
     };
   }, [editor, refresh]);
 
+  // A menu opens at the cursor, which can be near an edge: pull it back in.
+  useLayoutEffect(() => {
+    if (bubbleRef.current) fit(bubbleRef.current);
+    if (menuRef.current) fit(menuRef.current);
+  });
+
   return (
     <>
       <EditorContent editor={editor} className="editor" aria-label="Page content" />
@@ -555,6 +601,7 @@ function Surface({
       />
       {editor && linkMenu && (
         <div
+          ref={menuRef}
           className="slash"
           role="listbox"
           aria-label="Link to a page"
@@ -582,7 +629,7 @@ function Surface({
         </div>
       )}
       {editor && bubble && !slash && !linkMenu && linkDraft !== null && (
-        <div className="bubble" style={{ left: bubble.left, top: bubble.top }}>
+        <div ref={bubbleRef} className="bubble" style={{ left: bubble.left, top: bubble.top }}>
           <input
             className="bubble-input"
             autoFocus
@@ -604,6 +651,7 @@ function Surface({
       )}
       {editor && bubble && !slash && !linkMenu && linkDraft === null && (
         <div
+          ref={bubbleRef}
           className="bubble"
           role="toolbar"
           aria-label="Text style"
@@ -646,6 +694,7 @@ function Surface({
       )}
       {editor && slash && (
         <div
+          ref={menuRef}
           className="slash"
           role="listbox"
           aria-label="Insert"

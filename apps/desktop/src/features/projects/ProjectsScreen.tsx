@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Workspace } from "../../app/Shell";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
@@ -81,7 +81,7 @@ function NameField({ value, onSave }: { value: string; onSave: (name: string) =>
   );
 }
 
-export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
+export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { workspace: Workspace }) {
   const { projects, pages, loaded, sidebarOpen, report } = workspace;
   /** Expanded projects and folders, by node id, with their contents. */
   const [open, setOpen] = useState<Map<string, FileEntry[]>>(new Map());
@@ -612,4 +612,4 @@ export function ProjectsScreen({ workspace }: { workspace: Workspace }) {
       </main>
     </>
   );
-}
+});

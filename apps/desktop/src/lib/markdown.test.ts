@@ -118,3 +118,13 @@ test("an empty page is just its title, and unknown blocks keep their text", () =
   expect(toMarkdown("Empty", doc(p()), titles)).toBe("# Empty\n");
   expect(toMarkdown("X", doc({ type: "mystery", content: [p(text("still here"))] }), titles)).toBe("# X\n\nstill here\n");
 });
+
+test("hard breaks use a backslash and no line ends in a space", () => {
+  const md = toMarkdown(
+    "Break",
+    doc(p(text("one"), { type: "hardBreak" }, text("two"), text(" trailing "))),
+    titles,
+  );
+  expect(md).toBe(["# Break", "", "one\\", "two trailing", ""].join("\n"));
+  expect(md).not.toMatch(/[ \t]$/m);
+});

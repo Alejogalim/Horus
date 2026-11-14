@@ -135,11 +135,7 @@ export function Shell() {
     async (pageId: string) => {
       try {
         // An open editor must finish saving before its page goes to the trash.
-        if (pageId === selected) {
-          await saveAll();
-          setSelected(null);
-        }
-        // Subpages go to the trash with their parent.
+        // Subpages go to the trash with their parent, so the check is for both.
         const gone = withDescendants(pages, pageId);
         if (selected && gone.has(selected)) {
           await saveAll();
@@ -300,8 +296,9 @@ export function Shell() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && (overlay || moving)) {
-        setOverlay(null);
-        setMoving(null);
+        // Only the top layer closes; the move picker is drawn above the rest.
+        if (moving) setMoving(null);
+        else setOverlay(null);
         return;
       }
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
@@ -327,6 +324,57 @@ export function Shell() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [lock, moving, newPage, overlay, toggleSidebar]);
+
+  // Every overlay is a dialog. While one is open, Tab stays inside the topmost
+  // one, and closing it puts focus back on whatever opened it.
+  const layer = overlay ?? (moving ? "move" : null);
+  /** The last thing focused outside a dialog: where closing one goes back to. */
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const remember = (event: FocusEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && !target.closest('[role="dialog"], [role="alertdialog"]')) {
+        opener.current = target;
+      }
+    };
+    document.addEventListener("focusin", remember);
+    return () => document.removeEventListener("focusin", remember);
+  }, []);
+  useEffect(() => {
+    if (!layer) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]');
+      const dialog = dialogs[dialogs.length - 1];
+      if (!dialog) return;
+      const focusable = [
+        ...dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ].filter((element) => element.offsetParent !== null);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) return;
+      const current = document.activeElement;
+      if (!dialog.contains(current)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && current === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && current === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      const back = opener.current;
+      if (back?.isConnected) back.focus();
+    };
+  }, [layer]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const centre = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
@@ -416,25 +464,47 @@ export function Shell() {
     ];
   }, [movePage, moving, pages]);
 
-  const workspace: Workspace = {
-    pages,
-    projects,
-    loaded,
-    selected,
-    sidebarOpen,
-    toggleSidebar,
-    openPage,
-    newPage,
-    chooseParent: setMoving,
-    renamePage,
-    pinPage,
-    trashPage,
-    reloadPages,
-    addProject,
-    removeProject,
-    reloadProjects,
-    report,
-  };
+  // One object for both screens; it only changes when something in it does, so
+  // a toast or an overlay does not re-render them.
+  const workspace = useMemo<Workspace>(
+    () => ({
+      pages,
+      projects,
+      loaded,
+      selected,
+      sidebarOpen,
+      toggleSidebar,
+      openPage,
+      newPage,
+      chooseParent: setMoving,
+      renamePage,
+      pinPage,
+      trashPage,
+      reloadPages,
+      addProject,
+      removeProject,
+      reloadProjects,
+      report,
+    }),
+    [
+      addProject,
+      loaded,
+      newPage,
+      openPage,
+      pages,
+      pinPage,
+      projects,
+      reloadPages,
+      reloadProjects,
+      removeProject,
+      renamePage,
+      report,
+      selected,
+      sidebarOpen,
+      toggleSidebar,
+      trashPage,
+    ],
+  );
 
   const themeLabel = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
 
