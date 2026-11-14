@@ -4,7 +4,7 @@
 //! plus appended updates (`page_updates`). This module is the only place that
 //! interprets them, using `yrs`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use secrecy::SecretString;
@@ -25,6 +25,7 @@ mod markdown;
 mod markdown_test;
 mod preview;
 mod projects;
+pub mod semantic;
 mod summary;
 mod transfer;
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
@@ -138,6 +139,35 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// The model folder sits beside the vault database, inside the data folder.
+fn model_dir_for(database_path: &Path) -> PathBuf {
+    database_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("models")
+}
+
+/// Ids of a live page and every live page inside it, including the page.
+fn live_subtree_ids(conn: &Connection, page_id: Uuid) -> Result<Vec<Uuid>> {
+    let mut stmt = conn.prepare(
+        "WITH RECURSIVE tree(id) AS (
+             SELECT ?1 UNION ALL
+             SELECT p.id FROM pages p JOIN tree ON p.parent_id = tree.id
+             WHERE p.deleted_at IS NULL)
+         SELECT id FROM tree",
+    )?;
+    let rows = stmt.query_map([page_id.to_string()], |r| r.get::<_, String>(0))?;
+    Ok(rows
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .iter()
+        .filter_map(|id| Uuid::parse_str(id).ok())
+        .collect())
+}
+
+fn uuid_of(id: &str) -> Result<Uuid> {
+    Uuid::parse_str(id).map_err(|_| Error::Document("a stored page id is corrupt".into()))
+}
+
 /// An unlocked vault's data layer. Dropping it closes the database.
 pub struct Workspace {
     store: Store,
@@ -145,6 +175,10 @@ pub struct Workspace {
     clock: Hlc,
     /// Set by creation until the caller takes it to show the user.
     recovery_key: Option<RecoveryKey>,
+    /// Where the local embedding model lives, beside the vault.
+    model_dir: PathBuf,
+    /// The loaded embedder, once the owner set it up (or a test fake).
+    embedder: Option<Box<dyn semantic::Embedder>>,
 }
 
 impl Workspace {
@@ -167,7 +201,8 @@ impl Workspace {
         let (mut unlocked, store) = vault::create_with_params(dir, passphrase, params, |u| {
             Store::open(&u.database_path, &u.database_key)
         })?;
-        let mut workspace = Self::from_store(store, unlocked.device_id)?;
+        let model_dir = model_dir_for(&unlocked.database_path);
+        let mut workspace = Self::from_store(store, unlocked.device_id, model_dir)?;
         workspace.recovery_key = unlocked.recovery_key.take();
         Ok(workspace)
     }
@@ -178,11 +213,12 @@ impl Workspace {
         if !vault.database_path.is_file() {
             return Err(Error::DatabaseUnreadable);
         }
+        let model_dir = model_dir_for(&vault.database_path);
         let store = Store::open(&vault.database_path, &vault.database_key)?;
-        Self::from_store(store, vault.device_id)
+        Self::from_store(store, vault.device_id, model_dir)
     }
 
-    fn from_store(store: Store, device_id: Uuid) -> Result<Self> {
+    fn from_store(store: Store, device_id: Uuid, model_dir: PathBuf) -> Result<Self> {
         let mut clock = Hlc::new(device_id);
         let newest: Option<String> = store.conn().query_row(
             "SELECT MAX(h) FROM (
@@ -201,6 +237,8 @@ impl Workspace {
             device_id,
             clock,
             recovery_key: None,
+            model_dir,
+            embedder: None,
         };
         workspace.purge_expired_trash(now_ms())?;
         Ok(workspace)
@@ -227,7 +265,8 @@ impl Workspace {
         }
         let id = Uuid::now_v7();
         let (now, hlc) = self.clock.tick();
-        self.store.conn().execute(
+        let tx = self.store.conn_mut().transaction()?;
+        tx.execute(
             "INSERT INTO pages (id, title, project_id, parent_id, created_at, updated_at, hlc, device_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
             params![
@@ -240,6 +279,8 @@ impl Workspace {
                 self.device_id.to_string()
             ],
         )?;
+        semantic::record_change(&tx, id, semantic::ChangeKind::Created, now)?;
+        tx.commit()?;
         Ok(PageSummary {
             id,
             title: title.to_owned(),
@@ -272,8 +313,9 @@ impl Workspace {
                 ));
             }
         }
-        let (_, hlc) = self.clock.tick();
-        let changed = self.store.conn().execute(
+        let (now, hlc) = self.clock.tick();
+        let tx = self.store.conn_mut().transaction()?;
+        let changed = tx.execute(
             "UPDATE pages SET parent_id = ?2, hlc = ?3, device_id = ?4
              WHERE id = ?1 AND deleted_at IS NULL",
             params![
@@ -286,14 +328,22 @@ impl Workspace {
         if changed == 0 {
             return Err(Error::PageNotFound(page_id));
         }
+        semantic::record_change(&tx, page_id, semantic::ChangeKind::Updated, now)?;
+        tx.commit()?;
         Ok(())
     }
 
     /// Mark a page, or clear the mark, as Private. Private pages and their
     /// subpages are invisible to every paired app (see [`crate::door`]).
     pub fn set_page_private(&mut self, page_id: Uuid, private: bool) -> Result<()> {
-        let (_, hlc) = self.clock.tick();
-        let changed = self.store.conn().execute(
+        // The mark is inherited, so a subpage becomes (or stops being) hidden
+        // with its ancestor. Record it for the subtree: an app that could read
+        // a subpage must be told it is gone, and one that could not is not
+        // told anything about text.
+        let subtree = live_subtree_ids(self.store.conn(), page_id)?;
+        let (now, hlc) = self.clock.tick();
+        let tx = self.store.conn_mut().transaction()?;
+        let changed = tx.execute(
             "UPDATE pages SET private = ?2, hlc = ?3, device_id = ?4
              WHERE id = ?1 AND deleted_at IS NULL",
             params![
@@ -306,6 +356,15 @@ impl Workspace {
         if changed == 0 {
             return Err(Error::PageNotFound(page_id));
         }
+        let kind = if private {
+            semantic::ChangeKind::Private
+        } else {
+            semantic::ChangeKind::Updated
+        };
+        for id in subtree {
+            semantic::record_change(&tx, id, kind, now)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -356,7 +415,8 @@ impl Workspace {
     pub fn rename_page(&mut self, page_id: Uuid, title: &str) -> Result<()> {
         let title = clean_title(title)?;
         let (now, hlc) = self.clock.tick();
-        let changed = self.store.conn().execute(
+        let tx = self.store.conn_mut().transaction()?;
+        let changed = tx.execute(
             "UPDATE pages SET title = ?2, updated_at = ?3, hlc = ?4, device_id = ?5
              WHERE id = ?1 AND deleted_at IS NULL",
             params![
@@ -370,12 +430,15 @@ impl Workspace {
         if changed == 0 {
             return Err(Error::PageNotFound(page_id));
         }
+        semantic::record_change(&tx, page_id, semantic::ChangeKind::Updated, now)?;
+        tx.commit()?;
         Ok(())
     }
 
     pub fn set_page_pinned(&mut self, page_id: Uuid, pinned: bool) -> Result<()> {
-        let (_, hlc) = self.clock.tick();
-        let changed = self.store.conn().execute(
+        let (now, hlc) = self.clock.tick();
+        let tx = self.store.conn_mut().transaction()?;
+        let changed = tx.execute(
             "UPDATE pages SET pinned = ?2, hlc = ?3, device_id = ?4
              WHERE id = ?1 AND deleted_at IS NULL",
             params![page_id.to_string(), pinned, hlc, self.device_id.to_string()],
@@ -383,6 +446,8 @@ impl Workspace {
         if changed == 0 {
             return Err(Error::PageNotFound(page_id));
         }
+        semantic::record_change(&tx, page_id, semantic::ChangeKind::Updated, now)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -390,8 +455,10 @@ impl Workspace {
     /// [`TRASH_RETENTION_MS`].
     pub fn trash_page(&mut self, page_id: Uuid) -> Result<()> {
         ensure_page(self.store.conn(), page_id)?;
+        let subtree = live_subtree_ids(self.store.conn(), page_id)?;
         let (now, hlc) = self.clock.tick();
-        self.store.conn().execute(
+        let tx = self.store.conn_mut().transaction()?;
+        tx.execute(
             "WITH RECURSIVE tree(id) AS (
                  SELECT ?1 UNION ALL
                  SELECT p.id FROM pages p JOIN tree ON p.parent_id = tree.id
@@ -400,6 +467,10 @@ impl Workspace {
              WHERE id IN (SELECT id FROM tree) AND deleted_at IS NULL",
             params![page_id.to_string(), now, hlc, self.device_id.to_string()],
         )?;
+        for id in subtree {
+            semantic::record_change(&tx, id, semantic::ChangeKind::Trashed, now)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -447,6 +518,9 @@ impl Workspace {
              (SELECT id FROM pages WHERE deleted_at IS NOT NULL)",
             [page_id.to_string()],
         )?;
+        for id in &ids {
+            semantic::record_change(&tx, uuid_of(id)?, semantic::ChangeKind::Updated, now)?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -466,6 +540,7 @@ impl Workspace {
             )?;
             tx.execute("DELETE FROM page_updates WHERE page_id = ?1", [id])?;
             tx.execute("DELETE FROM page_docs WHERE page_id = ?1", [id])?;
+            semantic::record_change(&tx, uuid_of(id)?, semantic::ChangeKind::Deleted, now)?;
         }
         tx.commit()?;
         Ok(())
@@ -527,6 +602,7 @@ impl Workspace {
             "UPDATE pages SET updated_at = ?2, hlc = ?3, device_id = ?4 WHERE id = ?1",
             params![page_id.to_string(), now, hlc, device],
         )?;
+        semantic::record_change(&tx, page_id, semantic::ChangeKind::Updated, now)?;
         let pending: i64 = tx.query_row(
             "SELECT count(*) FROM page_updates WHERE page_id = ?1",
             [page_id.to_string()],

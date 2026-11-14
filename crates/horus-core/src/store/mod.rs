@@ -13,6 +13,8 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (2, include_str!("migrations/0002_organise.sql")),
     (3, include_str!("migrations/0003_index.sql")),
     (4, include_str!("migrations/0004_door.sql")),
+    // 0005–0007 are the Inbox and other parts, merged separately.
+    (8, include_str!("migrations/0008_embeddings.sql")),
 ];
 
 /// One open, keyed connection. M0 uses a single connection; the writer
@@ -122,7 +124,9 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(v, MIGRATIONS.len() as u32);
+            // Numbers are pre-assigned across parallel parts, so the highest
+            // applied version is the last entry's number, not the count.
+            assert_eq!(v, MIGRATIONS.iter().map(|(v, _)| *v).max().unwrap());
             let fk: i64 = store
                 .conn()
                 .query_row("PRAGMA foreign_keys", [], |r| r.get(0))

@@ -38,8 +38,8 @@ Horus started as a private workspace: notes, projects, calendar, all encrypted a
 
 ## Not decided yet
 
-- Which local embedding model, and whether it runs inside Horus (Rust, e.g. ONNX) or through a local runner such as Ollama.
-- Whether the HTTP API needs to stream changes (webhooks or server-sent events) for apps that react to new data.
+- ~~Which local embedding model, and whether it runs inside Horus (Rust, e.g. ONNX) or through a local runner such as Ollama.~~ Resolved by [0003](0003-local-embeddings.md): bge-small-en-v1.5 runs inside Horus through ONNX; a deterministic fake is used in tests.
+- ~~Whether the HTTP API needs to stream changes (webhooks or server-sent events) for apps that react to new data.~~ Resolved for now by slice 1.20: `changes_since(cursor)` gives a paginated change feed, and a reader syncs by polling it and calling `get_page` for the ids it wants. Live push remains open if polling ever proves too slow.
 - How far collection views go (table, board, calendar, gallery) in the first version.
 
 ## Amendment, 14 November 2026: the five-feature map

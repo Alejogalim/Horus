@@ -9,6 +9,11 @@ publish = false
 argon2 = "0.6.0"
 base64 = "0.23.1"
 chacha20poly1305 = "0.11.0"
+fastembed = { version = "7.7.0", default-features = false, features = [
+    "onnx",
+    "ort-download-binaries-native-tls",
+    "hf-hub-native-tls",
+] }
 hkdf = "0.13.0"
 ignore = "0.4.23"
 pulldown-cmark = "0.13.0"
