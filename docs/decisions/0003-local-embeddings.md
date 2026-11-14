@@ -21,16 +21,16 @@ it runs inside Horus or through a local runner.
 |---|---:|---:|---:|---:|---:|---:|---|
 | **In-process ONNX** (`fastembed` 7.7, `ort`, bge-small-en-v1.5) | 127 MB | 31.7 MB (stripped; runtime linked in) | 0.5 s warm, 2–4.5 s cold | 14.5 | 62 ms | 213 MB / 483 MB (batch of 8) | none |
 | In-process candle (fastembed `bert-text`, same bge weights) | 127 MB | 9.6 MB (stripped) | 3.8 s | 3.8 (batch of 8) | 267 ms | 152 MB / 198 MB | none |
-| Ollama over localhost (`nomic-embed-text`) | ~274 MB (not measured) | 0 (a client only) | not measured | not measured | not measured | not measured | a separate daemon, its own port and model store |
+| Ollama over localhost (`nomic-embed-text`, 768 dims) | 262 MB | 0 in Horus; ~120 MB installed separately (43 MB binary + 77 MB CPU libs) | 0.27 s (cached) | 3.0 | 318 ms | 345 MB / 371 MB (the runner, plus 55 MB idle daemon) | a daemon on a localhost port, and its own model store |
 
 Measured on this laptop: Intel Core i7-13620H, 16 threads, 15 GB RAM, Linux,
 release builds, model already on disk. Throughput is for realistic page prose
-(~530 tokens per chunk, batch 8, 384 dimensions). The ONNX warm number is the
-second load with the file in the page cache; the first load was 2–4.5 s. The
-candle run used the same chunk shape and batch. Ollama is not installed on this
-machine (the `~/.ollama` folder holds a 4B chat model, not an embedding model),
-so its row is unmeasured rather than estimated. Installing a daemon and
-downloading a model without the owner asking was out of scope.
+(~530 tokens per chunk; batch 8 for the in-process runs, one 32-input request
+for Ollama). The ONNX warm number is the second load with the file in the page
+cache; the first load was 2–4.5 s. The candle run used the same chunk shape and
+batch. Ollama was measured from an isolated install under `/tmp`, with
+`OLLAMA_MODELS` under `/tmp` too, so the owner's own Ollama store was untouched.
+Its 768 dimensions also double the vector bytes per chunk.
 
 Brute-force cosine over 10,000 stored 384-dimension vectors takes **2 ms** in
 memory (15 MB of vectors), so no approximate index is justified. Loading those
@@ -43,9 +43,9 @@ vectors from SQLite is the larger cost and is still tens of milliseconds.
 
 Why:
 
-- It is the fastest option by ~4× at the chunk size Horus actually uses, and
+- It is the fastest option by ~5× at the chunk size Horus actually uses, and
   costs less memory than the batch-16 spike (the indexer embeds 8 chunks at a
-  time).
+  time). Ollama is slower and needs more than twice the vector space per chunk.
 - There is no daemon to install, start, version or secure. Horus works with
   semantic search simply off when the model has not been downloaded.
 - The binary grows by ~32 MB and the model lives beside the vault; both are
