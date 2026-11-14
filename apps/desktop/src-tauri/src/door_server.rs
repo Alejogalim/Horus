@@ -136,7 +136,8 @@ fn run_socket(
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
 
-    let connections = Arc::new(Mutex::new(Vec::new()));
+    let connections: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>> =
+        Arc::new(Mutex::new(Vec::new()));
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, _)) => {
@@ -149,12 +150,22 @@ fn run_socket(
                 let join = std::thread::spawn(move || {
                     handle_socket_connection(stream, backend.as_ref(), &stop, &limiter);
                 });
-                let mut live = connections
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                // Forget finished connections, then remember this one.
-                live.retain(|connection: &std::thread::JoinHandle<()>| !connection.is_finished());
-                live.push(join);
+                let finished = {
+                    let mut live = connections
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    // Take the finished ones out, then remember this connection.
+                    let finished: Vec<_> = live
+                        .drain(..)
+                        .filter(|connection| connection.is_finished())
+                        .collect();
+                    live.push(join);
+                    finished
+                };
+                // Join outside the lock; a finished thread returns at once.
+                for connection in finished {
+                    let _ = connection.join();
+                }
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(50));
@@ -164,38 +175,37 @@ fn run_socket(
     }
 
     // Remove the socket path now, so a stale path never points at a listener
-    // that is gone, then give the connection threads a moment to notice the
-    // stop flag. They check it between reads and at each read timeout, so this
-    // returns well under a second.
+    // that is gone.
     let _ = std::fs::remove_file(&path);
+
+    // Connection threads check the stop flag between reads and again at each
+    // read timeout, so most exit at once. Wait a short, bounded moment for them
+    // and leave any that are mid-request to finish on their own: they hold no
+    // vault lock outside a request, so a lock stays prompt either way.
     let deadline = Instant::now() + Duration::from_millis(500);
     loop {
-        let done = {
+        let finished = {
             let mut live = connections
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            live.retain(|connection| !connection.is_finished());
-            if live.is_empty() {
-                break;
-            }
-            // Drop the handles of the ones that finished.
-            let handles: Vec<_> = live.drain(..).collect();
-            drop(live);
-            if Instant::now() >= deadline {
-                // A client that ignores the stop flag is left to its timeout;
-                // the process is going away anyway.
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-            let mut live = connections
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            live.extend(handles.into_iter().filter(|handle| !handle.is_finished()));
-            false
+            let (finished, running): (Vec<_>, Vec<_>) = live
+                .drain(..)
+                .partition(|connection| connection.is_finished());
+            live.extend(running);
+            finished
         };
-        if done {
+        for connection in finished {
+            let _ = connection.join();
+        }
+        // What is still running, after joining the ones that just finished.
+        let remaining = connections
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
+        if remaining == 0 || Instant::now() >= deadline {
             break;
         }
+        std::thread::sleep(Duration::from_millis(20));
     }
     Ok(())
 }
