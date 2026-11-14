@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { PageIcon } from "../features/life/PageIcon";
-import type { SearchHit, SemanticHit } from "../lib/ipc";
+import { keySubtitle, kindLabel } from "../features/keys/keysModel";
+import type { KeyItem, SearchHit, SemanticHit } from "../lib/ipc";
 import { shortSnippet } from "../lib/semantic";
 import { Icon } from "./Icon";
 
@@ -26,7 +27,10 @@ interface Props {
   search?: (query: string) => Promise<SearchHit[]>;
   /** Searches by meaning; results are listed under "By meaning". */
   semanticSearch?: (query: string) => Promise<SemanticHit[]>;
+  /** Searches Keys; results get their own group and only open the item. */
+  keySearch?: (query: string) => Promise<KeyItem[]>;
   onOpenPage?: (pageId: string) => void;
+  onOpenKey?: (keyId: string) => void;
 }
 
 interface Entry extends PaletteItem {
@@ -37,6 +41,7 @@ const MAX_PAGES_WHEN_EMPTY = 6;
 const MAX_RESULTS = 40;
 const SEARCH_DELAY_MS = 140;
 const SEMANTIC_DELAY_MS = 220;
+const KEY_DELAY_MS = 160;
 
 /** Items whose label contains every word typed. */
 function filter(items: PaletteItem[], query: string, showAll: boolean): PaletteItem[] {
@@ -58,7 +63,9 @@ export function CommandPalette({
   showAll = false,
   search,
   semanticSearch,
+  keySearch,
   onOpenPage,
+  onOpenKey,
 }: Props) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
@@ -68,6 +75,7 @@ export function CommandPalette({
     query: "",
     hits: [],
   });
+  const [keys, setKeys] = useState<{ query: string; hits: KeyItem[] }>({ query: "", hits: [] });
 
   const wanted = query.trim();
   useEffect(() => {
@@ -107,6 +115,27 @@ export function CommandPalette({
     };
   }, [byMeaning, semanticSearch, wanted]);
 
+  // Keys have their own query. It searches labels only, never a secret, and
+  // opening one just opens the item.
+  useEffect(() => {
+    if (!keySearch || wanted.length < 2) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      keySearch(wanted).then(
+        (hits) => {
+          if (!cancelled) setKeys({ query: wanted, hits });
+        },
+        () => {
+          if (!cancelled) setKeys({ query: wanted, hits: [] });
+        },
+      );
+    }, KEY_DELAY_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [keySearch, wanted]);
+
   const matched = filter(items, query, showAll);
   const titled = new Set(matched.filter((item) => item.group === "Pages").map((item) => item.id));
   // Content hits, minus pages already listed whose only match is the title.
@@ -135,10 +164,21 @@ export function CommandPalette({
             run: () => onOpenPage?.(hit.page.id),
           }))
       : [];
+  const keyEntries: Entry[] =
+    wanted.length >= 2 && keys.query === wanted
+      ? keys.hits.map((key) => ({
+          id: key.id,
+          group: "Keys",
+          label: key.name || "Untitled",
+          snippet: keySubtitle(key) || kindLabel(key.kind),
+          run: () => onOpenKey?.(key.id),
+        }))
+      : [];
   const results: Entry[] = [
     ...matched.filter((item) => item.group === "Pages"),
     ...hits,
     ...meaning,
+    ...keyEntries,
     ...matched.filter((item) => item.group !== "Pages"),
   ];
   const active = Math.min(index, Math.max(results.length - 1, 0));

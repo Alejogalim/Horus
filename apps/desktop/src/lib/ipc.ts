@@ -35,6 +35,9 @@ import {
   type ProjectContentDto_Serialize,
   type ActivityDto,
   type AppSummaryDto,
+  type KeyDto_Serialize,
+  type KeyDraftDto_Deserialize,
+  type BreachResultDto,
 } from "./bindings";
 import { listen } from "@tauri-apps/api/event";
 import { base64ToBytes, bytesToBase64 } from "./base64";
@@ -203,6 +206,43 @@ export interface CsvImportSummary {
   entriesCreated: number;
   fieldsCreated: number;
   skippedCells: number;
+}
+
+/** A key without its secret. The list, the detail and search return only this. */
+export interface KeyItem {
+  id: string;
+  name: string;
+  kind: KeyKind;
+  username: string | null;
+  url: string | null;
+  notes: string | null;
+  /** The future "used by <source>" marker. */
+  usedBy: string | null;
+  createdAt: number;
+  updatedAt: number;
+  /** Set while the key is in the Keys trash. */
+  deletedAt: number | null;
+  /** The last breach answer, if the owner ever asked for one. */
+  breachCount: number | null;
+  breachCheckedAt: number | null;
+}
+
+export type KeyKind = "password" | "api_key" | "note";
+
+/** The editable fields of a key. The secret travels separately. */
+export interface KeyDraft {
+  name: string;
+  kind: KeyKind;
+  username: string | null;
+  url: string | null;
+  notes: string | null;
+  usedBy: string | null;
+}
+
+/** What the leak check found. A count and a time; never a hash. */
+export interface BreachResult {
+  count: number;
+  checkedAt: number;
 }
 
 /** A paired app, as the Connected apps screen shows it. */
@@ -543,6 +583,39 @@ function toProjectNote(dto: ProjectNoteDto_Serialize): ProjectNote {
     createdAt: dto.created_at ?? 0,
     updatedAt: dto.updated_at ?? 0,
   };
+}
+
+function toKey(dto: KeyDto_Serialize): KeyItem {
+  return {
+    id: dto.id,
+    name: dto.name,
+    kind: dto.kind as KeyKind,
+    username: dto.username,
+    url: dto.url,
+    notes: dto.notes,
+    usedBy: dto.used_by,
+    createdAt: dto.created_at ?? 0,
+    updatedAt: dto.updated_at ?? 0,
+    deletedAt: dto.deleted_at,
+    breachCount: dto.breach_count,
+    breachCheckedAt: dto.breach_checked_at,
+  };
+}
+
+function toDraftDto(draft: KeyDraft, secret: string | null): KeyDraftDto_Deserialize {
+  return {
+    name: draft.name,
+    kind: draft.kind,
+    username: draft.username,
+    url: draft.url,
+    secret,
+    notes: draft.notes,
+    used_by: draft.usedBy,
+  };
+}
+
+function toBreachResult(dto: BreachResultDto): BreachResult {
+  return { count: dto.count ?? 0, checkedAt: dto.checked_at ?? 0 };
 }
 
 function toTourStep(dto: TourStepDto_Serialize): ProjectTourStep {
@@ -1208,4 +1281,50 @@ export const ipc = {
   /** Drop a proposal without touching the page. */
   inboxRejectSuggestion: (suggestionId: string): Promise<void> =>
     call(commands.inboxRejectSuggestion(suggestionId)).then(done),
+  /** Live keys, by name. Never includes a secret. */
+  keyList: async (): Promise<KeyItem[]> => (await call(commands.keyList())).map(toKey),
+  keyTrashList: async (): Promise<KeyItem[]> =>
+    (await call(commands.keyTrashList())).map(toKey),
+  keyGet: async (keyId: string): Promise<KeyItem> => toKey(await call(commands.keyGet(keyId))),
+  keyCreate: async (draft: KeyDraft, secret: string): Promise<KeyItem> =>
+    toKey(await call(commands.keyCreate(toDraftDto(draft, secret)))),
+  /** Save an edit. A null secret keeps the stored one. */
+  keyUpdate: async (keyId: string, draft: KeyDraft, secret: string | null): Promise<KeyItem> =>
+    toKey(await call(commands.keyUpdate(keyId, toDraftDto(draft, secret)))),
+  /** The only call that returns a secret. Show it, then forget it. */
+  keyReveal: (keyId: string): Promise<string> => call(commands.keyReveal(keyId)),
+  /** Copy from Rust; the secret never enters the webview. */
+  keyCopySecret: (keyId: string): Promise<void> =>
+    call(commands.keyCopySecret(keyId)).then(done),
+  keyDelete: (keyId: string): Promise<void> => call(commands.keyDelete(keyId)).then(done),
+  keyRestore: (keyId: string): Promise<void> => call(commands.keyRestore(keyId)).then(done),
+  keyPurge: (keyId: string): Promise<void> => call(commands.keyPurge(keyId)).then(done),
+  /** Keys by name, username, url, kind or used_by. Never the secret. */
+  keySearch: async (query: string): Promise<KeyItem[]> =>
+    (await call(commands.keySearch(query))).map(toKey),
+  keyGenerate: (
+    mode: "password" | "passphrase",
+    options: {
+      length: number;
+      symbols: boolean;
+      digits: boolean;
+      excludeAmbiguous: boolean;
+      words: number;
+      separator: string;
+    },
+  ): Promise<string> =>
+    call(
+      commands.keyGenerate(
+        mode,
+        options.length,
+        options.symbols,
+        options.digits,
+        options.excludeAmbiguous,
+        options.words,
+        options.separator,
+      ),
+    ),
+  /** One Have I Been Pwned check. Only a five-character hash prefix is sent. */
+  keyCheckBreach: async (keyId: string): Promise<BreachResult> =>
+    toBreachResult(await call(commands.keyCheckBreach(keyId))),
 };

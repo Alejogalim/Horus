@@ -8,6 +8,7 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
       ["Ctrl Shift Space", "Quick capture into the Inbox"],
       ["Ctrl 1", "Life"],
       ["Ctrl 2", "Projects"],
+      ["Ctrl 4", "Keys"],
       ["Ctrl \\", "Show or hide the side panel"],
       ["Ctrl Shift E", "Export the open page as Markdown"],
       ["Ctrl Shift L", "Lock the vault"],

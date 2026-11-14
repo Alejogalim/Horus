@@ -4939,3 +4939,346 @@ button.twisty:hover {
   font-family: var(--font-mono);
   font-size: 0.74rem;
 }
+
+/* ---------- Keys ---------- */
+
+.keys-search {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0 0.5rem;
+}
+.keys-search .icon {
+  color: var(--faint);
+}
+.keys-search .field-input {
+  padding: 0.35rem 0.5rem;
+}
+
+.keys-list .page-row {
+  align-items: center;
+}
+.keys-row {
+  gap: 0.55rem;
+}
+.keys-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.keys-row-name {
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.keys-row-sub {
+  color: var(--faint);
+  font-size: 0.74rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.keys-row-kind {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  color: var(--faint);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.keys-scroll {
+  padding: 1.6rem 2rem 4rem;
+}
+.key-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+  max-width: 52rem;
+}
+.key-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+}
+.key-head > .icon {
+  color: var(--red);
+  width: 1.45rem;
+  height: 1.45rem;
+}
+.key-title {
+  font-size: 1.65rem;
+  font-weight: 640;
+  letter-spacing: -0.02em;
+}
+.key-badge {
+  padding: 0.08rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.key-used-by {
+  color: var(--faint);
+  font-size: 0.82rem;
+}
+
+.key-meta {
+  display: grid;
+  gap: 0.55rem;
+}
+.key-meta-row {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+}
+.key-meta-label {
+  flex: none;
+  width: 6.5rem;
+  color: var(--faint);
+  font-size: 0.74rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.key-meta-value {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.key-url {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+}
+.key-notes {
+  white-space: pre-wrap;
+}
+
+.key-secret-card {
+  display: grid;
+  gap: 0.55rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+}
+.key-secret-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.key-secret-actions {
+  display: flex;
+  gap: 0.35rem;
+}
+.key-secret-value {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 1.05rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.key-secret-hidden {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  letter-spacing: 0.15em;
+}
+.key-secret-hint {
+  color: var(--faint);
+  font-size: 0.78rem;
+}
+
+.key-breach {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+.key-breach-text {
+  display: grid;
+  gap: 0.3rem;
+  max-width: 42rem;
+}
+.key-breach-found {
+  color: var(--red);
+}
+.key-breach-date {
+  color: var(--faint);
+}
+
+.key-actions,
+.key-trash-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+.key-trash-actions {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.key-empty {
+  display: grid;
+  place-items: center;
+  gap: 0.7rem;
+  padding: 5rem 2rem;
+  text-align: center;
+}
+.key-empty > .icon {
+  color: var(--red);
+  width: 2.4rem;
+  height: 2.4rem;
+}
+.key-empty h1 {
+  font-size: 1.3rem;
+  font-weight: 640;
+}
+.key-empty p {
+  max-width: 36rem;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.key-notice {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 0.86rem;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.35);
+}
+.key-notice .icon {
+  color: var(--red);
+}
+
+/* The add and edit form */
+
+.key-form {
+  width: min(100%, 40rem);
+  max-height: 88vh;
+  overflow-y: auto;
+}
+.key-form .panel-body {
+  gap: 1.2rem;
+}
+.key-kinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+.key-kinds .choice {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.55rem 0.6rem;
+  text-align: left;
+}
+.key-choice-label {
+  font-weight: 560;
+}
+.key-choice-hint {
+  color: var(--faint);
+  font-size: 0.74rem;
+  line-height: 1.3;
+}
+.key-fields {
+  display: grid;
+  gap: 0.7rem;
+}
+.key-secret-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.key-secret-row .field-input {
+  flex: 1;
+}
+.key-secret-input {
+  font-family: var(--font-mono);
+}
+.key-notes-input {
+  min-height: 4rem;
+  resize: vertical;
+}
+.key-optional {
+  color: var(--faint);
+  font-weight: 400;
+}
+.key-strength {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--faint);
+  font-size: 0.76rem;
+}
+.key-strength-bars {
+  display: flex;
+  gap: 2px;
+}
+.key-strength-bars span {
+  width: 1.4rem;
+  height: 0.22rem;
+  border-radius: 999px;
+  background: var(--line);
+}
+.key-strength-bars span[data-on="true"] {
+  background: var(--red);
+}
+.key-generator {
+  display: grid;
+  gap: 0.6rem;
+}
+.key-generator-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.key-generator-title {
+  font-size: 0.95rem;
+  font-weight: 560;
+}
+.key-generator-modes {
+  display: flex;
+  gap: 0.25rem;
+}
+.key-generator-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.1rem;
+}
+.key-number {
+  width: 5rem;
+}
+.key-form-error {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--red);
+  font-size: 0.86rem;
+}
+.key-breach-dialog {
+  width: min(100%, 30rem);
+}
+
+.key-secret-row .field-input {
+  flex: 1;
+  min-width: 0;
+}
+.key-generator-options input.key-number {
+  width: 5rem;
+  height: auto;
+  accent-color: var(--red);
+}

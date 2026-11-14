@@ -25,6 +25,9 @@ export type IconName =
   | "folder"
   | "map"
   | "apps"
+  | "keys"
+  | "copy"
+  | "eye"
   | "collections";
 
 const PATHS: Record<IconName, ReactNode> = {
@@ -102,6 +105,24 @@ const PATHS: Record<IconName, ReactNode> = {
       <rect x="14" y="3" width="7" height="7" rx="1.6" />
       <rect x="3" y="14" width="7" height="7" rx="1.6" />
       <rect x="14" y="14" width="7" height="7" rx="1.6" />
+    </>
+  ),
+  keys: (
+    <>
+      <circle cx="8" cy="12" r="3.4" />
+      <path d="M11.4 12H21M17.2 12v3.2M20 12v2.3" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="8" y="8" width="12" height="12" rx="2" />
+      <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M3 12s3.4-6 9-6 9 6 9 6-3.4 6-9 6-9-6-9-6z" />
+      <circle cx="12" cy="12" r="2.6" />
     </>
   ),
   collections: (
