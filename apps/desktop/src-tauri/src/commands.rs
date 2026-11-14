@@ -507,10 +507,18 @@ pub async fn page_move(
     state.with_page(&page_id, |ws, id| ws.move_page(id, parent))
 }
 
+/// Bring the search index up to date one batch at a time, releasing the vault
+/// lock between batches so saves are never stuck behind a large first index.
+fn refresh_index_in_batches(state: &AppState) -> IpcResult<()> {
+    while state.with_workspace(|ws| ws.refresh_index_batch())? == horus_core::domain::INDEX_BATCH {}
+    Ok(())
+}
+
 /// Full-text search over page titles and content.
 #[tauri::command]
 #[specta::specta]
 pub async fn search(state: State<'_, AppState>, query: String) -> IpcResult<Vec<SearchHitDto>> {
+    refresh_index_in_batches(&state)?;
     state.with_workspace(|ws| {
         Ok(ws
             .search(&query)?
@@ -530,6 +538,7 @@ pub async fn page_backlinks(
     state: State<'_, AppState>,
     page_id: String,
 ) -> IpcResult<Vec<PageDto>> {
+    refresh_index_in_batches(&state)?;
     state.with_page(&page_id, |ws, id| {
         Ok(ws.backlinks(id)?.into_iter().map(PageDto::from).collect())
     })
@@ -539,6 +548,7 @@ pub async fn page_backlinks(
 #[tauri::command]
 #[specta::specta]
 pub async fn page_graph(state: State<'_, AppState>) -> IpcResult<PageGraphDto> {
+    refresh_index_in_batches(&state)?;
     state.with_workspace(|ws| {
         let graph = ws.page_graph()?;
         Ok(PageGraphDto {

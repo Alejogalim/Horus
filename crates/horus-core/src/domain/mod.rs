@@ -21,7 +21,7 @@ mod backup;
 mod index;
 mod projects;
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
-pub use index::{PageGraph, SearchHit, MAX_SEARCH_RESULTS};
+pub use index::{PageGraph, SearchHit, INDEX_BATCH, MAX_SEARCH_RESULTS};
 pub use projects::{FileEntry, ProjectSummary, MAX_DIR_ENTRIES};
 
 /// Pending updates are folded into `page_docs` once a page reaches this many.
