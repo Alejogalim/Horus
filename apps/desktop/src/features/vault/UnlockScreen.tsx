@@ -2,8 +2,9 @@ import { useEffect, useState, type SubmitEventHandler } from "react";
 import { ParticleField } from "../../components/ParticleField";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
-import { IpcCallError, ipc, type Backup } from "../../lib/ipc";
+import { IpcCallError, ipc, type Backup, type PassphraseStrength } from "../../lib/ipc";
 import { prefersReducedMotion } from "../../lib/transition";
+import { PassphraseMeter } from "./PassphraseMeter";
 import { RecoveryKeyCard } from "./RecoveryKeyCard";
 
 const MIN_LENGTH = 8;
@@ -58,7 +59,12 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
   const [view, setView] = useState<View>({ name: "main" });
   const [location, setLocation] = useState<string | null>(null);
   const [backups, setBackups] = useState<Backup[]>([]);
+  const [passphraseValue, setPassphraseValue] = useState("");
+  const [strength, setStrength] = useState<PassphraseStrength | null>(null);
+  const [allowWeak, setAllowWeak] = useState(false);
   const creating = mode === "create";
+  const newPassphrase = creating || view.name === "recover";
+  const weak = newPassphrase && passphraseValue.length >= MIN_LENGTH && strength !== null && strength.level < 2;
 
   useEffect(() => {
     ipc.vaultLocation().then(setLocation, () => undefined);
@@ -70,6 +76,10 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
 
   const show = (next: View) => {
     setFailure(null);
+    // A new form starts with an empty field, whatever was typed before.
+    setPassphraseValue("");
+    setStrength(null);
+    setAllowWeak(false);
     setView(next);
   };
 
@@ -85,11 +95,14 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const passphrase = String(data.get("passphrase") ?? "");
+    const passphrase = passphraseValue;
     const confirm = String(data.get("confirm") ?? "");
     const recoveryKey = String(data.get("recovery") ?? "");
     const recovering = view.name === "recover";
     form.reset();
+    setPassphraseValue("");
+    setStrength(null);
+    setAllowWeak(false);
 
     if ((creating || recovering) && passphrase !== confirm) {
       fail("The two passphrases don't match. Type them again.");
@@ -123,7 +136,7 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
     setBusy(true);
     setFailure(null);
     try {
-      await ipc.backupRestore(backup.name);
+      await ipc.backupRestore(backup.name, backup.source);
       // Start over: the vault on disk is a different one now.
       window.location.reload();
     } catch {
@@ -153,8 +166,6 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
             ? "Everything you write in Horus is encrypted with this passphrase. You'll get a recovery key to write down in case you forget it."
             : "Your notes stay encrypted on this device until you enter the passphrase."
           : null;
-
-  const newPassphrase = creating || view.name === "recover";
 
   return (
     <main className="gate" data-leaving={leaving || undefined}>
@@ -200,9 +211,24 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
                 autoComplete={newPassphrase ? "new-password" : "current-password"}
                 aria-invalid={failure ? true : undefined}
                 className="field-input"
+                value={passphraseValue}
+                onChange={(event) => {
+                  setPassphraseValue(event.target.value);
+                  setAllowWeak(false);
+                }}
               />
               {newPassphrase && <span className="field-hint">At least {MIN_LENGTH} characters.</span>}
             </label>
+            {newPassphrase && <PassphraseMeter value={passphraseValue} onStrength={setStrength} />}
+            {weak && !allowWeak && (
+              <p className="strength-weak" role="status">
+                <Icon name="alert" />
+                This passphrase would be easy to guess.
+                <button type="button" className="link" onClick={() => setAllowWeak(true)}>
+                  Use it anyway
+                </button>
+              </p>
+            )}
             {newPassphrase && (
               <label className="field">
                 <span className="field-label">Repeat passphrase</span>
@@ -222,7 +248,11 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
                 {failure.message}
               </p>
             )}
-            <button type="submit" disabled={busy} className="btn btn-primary btn-wide">
+            <button
+              type="submit"
+              disabled={busy || (weak && !allowWeak)}
+              className="btn btn-primary btn-wide"
+            >
               {view.name === "recover"
                 ? busy
                   ? "Recovering…"
@@ -275,6 +305,7 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
                   <li key={backup.name}>
                     <button className="backup-row" onClick={() => show({ name: "restore", chosen: backup })}>
                       {BACKUP_DATE.format(new Date(backup.createdAt))}
+                      {backup.source === "second" && <span className="backup-where"> · second folder</span>}
                     </button>
                   </li>
                 ))}

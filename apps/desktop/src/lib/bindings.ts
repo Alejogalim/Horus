@@ -83,8 +83,8 @@ export const commands = {
 	vaultNewRecoveryKey: (passphrase: string) => __TAURI_INVOKE<string>("vault_new_recovery_key", { passphrase }),
 	vaultHasRecoveryKey: () => __TAURI_INVOKE<boolean>("vault_has_recovery_key"),
 	/**
-	 *  Backups on this device, newest first. Works while locked, so a backup can
-	 *  be restored from the unlock screen; it reveals only dates and sizes.
+	 *  Backups in both locations, newest first. Works while locked, so a backup
+	 *  can be restored from the unlock screen; it reveals only dates and sizes.
 	 */
 	backupList: () => __TAURI_INVOKE<BackupDto[]>("backup_list"),
 	backupNow: () => __TAURI_INVOKE<BackupDto>("backup_now"),
@@ -92,7 +92,41 @@ export const commands = {
 	 *  Replace the vault with a backup. Only while locked; the files replaced are
 	 *  kept in `backups/replaced-<time>/`.
 	 */
-	backupRestore: (name: string) => __TAURI_INVOKE<null>("backup_restore", { name }),
+	backupRestore: (name: string, source: string) => __TAURI_INVOKE<null>("backup_restore", { name, source }),
+	hardeningStatus: () => __TAURI_INVOKE<HardeningStatusDto_Serialize>("hardening_status"),
+	/**
+	 *  Change the idle limit. The choices are the ones the panel offers; anything
+	 *  else is refused rather than silently replaced.
+	 */
+	hardeningSetAutoLock: (minutes: number) => __TAURI_INVOKE<HardeningStatusDto_Serialize>("hardening_set_auto_lock", { minutes }),
+	/**  Turn locking on sleep and screen lock on or off. */
+	hardeningSetLockOnSleep: (enabled: boolean) => __TAURI_INVOKE<HardeningStatusDto_Serialize>("hardening_set_lock_on_sleep", { enabled }),
+	/**
+	 *  A throttled activity ping from the webview. Door requests and background
+	 *  jobs never send one, so they cannot keep the vault open.
+	 */
+	hardeningActivityPing: () => __TAURI_INVOKE<null>("hardening_activity_ping"),
+	/**
+	 *  The page finished its savers (or gave up) for an automatic lock. This only
+	 *  answers the pending request; it never locks or unlocks by itself, and a
+	 *  late answer finds nothing to signal.
+	 */
+	lockSaveDone: () => __TAURI_INVOKE<null>("lock_save_done"),
+	/**
+	 *  Choose the second backup folder with the system dialog. The webview never
+	 *  sends a path. Returns null if the dialog was cancelled.
+	 */
+	backupSecondFolderPick: () => __TAURI_INVOKE<HardeningStatusDto_Serialize | null>("backup_second_folder_pick"),
+	/**
+	 *  Forget the second folder. Backups stay where they are: this only stops the
+	 *  copies.
+	 */
+	backupSecondFolderClear: () => __TAURI_INVOKE<HardeningStatusDto_Serialize>("backup_second_folder_clear"),
+	/**
+	 *  Estimate a passphrase's strength. Works while locked: the create-vault form
+	 *  needs it before there is an open vault.
+	 */
+	passphraseStrength: (passphrase: string) => __TAURI_INVOKE<PassphraseStrengthDto_Serialize>("passphrase_strength", { passphrase }),
 	/**  Put a page inside another page, or at the top level when `parent_id` is null. */
 	pageMove: (pageId: string, parentId: string | null) => __TAURI_INVOKE<null>("page_move", { pageId, parentId }),
 	/**  Full-text search over page titles and content. */
@@ -433,6 +467,36 @@ export type BackupDto = {
 	/**  Unix milliseconds. */
 	created_at: number | null,
 	size_bytes: number | null,
+	/**  `local` (the data folder) or `second` (the chosen folder). */
+	source: string,
+};
+
+export type BackupStatusDto = BackupStatusDto_Serialize | BackupStatusDto_Deserialize;
+
+export type BackupStatusDto_Deserialize = {
+	name: string,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	size_bytes: number | null,
+	/**  `null` while the check is still running, then true or false. */
+	verified?: boolean | null,
+	/**  What the check found, when it failed. */
+	failure?: string | null,
+	/**  Why the copy to the second folder failed, if it did. */
+	second_folder_error?: string | null,
+};
+
+export type BackupStatusDto_Serialize = {
+	name: string,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	size_bytes: number | null,
+	/**  `null` while the check is still running, then true or false. */
+	verified: boolean | null,
+	/**  What the check found, when it failed. */
+	failure: string | null,
+	/**  Why the copy to the second folder failed, if it did. */
+	second_folder_error: string | null,
 };
 
 export type BreachResultDto = {
@@ -762,6 +826,48 @@ export type GraphNodeDto = {
 	agent: boolean,
 };
 
+export type HardeningStatusDto = HardeningStatusDto_Serialize | HardeningStatusDto_Deserialize;
+
+export type HardeningStatusDto_Deserialize = {
+	/**  Minutes of inactivity before locking; 0 means never. */
+	auto_lock_minutes: number,
+	/**  Lock on sleep and screen lock. On by default. */
+	lock_on_sleep: boolean,
+	/**
+	 *  Whether this system has lock events at all (Linux does; Windows and
+	 *  macOS say "not supported yet").
+	 */
+	system_lock_supported: boolean,
+	/**  Whether the listeners are actually receiving events right now. */
+	system_lock_available: boolean,
+	/**  The chosen second folder, if any. */
+	second_folder?: string | null,
+	/**  Why the second folder could not be reached at the last attempt. */
+	second_folder_error?: string | null,
+	/**  The newest backup and whether it has been verified. */
+	newest_backup?: BackupStatusDto_Deserialize | null,
+};
+
+export type HardeningStatusDto_Serialize = {
+	/**  Minutes of inactivity before locking; 0 means never. */
+	auto_lock_minutes: number,
+	/**  Lock on sleep and screen lock. On by default. */
+	lock_on_sleep: boolean,
+	/**
+	 *  Whether this system has lock events at all (Linux does; Windows and
+	 *  macOS say "not supported yet").
+	 */
+	system_lock_supported: boolean,
+	/**  Whether the listeners are actually receiving events right now. */
+	system_lock_available: boolean,
+	/**  The chosen second folder, if any. */
+	second_folder: string | null,
+	/**  Why the second folder could not be reached at the last attempt. */
+	second_folder_error: string | null,
+	/**  The newest backup and whether it has been verified. */
+	newest_backup: BackupStatusDto_Serialize | null,
+};
+
 /**  What an import created, for the summary the person is shown. */
 export type ImportSummaryDto = {
 	root_page_id: string,
@@ -1031,6 +1137,28 @@ export type PairedAppDto_Serialize = {
 	token: string,
 	/**  The exact command that pairs a Claude Code session with this app. */
 	mcp_command: string,
+};
+
+export type PassphraseStrengthDto = PassphraseStrengthDto_Serialize | PassphraseStrengthDto_Deserialize;
+
+export type PassphraseStrengthDto_Deserialize = {
+	/**  1 (very weak) to 4 (strong). Advice only; the minimum length is the rule. */
+	level: number,
+	label: string,
+	/**  One calm line, never the passphrase itself. */
+	hint: string,
+	warning?: string | null,
+	suggestions: string[],
+};
+
+export type PassphraseStrengthDto_Serialize = {
+	/**  1 (very weak) to 4 (strong). Advice only; the minimum length is the rule. */
+	level: number,
+	label: string,
+	/**  One calm line, never the passphrase itself. */
+	hint: string,
+	warning: string | null,
+	suggestions: string[],
 };
 
 export type PendingTourDto = PendingTourDto_Serialize | PendingTourDto_Deserialize;

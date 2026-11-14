@@ -44,6 +44,9 @@ import {
   type DocumentHitDto_Serialize,
   type DocumentSemanticHitDto_Serialize,
   type SessionDto,
+  type HardeningStatusDto_Serialize,
+  type BackupStatusDto_Serialize,
+  type PassphraseStrengthDto_Serialize,
 } from "./bindings";
 import { listen } from "@tauri-apps/api/event";
 import { base64ToBytes, bytesToBase64 } from "./base64";
@@ -527,6 +530,40 @@ export interface Backup {
   name: string;
   createdAt: number;
   sizeBytes: number;
+  /** The data folder, or the chosen second folder. */
+  source: "local" | "second";
+}
+
+/** One backup and whether its check has run. */
+export interface BackupStatus {
+  name: string;
+  createdAt: number;
+  sizeBytes: number;
+  /** `null` while the check is still running. */
+  verified: boolean | null;
+  failure: string | null;
+  secondFolderError: string | null;
+}
+
+/** The hardened vault's choices and the newest backup's state. */
+export interface HardeningStatus {
+  autoLockMinutes: number;
+  lockOnSleep: boolean;
+  systemLockSupported: boolean;
+  systemLockAvailable: boolean;
+  secondFolder: string | null;
+  secondFolderError: string | null;
+  newestBackup: BackupStatus | null;
+}
+
+/** What the passphrase meter shows. Advice only; the minimum length is the rule. */
+export interface PassphraseStrength {
+  /** 1 (very weak) to 4 (strong). */
+  level: number;
+  label: string;
+  hint: string;
+  warning: string | null;
+  suggestions: string[];
 }
 
 export interface FileEntry {
@@ -839,8 +876,51 @@ function toProjectContent(dto: ProjectContentDto_Serialize): ProjectContent {
   };
 }
 
-function toBackup(dto: { name: string; created_at: number | null; size_bytes: number | null }): Backup {
-  return { name: dto.name, createdAt: dto.created_at ?? 0, sizeBytes: dto.size_bytes ?? 0 };
+function toBackup(dto: {
+  name: string;
+  created_at: number | null;
+  size_bytes: number | null;
+  source: string;
+}): Backup {
+  return {
+    name: dto.name,
+    createdAt: dto.created_at ?? 0,
+    sizeBytes: dto.size_bytes ?? 0,
+    source: dto.source === "second" ? "second" : "local",
+  };
+}
+
+function toBackupStatus(dto: BackupStatusDto_Serialize): BackupStatus {
+  return {
+    name: dto.name,
+    createdAt: dto.created_at ?? 0,
+    sizeBytes: dto.size_bytes ?? 0,
+    verified: dto.verified ?? null,
+    failure: dto.failure ?? null,
+    secondFolderError: dto.second_folder_error ?? null,
+  };
+}
+
+function toHardeningStatus(dto: HardeningStatusDto_Serialize): HardeningStatus {
+  return {
+    autoLockMinutes: dto.auto_lock_minutes,
+    lockOnSleep: dto.lock_on_sleep,
+    systemLockSupported: dto.system_lock_supported,
+    systemLockAvailable: dto.system_lock_available,
+    secondFolder: dto.second_folder ?? null,
+    secondFolderError: dto.second_folder_error ?? null,
+    newestBackup: dto.newest_backup ? toBackupStatus(dto.newest_backup) : null,
+  };
+}
+
+function toPassphraseStrength(dto: PassphraseStrengthDto_Serialize): PassphraseStrength {
+  return {
+    level: dto.level,
+    label: dto.label,
+    hint: dto.hint,
+    warning: dto.warning ?? null,
+    suggestions: dto.suggestions,
+  };
 }
 
 /** The backend marks matched words with U+0002 … U+0003. */
@@ -1037,6 +1117,54 @@ export function onProjectsChanged(listener: () => void): () => void {
   };
 }
 
+/** Fires when a backup's copy or check moved on. Returns an unsubscribe. */
+export function onBackupChanged(listener: () => void): () => void {
+  let stop: (() => void) | null = null;
+  let cancelled = false;
+  void listen("horus-backup-changed", () => listener()).then((unlisten) => {
+    if (cancelled) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
+}
+
+/**
+ * Fires when an automatic lock (idle, sleep or screen lock) wants the page to
+ * finish its saves first. Answer with `lockSaveDone`; Rust waits at most 1.5 s.
+ */
+export function onLockPending(listener: () => void): () => void {
+  let stop: (() => void) | null = null;
+  let cancelled = false;
+  void listen("horus-lock-pending", () => listener()).then((unlisten) => {
+    if (cancelled) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
+}
+
+/**
+ * Fires when the vault locked itself (sleep, screen lock or idle). The window
+ * must go back to the unlock screen, discarding every decrypted value.
+ */
+export function onVaultLocked(listener: () => void): () => void {
+  let stop: (() => void) | null = null;
+  let cancelled = false;
+  void listen("horus-vault-locked", () => listener()).then((unlisten) => {
+    if (cancelled) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
+}
+
 /** Fires when a document, folder or version changed. Returns an unsubscribe. */
 export function onDocumentsChanged(listener: () => void): () => void {
   let stop: (() => void) | null = null;
@@ -1079,7 +1207,28 @@ export const ipc = {
   vaultHasRecoveryKey: (): Promise<boolean> => call(commands.vaultHasRecoveryKey()),
   backupList: async (): Promise<Backup[]> => (await call(commands.backupList())).map(toBackup),
   backupNow: async (): Promise<Backup> => toBackup(await call(commands.backupNow())),
-  backupRestore: (name: string): Promise<void> => call(commands.backupRestore(name)).then(done),
+  /** Restores the copy the person picked, from the data folder or the second one. */
+  backupRestore: (name: string, source: Backup["source"]): Promise<void> =>
+    call(commands.backupRestore(name, source)).then(done),
+  hardeningStatus: async (): Promise<HardeningStatus> =>
+    toHardeningStatus(await call(commands.hardeningStatus())),
+  hardeningSetAutoLock: async (minutes: number): Promise<HardeningStatus> =>
+    toHardeningStatus(await call(commands.hardeningSetAutoLock(minutes))),
+  hardeningSetLockOnSleep: async (enabled: boolean): Promise<HardeningStatus> =>
+    toHardeningStatus(await call(commands.hardeningSetLockOnSleep(enabled))),
+  hardeningActivityPing: (): Promise<void> => call(commands.hardeningActivityPing()).then(done),
+  /** Answers an automatic lock's save request. It never locks by itself. */
+  lockSaveDone: (): Promise<void> => call(commands.lockSaveDone()).then(done),
+  /** Opens the system folder dialog. Null when it was cancelled. */
+  backupSecondFolderPick: async (): Promise<HardeningStatus | null> => {
+    const status = await call(commands.backupSecondFolderPick());
+    return status ? toHardeningStatus(status) : null;
+  },
+  backupSecondFolderClear: async (): Promise<HardeningStatus> =>
+    toHardeningStatus(await call(commands.backupSecondFolderClear())),
+  /** Advice only; the passphrase is sent once and never kept. */
+  passphraseStrength: async (passphrase: string): Promise<PassphraseStrength> =>
+    toPassphraseStrength(await call(commands.passphraseStrength(passphrase))),
   vaultUnlock: (passphrase: string): Promise<void> =>
     call(commands.vaultUnlock(passphrase)).then(() => undefined),
   vaultLock: (): Promise<void> => call(commands.vaultLock()).then(() => undefined),

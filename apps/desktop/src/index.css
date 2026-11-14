@@ -5749,3 +5749,85 @@ button.twisty:hover {
 .documents-row-icon {
   color: var(--faint);
 }
+
+/* ---------- Passphrase meter ---------- */
+
+.strength {
+  display: grid;
+  gap: 0.4rem;
+}
+.strength-bars {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.3rem;
+}
+.strength-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  transition: background 0.2s var(--ease);
+}
+.strength-bar[data-filled] {
+  background: var(--muted);
+}
+.strength[data-level="1"] .strength-bar[data-filled] {
+  background: var(--red);
+}
+.strength[data-level="2"] .strength-bar[data-filled] {
+  background: color-mix(in srgb, var(--red) 55%, var(--muted));
+}
+.strength[data-level="4"] .strength-bar[data-filled] {
+  background: var(--text);
+}
+.strength-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: baseline;
+  font-size: 0.82rem;
+}
+.strength-label {
+  color: var(--muted);
+  font-weight: 500;
+}
+.strength-label[data-level="1"] {
+  color: var(--red);
+}
+.strength-hint {
+  color: var(--faint);
+}
+.strength-weak {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+.strength-weak .icon {
+  align-self: center;
+  color: var(--red);
+  flex: none;
+}
+.strength-weak .link {
+  margin-left: 0.1rem;
+}
+.panel-warn {
+  color: var(--faint);
+}
+.panel-spaced {
+  margin-top: 0.5rem;
+}
+.backup-check {
+  display: flex;
+  gap: 0.4rem;
+  align-items: flex-start;
+}
+.backup-check .icon {
+  margin-top: 0.18em;
+  color: var(--muted);
+  flex: none;
+}
+.backup-where {
+  color: var(--faint);
+}

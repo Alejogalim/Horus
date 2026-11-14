@@ -28,7 +28,9 @@ use zeroize::Zeroizing;
 use crate::{Error, Result};
 
 mod recovery;
+mod strength;
 pub use recovery::RecoveryKey;
+pub use strength::{passphrase_strength, PassphraseStrength};
 
 pub const HEADER_FILE: &str = "header.json";
 pub const DATABASE_FILE: &str = "vault.db";
@@ -116,7 +118,10 @@ struct WrappedDek {
     ciphertext: String,
 }
 
-/// The 256-bit key handed to SQLCipher. Zeroed on drop.
+/// The 256-bit key handed to SQLCipher. Zeroed on drop. Cloning keeps a second
+/// copy in memory while the vault is unlocked, which backup verification needs
+/// to open a backup read-only; both copies are zeroed when dropped.
+#[derive(Clone)]
 pub struct DatabaseKey(Zeroizing<[u8; KEY_LEN]>);
 
 impl DatabaseKey {

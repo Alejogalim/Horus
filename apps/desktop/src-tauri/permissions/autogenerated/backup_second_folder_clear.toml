@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backup-second-folder-clear"
+description = "Enables the backup_second_folder_clear command without any pre-configured scope."
+commands.allow = ["backup_second_folder_clear"]
+
+[[permission]]
+identifier = "deny-backup-second-folder-clear"
+description = "Denies the backup_second_folder_clear command without any pre-configured scope."
+commands.deny = ["backup_second_folder_clear"]

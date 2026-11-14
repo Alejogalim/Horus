@@ -49,7 +49,7 @@ What is left to build, organised by feature. Last updated 14 November 2026: Mile
 
 | Area | State |
 |---|---|
-| Vault | Done: encryption, recovery key, passphrase change, auto-lock, daily backups, restore |
+| Vault | Done: encryption, recovery key, passphrase change and strength meter, idle lock in Rust, lock on sleep and screen lock, daily backups with a second folder, retention and verification, restore; threat model in `docs/THREAT_MODEL.md` |
 | Life | Done: editor, slash menu, nested pages, links and backlinks, search, tables, pictures, Markdown export, trash |
 | Projects | Done (Feature 2): a plain `projects.db` (notes, tags, links, tours, activity), the door answers `list_projects`, `get_project` and `project_graph` **while locked**, agents write notes, tags, links, tour steps and draft tours, activity marks in the graph, a cross-project map, and tours written by agents |
 | Life and the door | Done (Feature 1): MCP and HTTP door with pairing, scopes, Private and a log; Inbox; Markdown export and import; collections; search by meaning; tags, drag to reorder, daily note, quick capture, math, icons, templates |
