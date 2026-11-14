@@ -183,7 +183,7 @@ pub fn tools() -> Vec<Tool> {
             scope: SEMANTIC_READ,
             section: Section::Semantic,
             writes: false,
-            handler: semantic_search,
+            handler: super::registry::Handler::Vault(semantic_search),
         },
         Tool {
             name: "changes_since",
@@ -192,7 +192,7 @@ pub fn tools() -> Vec<Tool> {
             scope: LIFE_READ,
             section: Section::Life,
             writes: false,
-            handler: changes_since,
+            handler: super::registry::Handler::Vault(changes_since),
         },
     ]
 }
@@ -305,7 +305,12 @@ mod tests {
         let visibility = Visibility::load(ws.store().conn(), app.scopes.clone()).unwrap();
         let ctx = super::super::context::DoorContext::new(app, ws, visibility);
         let tool = tools().into_iter().find(|t| t.name == tool).unwrap();
-        (tool.handler)(&ctx, input)
+        match tool.handler {
+            crate::door::registry::Handler::Vault(handler) => handler(&ctx, input),
+            crate::door::registry::Handler::Projects(_) => {
+                unreachable!("semantic tools are not Projects tools")
+            }
+        }
     }
 
     #[test]

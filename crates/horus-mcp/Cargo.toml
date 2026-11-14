@@ -16,6 +16,8 @@ serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "io-util", "net", "io-std", "time"] }
 
 [dev-dependencies]
+rusqlite = { version = "0.42.0", features = ["bundled-sqlcipher"] }
 secrecy = "0.10.3"
 tempfile = "3.27.0"
+uuid = { version = "1.29.2", features = ["v7"] }
 yrs = "0.28.1"

@@ -26,7 +26,8 @@ Every request carries that token. Horus:
 
 1. hashes the token, looks the app up by the hash, and compares in constant time;
 2. refuses a **revoked** app at once, even on a connection that is already open;
-3. refuses every request while the vault is **locked** (`locked`);
+3. refuses every request while the vault is **locked** (`locked`) — except a
+   Projects tool, which keeps answering from the plain `projects.db`;
 4. checks the tool's **scope** against the app's scopes (`forbidden`);
 5. runs the tool, then removes any page the app may not see (**Private** and
    scope filters) from the result;
@@ -60,7 +61,9 @@ title the app is not allowed to know.
   the operating system and written to `door-port` in Horus' data folder, so
   nothing is hard-coded. `HORUS_DOOR_PORT` asks for a fixed port (development
   only). The door is **off until at least one app is paired**, and stops when the
-  last app is revoked, on lock and on quit.
+  last app is revoked and on quit. Locking does **not** stop it while a paired
+  app holds a Projects scope: that app keeps reaching Projects, and every other
+  tool answers `locked`.
 
 ## The local socket protocol
 
@@ -133,6 +136,8 @@ add their own scope; the model does not change.
 | `life:inbox` | Add notes and proposed edits to the Inbox you review. Never changes a page on its own. |
 | `collections:read` | Read collections, their fields and their entries. |
 | `semantic:read` | Search by meaning, using the local embedding model. |
+| `projects:read` | List projects, read one project and its graph. Answers **while the vault is locked**. |
+| `projects:write` | Write notes, tags, links, tour steps and draft tours into a project. Answers **while the vault is locked**. |
 
 **Resource filters**, per app:
 
@@ -503,6 +508,218 @@ an unknown id marked `removed` is safe to ignore.
 that leaves an app's tag or subtree filter is simply not reported; the app may
 keep a stale id, and `get_page` on it answers `not_found`.
 
+## Projects
+
+Projects are the one part of Horus that is **not encrypted** (decision
+[0004](decisions/0004-projects-outside-the-vault.md)). They live in a plain
+`projects.db` next to the vault, so their tools answer while the vault is
+locked. Everything here returns what Horus knows about a project; it never
+returns a file path, and a write never changes a file on disk.
+
+A **project node** target is one of:
+
+| Target | Names |
+|---|---|
+| `project` | the project itself |
+| `folder:<relative path>` | a folder inside the project |
+| `file:<relative path>` | a file inside the project |
+| `note:<id>` | a plain project note, or a Life page that is a project note |
+| `tour:<id>` | a tour |
+
+A relative path is checked against the project root: no leading `/`, no `..`,
+and, when the folder is on this device, the entry must exist inside it and
+symlinks may not escape. A tag or link that names something else answers
+`invalid_input`.
+
+The graph node ids are the ones the Map draws (`apps/desktop/src/features/projects/graphModel.ts`):
+`p:<project>`, `f:<project>:<path>`, `n:<id>`, `t:<tag>`, `tr:<tour>`,
+`pt:<draft>`, `m:<parent>`.
+
+### `list_projects`
+
+Every project, with what its card shows. Answers while locked.
+
+```json
+{}
+```
+
+```json
+[
+  {
+    "id": "0192…",
+    "name": "Horus",
+    "available": true,
+    "readme": {"name": "README.md", "excerpt": "# Horus\n…"},
+    "languages": [{"name": "Rust", "bytes": 120000, "files": 42}],
+    "files": 210, "dirs": 31, "bytes": 1840000,
+    "modified_at": 1731580000000, "truncated": false,
+    "git": {"branch": "main", "changed": 2,
+            "commits": [{"hash": "29dcf99", "subject": "…", "author": "…", "at": 1731580000000}]}
+  }
+]
+```
+
+`available` is false when the folder is not on this device; the rest of the
+card is then empty. `readme` and `git` may be `null` (no README, no repository).
+`GET /v1/projects`.
+
+### `get_project`
+
+One project: the same card, plus counts of its notes, tags, tours and draft
+tours. Answers while locked.
+
+```json
+{"id": "0192…"}
+```
+
+```json
+{"id": "0192…", "name": "Horus", "available": true, "readme": {…},
+ "languages": […], "files": 210, "dirs": 31, "bytes": 1840000,
+ "modified_at": 1731580000000, "truncated": false, "git": {…},
+ "notes": 3, "tags": 4, "tours": 1, "draft_tours": 1}
+```
+
+`GET /v1/projects/{id}`.
+
+### `project_graph`
+
+The nodes and edges the Map draws: the project, its folders and files, notes,
+tags, links and tours. `depth` is how many folder levels to expand (0–4,
+default 2). Answers while locked; Life notes appear only while unlocked and
+only when this app may read them (Private, tag and subtree filters apply).
+
+```json
+{"id": "0192…", "depth": 2}
+```
+
+```json
+{
+  "project": "0192…",
+  "nodes": [
+    {"id": "p:0192…", "label": "Horus", "kind": "project", "open": true, "faded": false, "agent": false},
+    {"id": "f:0192…:src/main.rs", "label": "main.rs", "kind": "file", "open": false, "faded": false, "agent": true},
+    {"id": "n:0193…", "label": "Auth lives in session.rs", "kind": "note", "open": false, "faded": false, "agent": true},
+    {"id": "t:auth", "label": "#auth", "kind": "tag", "open": false, "faded": false, "agent": true},
+    {"id": "tr:0194…", "label": "The walk", "kind": "tour", "open": false, "faded": false, "agent": false}
+  ],
+  "edges": [
+    {"source": "p:0192…", "target": "f:0192…:src/main.rs", "kind": "tree"},
+    {"source": "n:0193…", "target": "f:0192…:src/main.rs", "kind": "link"},
+    {"source": "f:0192…:src/main.rs", "target": "t:auth", "kind": "tag"}
+  ],
+  "truncated": false
+}
+```
+
+`kind` is `project`, `dir`, `file`, `note`, `tag`, `tour` or `more`.
+`agent` marks a node an app touched in the last 24 hours. `truncated` says a
+cap stopped the walk: **at most 500 nodes**, **at most 60 children per folder**,
+and `depth` never exceeds 4. Tags and links beyond the depth are kept as nodes.
+
+`GET /v1/projects/{id}/graph?depth=2`.
+
+### `add_project_note`
+
+Write a plain Markdown note into a project. The note records the app and the
+time, appears in the graph at once, and is logged. `markdown` is at most 256 KB;
+the title is the first useful line, at most 200 characters. Optionally name a
+`path` inside the project the note is about; a link from the note to it is
+added.
+
+```json
+{"project": "0192…", "markdown": "## Auth\n\nLives in session.rs.", "path": "src/session.rs"}
+```
+
+```json
+{"id": "0195…", "project_id": "0192…", "title": "Auth",
+ "markdown": "## Auth\n\nLives in session.rs.",
+ "origin_app": "Claude Code", "created_at": 1731580000000, "updated_at": 1731580000000}
+```
+
+`POST /v1/projects/{project}/notes`.
+
+### `tag`
+
+Put a tag on a project node. `tag` is trimmed, lower-cased and limited to 40
+characters. A project holds at most 2000 tags; past that the call answers
+`rate_limited` with a message. The same tag on the same node twice is one row.
+
+```json
+{"project": "0192…", "target": "file:src/main.rs", "tag": "#rust"}
+```
+
+```json
+{"project_id": "0192…", "target": "file:src/main.rs", "tag": "rust",
+ "origin_app": "Claude Code", "created_at": 1731580000000}
+```
+
+`POST /v1/projects/{project}/tags`.
+
+### `link`
+
+Connect two project nodes. Both ends use the target syntax above and are
+checked against the project root. A project holds at most 2000 links.
+
+```json
+{"project": "0192…", "from": "note:0195…", "to": "file:src/main.rs"}
+```
+
+```json
+{"id": "0196…", "project_id": "0192…", "source": "note:0195…",
+ "target": "file:src/main.rs", "origin_app": "Claude Code", "created_at": 1731580000000}
+```
+
+`POST /v1/projects/{project}/links`.
+
+### `add_tour_step`
+
+Append one step to a tour, creating the tour when it does not exist. `tour` is
+a title or an id. A step is a path inside the project and the sentence shown
+while the Map is centred on it. At most 200 steps per tour and 2000 characters
+per sentence.
+
+```json
+{"project": "0192…", "tour": "The walk", "path": "src/main.rs", "note": "Start at the entry point."}
+```
+
+```json
+{"id": "0194…", "project_id": "0192…", "title": "The walk",
+ "origin_app": "Claude Code", "created_at": 1731580000000, "updated_at": 1731580000000,
+ "steps": [{"position": 0, "path": "src/main.rs", "note": "Start at the entry point.",
+            "origin_app": "Claude Code", "created_at": 1731580000000}]}
+```
+
+`POST /v1/projects/{project}/tour-steps`.
+
+### `draft_tour`
+
+Draft a tour and leave it for the owner to accept or reject. It waits in
+`pending_tours`, works while locked, and appears in the Inbox under **Tours
+waiting** and on the project page once unlocked. Same caps idea as the Inbox:
+**50 drafts per project and 200 in total**; past either, this answers
+`rate_limited` until the owner reviews one. Accepting turns the draft into a
+real tour; rejecting deletes it.
+
+```json
+{"project": "0192…", "title": "The walk",
+ "steps": [{"path": "src/main.rs", "note": "Start here."}]}
+```
+
+```json
+{"id": "0197…", "project_id": "0192…", "project_name": "Horus",
+ "title": "The walk", "origin_app": "Claude Code", "created_at": 1731580000000,
+ "steps": [{"path": "src/main.rs", "note": "Start here."}]}
+```
+
+`POST /v1/projects/{project}/tours`.
+
+### Projects logging and live updates
+
+Every Projects request records app, time, tool, item count and result code in
+`projects.db`; the Connected apps screen shows those entries next to the vault
+log. A successful write emits the window event `horus-projects-changed`, so an
+open Map redraws without a reload.
+
 ## HTTP routes
 
 Everything is under `/v1`. `Authorization: Bearer <token>` on every request
@@ -522,6 +739,14 @@ except `GET /v1/health` and `GET /v1/tools`, which carry no vault data.
 | `GET` | `/v1/collections/{id}/entries` | `list_entries` |
 | `GET` | `/v1/semantic_search?q=` | `semantic_search` |
 | `GET` | `/v1/changes?since=` | `changes_since` |
+| `GET` | `/v1/projects` | `list_projects` |
+| `GET` | `/v1/projects/{id}` | `get_project` |
+| `GET` | `/v1/projects/{id}/graph?depth=` | `project_graph` |
+| `POST` | `/v1/projects/{project}/notes` | `add_project_note` |
+| `POST` | `/v1/projects/{project}/tags` | `tag` |
+| `POST` | `/v1/projects/{project}/links` | `link` |
+| `POST` | `/v1/projects/{project}/tour-steps` | `add_tour_step` |
+| `POST` | `/v1/projects/{project}/tours` | `draft_tour` |
 
 Example:
 
@@ -558,8 +783,11 @@ readable sentence, not a protocol error.
   and propose edits; both land in an Inbox the owner reviews, and `suggest_edit`
   changes a page only after the owner accepts it. Every write goes through the
   same scopes, Private rule and access log as a read.
-- Nothing in Horus can be reached through the door except Life (and, later, the
-  sections listed above). **Keys have no door at all**, and a test checks that no
-  route reaches them.
+- Nothing in Horus can be reached through the door except Life, collections and
+  Projects (and, later, the sections listed above). **Keys have no door at
+  all**, and a test checks that no route reaches them.
+- **Projects answer while the vault is locked**; every other tool answers
+  `locked`. A revoked token fails on the next Projects call, locked or not.
+  Projects writes change only Horus's own data, never a file on disk.
 - The door never returns a file path.
 - The log records what was asked and how much came back, never the content.

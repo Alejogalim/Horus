@@ -42,8 +42,27 @@ pub trait Backend: Send + Sync {
     /// The tool list for an authenticated caller, or `None` while locked.
     fn described_tools(&self, token: &str) -> Option<DoorResult<Value>>;
 
-    /// How many apps may still use the door, or `None` while locked. The
-    /// transports run only while this is above zero.
+    /// Run one Projects tool, which needs no unlocked vault. `None` when no
+    /// mirrored app can use the door, so the transport answers `locked`.
+    fn call_projects(
+        &self,
+        _token: &str,
+        _tool: &str,
+        _input: Value,
+        _kind: &'static str,
+    ) -> Option<DoorResult<ToolOutput>> {
+        None
+    }
+
+    /// Whether `token` names a live app in the Projects mirror. Only used to
+    /// pick the right rate-limit bucket; the request authenticates again.
+    fn mirror_token_is_valid(&self, _token: &str) -> bool {
+        false
+    }
+
+    /// The tool list for an authenticated caller, split by what can answer
+    /// right now, or `None` while locked. The transports run only while this
+    /// is above zero.
     fn active_app_count(&self) -> Option<i64>;
 
     /// Whether `token` names a live app, without running a tool. Used only to
@@ -79,6 +98,16 @@ fn handle_as(
     input: Value,
     kind: &'static str,
 ) -> DoorResult<ToolOutput> {
+    // A Projects tool runs from the plain store, so it answers while locked.
+    // Everything else needs the unlocked vault and says so.
+    let project_tool =
+        super::registry::find(tool).is_some_and(|tool| tool.section.answers_locked());
+    if project_tool {
+        return match backend.call_projects(token, tool, input, kind) {
+            Some(result) => result,
+            None => Err(DoorError::locked()),
+        };
+    }
     if !backend.is_unlocked() {
         return Err(DoorError::locked());
     }
@@ -91,14 +120,30 @@ fn handle_as(
 
 /// The tool list, for MCP's `tools/list` and `GET /v1/tools`. The token is
 /// checked first, so an unpaired caller learns nothing about the tools.
+///
+/// While locked the backend answers with the Projects tools only, because they
+/// are the only ones that can run.
 pub fn tools_list(backend: &dyn Backend, token: &str) -> DoorResult<Value> {
-    if !backend.is_unlocked() {
-        return Err(DoorError::locked());
-    }
     match backend.described_tools(token) {
-        None => Err(DoorError::locked()),
         Some(result) => result,
+        None => Err(DoorError::locked()),
     }
+}
+
+/// The tools that answer while the vault is locked. Used by a backend that has
+/// a Projects mirror and no open vault.
+pub fn projects_tools_json() -> Value {
+    Value::Array(
+        super::registry::describe()
+            .into_iter()
+            .filter(|tool| {
+                tool["name"]
+                    .as_str()
+                    .and_then(super::registry::find)
+                    .is_some_and(|found| found.section.answers_locked())
+            })
+            .collect(),
+    )
 }
 
 /// The tool list with no authentication, for `GET /v1/tools` before a vault is

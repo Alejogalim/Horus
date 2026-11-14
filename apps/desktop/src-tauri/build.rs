@@ -52,6 +52,7 @@ const COMMANDS: &[&str] = &[
     "door_update_app",
     "door_revoke_app",
     "door_app_log",
+    "door_projects_log",
     "door_status",
     "page_move_ordered",
     "page_set_icon",
@@ -99,6 +100,12 @@ const COMMANDS: &[&str] = &[
     "semantic_refresh_batch",
     "semantic_search",
     "semantic_rebuild",
+    "project_content",
+    "project_note_add",
+    "project_pending_tours",
+    "project_accept_tour",
+    "project_reject_tour",
+    "project_cross_graph",
 ];
 
 fn main() {

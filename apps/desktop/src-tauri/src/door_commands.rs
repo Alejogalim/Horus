@@ -95,6 +95,20 @@ impl From<&App> for AppDto {
     }
 }
 
+impl From<horus_core::door::projects::ProjectsLogEntry> for LogEntryDto {
+    fn from(entry: horus_core::door::projects::ProjectsLogEntry) -> Self {
+        Self {
+            id: entry.id.to_string(),
+            app_name: entry.app_name,
+            at: entry.at as f64,
+            kind: entry.kind,
+            name: entry.name,
+            item_count: entry.item_count as f64,
+            result_code: entry.result_code,
+        }
+    }
+}
+
 impl From<LogEntry> for LogEntryDto {
     fn from(entry: LogEntry) -> Self {
         Self {
@@ -163,8 +177,9 @@ pub async fn door_pair_app(
     let now = horus_core::door::now_ms();
     let (app, token) = state
         .door_workspace(|ws| apps::create(ws.store().conn(), &name, scopes, cloud_allowed, now))?;
-    // The row is committed and the workspace lock is released: now open the
-    // door, so the token just shown works at once instead of after a relock.
+    // Copy the new app into the Projects mirror first, then open the door, so
+    // a Projects token works at once.
+    state.sync_app_mirror(app.id);
     state.sync_door_transports();
     let mcp_command = format!(
         "claude mcp add horus -- {} --token {token}",
@@ -209,6 +224,7 @@ pub async fn door_update_app(
             Some(cloud_allowed),
         )
     })?;
+    state.sync_app_mirror(app.id);
     Ok(AppDto::from(&app))
 }
 
@@ -220,6 +236,7 @@ pub async fn door_revoke_app(state: State<'_, AppState>, app_id: String) -> IpcR
     let id = parse_app_id(&app_id)?;
     let now = horus_core::door::now_ms();
     state.door_workspace(|ws| apps::revoke(ws.store().conn(), id, now))?;
+    state.sync_app_mirror(id);
     // The transports stop when the last app goes.
     state.sync_door_transports();
     Ok(())
@@ -238,6 +255,24 @@ pub async fn door_app_log(
             .into_iter()
             .map(LogEntryDto::from)
             .collect())
+    })
+}
+
+/// One app's Projects requests, from the plain store, newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn door_projects_log(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> IpcResult<Vec<LogEntryDto>> {
+    let id = parse_app_id(&app_id)?;
+    state.with_projects(|store| {
+        Ok(
+            horus_core::door::projects::log_entries(store.conn(), Some(id), 200)?
+                .into_iter()
+                .map(LogEntryDto::from)
+                .collect(),
+        )
     })
 }
 

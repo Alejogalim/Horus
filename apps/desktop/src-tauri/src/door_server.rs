@@ -331,7 +331,8 @@ fn answer_socket_line_limited(
     };
     // A token that fails authentication charges the one shared bucket, so
     // guessing tokens is limited as a whole rather than per guess.
-    let authenticated = backend.is_unlocked() && backend.token_is_valid(&request.token);
+    let authenticated =
+        backend.token_is_valid(&request.token) || backend.mirror_token_is_valid(&request.token);
     let charge = {
         let now = Instant::now();
         let mut limiter = limiter
@@ -445,7 +446,7 @@ fn handle_http(request: Request, backend: &dyn Backend, limiter: &Mutex<RateLimi
         }
         return;
     };
-    let valid = backend.is_unlocked() && backend.token_is_valid(&token);
+    let valid = backend.token_is_valid(&token) || backend.mirror_token_is_valid(&token);
     if let Some(limited) = charge_for(limiter, &token, valid) {
         respond_error(request, &limited);
         return;

@@ -109,7 +109,7 @@ pub fn tools() -> Vec<Tool> {
             scope: LIFE_INBOX,
             section: Section::Life,
             writes: true,
-            handler: add_to_inbox,
+            handler: crate::door::registry::Handler::Vault(add_to_inbox),
         },
         Tool {
             name: "suggest_edit",
@@ -118,7 +118,7 @@ pub fn tools() -> Vec<Tool> {
             scope: LIFE_INBOX,
             section: Section::Life,
             writes: true,
-            handler: suggest_edit,
+            handler: crate::door::registry::Handler::Vault(suggest_edit),
         },
     ]
 }
@@ -183,7 +183,12 @@ mod tests {
         let visibility = Visibility::load(ws.store().conn(), app.scopes.clone()).unwrap();
         let ctx = DoorContext::new(app, ws, visibility);
         let tool = tools().into_iter().find(|t| t.name == tool).unwrap();
-        (tool.handler)(&ctx, input)
+        match tool.handler {
+            crate::door::registry::Handler::Vault(handler) => handler(&ctx, input),
+            crate::door::registry::Handler::Projects(_) => {
+                unreachable!("inbox has no Projects tool")
+            }
+        }
     }
 
     fn paragraph_update(text: &str) -> Vec<u8> {

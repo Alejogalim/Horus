@@ -34,6 +34,8 @@ pub enum Section {
     Life,
     Collections,
     Semantic,
+    /// Projects need no unlocked vault, so these tools answer while locked.
+    Projects,
 }
 
 impl Section {
@@ -42,7 +44,13 @@ impl Section {
             Section::Life => "life",
             Section::Collections => "collections",
             Section::Semantic => "semantic",
+            Section::Projects => "projects",
         }
+    }
+
+    /// Whether a tool of this section answers while the vault is locked.
+    pub fn answers_locked(self) -> bool {
+        matches!(self, Section::Projects)
     }
 }
 
@@ -77,9 +85,22 @@ impl ToolOutput {
     }
 }
 
-/// The handler signature every tool implements. It receives the authenticated
-/// request context (app, scopes, visibility, unlocked workspace) and its input.
-pub type Handler = fn(&DoorContext, Value) -> DoorResult<ToolOutput>;
+/// The handler signature every Life, collection and semantic tool implements.
+/// It receives the authenticated request context (app, scopes, visibility,
+/// unlocked workspace) and its input.
+pub type VaultHandler = fn(&DoorContext, Value) -> DoorResult<ToolOutput>;
+
+/// The handler signature every Projects tool implements. It needs no vault,
+/// only the plain project store, which is why it answers while locked.
+pub type ProjectsHandler =
+    fn(&mut super::projects::ProjectContext, Value) -> DoorResult<ToolOutput>;
+
+/// The two handler shapes a tool can have.
+#[derive(Clone, Copy)]
+pub enum Handler {
+    Vault(VaultHandler),
+    Projects(ProjectsHandler),
+}
 
 /// One friendly HTTP route under `/v1`, so `curl /v1/search?q=…` works without
 /// knowing the tool-call shape. The transport builds the tool's input from the
@@ -176,6 +197,7 @@ pub fn tools() -> Vec<Tool> {
     all.extend(super::inbox::tools());
     all.extend(super::collections::tools());
     all.extend(super::semantic::tools());
+    all.extend(super::projects::tools());
     all
 }
 
@@ -186,6 +208,7 @@ pub fn routes() -> Vec<HttpRoute> {
     all.extend(super::inbox::routes());
     all.extend(super::collections::routes());
     all.extend(super::semantic::routes());
+    all.extend(super::projects::routes());
     all
 }
 

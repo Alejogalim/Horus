@@ -37,6 +37,7 @@ pub mod error;
 pub mod inbox;
 pub mod life;
 pub mod log;
+pub mod projects;
 pub mod ratelimit;
 pub mod registry;
 pub mod scopes;
@@ -119,7 +120,12 @@ fn run(
     let visibility = visibility::Visibility::load(workspace.store().conn(), app.scopes.clone())
         .map_err(DoorError::from)?;
     let context = DoorContext::new(app, workspace, visibility);
-    (tool.handler)(&context, input)
+    match tool.handler {
+        registry::Handler::Vault(handler) => handler(&context, input),
+        // Reached only when a Projects tool is called on a path that holds the
+        // vault; the normal Projects pipeline runs from the plain store.
+        registry::Handler::Projects(_) => Err(DoorError::internal()),
+    }
 }
 
 #[cfg(test)]

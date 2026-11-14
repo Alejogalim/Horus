@@ -1933,6 +1933,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
  "horus-core",
+ "rusqlite",
  "secrecy",
  "serde",
  "serde_json",
@@ -1956,10 +1957,12 @@ version = "0.0.0"
 dependencies = [
  "horus-core",
  "rmcp",
+ "rusqlite",
  "secrecy",
  "serde_json",
  "tempfile",
  "tokio",
+ "uuid",
  "yrs",
 ]
 

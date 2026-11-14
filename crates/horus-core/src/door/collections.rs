@@ -303,7 +303,7 @@ pub fn tools() -> Vec<Tool> {
             scope: COLLECTIONS_READ,
             section: Section::Collections,
             writes: false,
-            handler: list_collections,
+            handler: crate::door::registry::Handler::Vault(list_collections),
         },
         Tool {
             name: "list_entries",
@@ -312,7 +312,7 @@ pub fn tools() -> Vec<Tool> {
             scope: COLLECTIONS_READ,
             section: Section::Collections,
             writes: false,
-            handler: list_entries,
+            handler: crate::door::registry::Handler::Vault(list_entries),
         },
     ]
 }
@@ -393,7 +393,12 @@ mod tests {
                 .find(|candidate| candidate.name == tool)
                 .unwrap()
         };
-        (tool.handler)(&ctx, input)
+        match tool.handler {
+            crate::door::registry::Handler::Vault(handler) => handler(&ctx, input),
+            crate::door::registry::Handler::Projects(_) => {
+                unreachable!("collections have no Projects tool")
+            }
+        }
     }
 
     fn insert_text(ws: &mut Workspace, page: Uuid, text: &str) {

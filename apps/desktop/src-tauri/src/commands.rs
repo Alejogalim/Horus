@@ -12,6 +12,7 @@ use base64::Engine;
 use horus_core::domain::{
     self, BackupInfo, FileEntry, FolderSummary, PageState, PageSummary, ProjectSummary, Workspace,
 };
+use horus_core::projects::{self as plain_projects, ProjectStore};
 use horus_core::vault::{self, RecoveryKey};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
@@ -45,6 +46,10 @@ pub struct AppState {
     data_dir: PathBuf,
     /// Shared so the door's transports, on their own threads, see a lock at once.
     session: Arc<Session<Workspace>>,
+    /// The plain Projects store: readable and writable while the vault is locked.
+    projects: Arc<Mutex<ProjectStore>>,
+    /// Tells the window that the project graph should be redrawn.
+    project_changed: Arc<dyn Fn() + Send + Sync>,
     /// Folder walks, so a dashboard refresh does not re-walk every project.
     summaries: Mutex<HashMap<Uuid, CachedSummary>>,
     /// One gate per project: a second request for the same walk waits for the
@@ -57,14 +62,105 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(data_dir: PathBuf) -> Self {
-        Self {
+    pub fn new(data_dir: PathBuf, app: Option<tauri::AppHandle>) -> horus_core::Result<Self> {
+        let projects = ProjectStore::open(&data_dir)?;
+        let project_changed: Arc<dyn Fn() + Send + Sync> = match app {
+            Some(handle) => Arc::new(move || {
+                use tauri::Emitter;
+                let _ = handle.emit("horus-projects-changed", ());
+            }),
+            None => Arc::new(|| {}),
+        };
+        Ok(Self {
             data_dir,
             session: Arc::new(Session::new()),
+            projects: Arc::new(Mutex::new(projects)),
+            project_changed,
             summaries: Mutex::new(HashMap::new()),
             walks: Mutex::new(HashMap::new()),
             close_pending: AtomicBool::new(false),
             door: Mutex::new(None),
+        })
+    }
+
+    /// The plain Projects store. Unlike the vault it needs no unlock, because
+    /// projects are the one unencrypted part of Horus.
+    pub(crate) fn projects(&self) -> std::sync::MutexGuard<'_, ProjectStore> {
+        self.projects
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn projects_arc(&self) -> Arc<Mutex<ProjectStore>> {
+        self.projects.clone()
+    }
+
+    /// Run `f` on the plain store and turn its error into an IPC error.
+    pub(crate) fn with_projects<T>(
+        &self,
+        f: impl FnOnce(&mut ProjectStore) -> horus_core::Result<T>,
+    ) -> IpcResult<T> {
+        Ok(f(&mut self.projects())?)
+    }
+
+    /// Reopen `projects.db`, e.g. after restoring a backup.
+    pub(crate) fn reopen_projects(&self) -> IpcResult<()> {
+        let mut guard = self.projects();
+        let fresh = ProjectStore::open(&self.data_dir)?;
+        *guard = fresh;
+        Ok(())
+    }
+
+    /// The Projects mirror count, used to keep the door running while locked.
+    pub(crate) fn mirror_app_count(&self) -> i64 {
+        plain_projects::mirror_active_count(self.projects().conn()).unwrap_or(0)
+    }
+
+    /// Copy one app's row into the Projects mirror after pair, update or
+    /// revoke. An app without a Projects scope is removed from the mirror.
+    pub(crate) fn sync_app_mirror(&self, app_id: Uuid) {
+        let store = self.projects();
+        let Some(result) = self.session.with(|workspace| {
+            horus_core::door::apps::get(workspace.store().conn(), app_id).map(|app| match app {
+                Some(app) => {
+                    let _ = plain_projects::mirror_put_with_hash(
+                        store.conn(),
+                        &app,
+                        workspace.store().conn(),
+                    );
+                }
+                None => {
+                    let _ = store
+                        .conn()
+                        .execute("DELETE FROM apps WHERE id = ?1", [app_id.to_string()]);
+                }
+            })
+        }) else {
+            return;
+        };
+        let _ = result;
+    }
+
+    /// Resync the Projects mirror and move projects out of the vault the first
+    /// time. Runs right after an unlock.
+    pub(crate) fn prepare_projects_after_unlock(&self) -> IpcResult<()> {
+        let mut projects = self.projects();
+        let outcome = self.session.with(|ws| {
+            plain_projects::mirror_sync(projects.conn_mut(), ws.store().conn())
+                .and_then(|()| plain_projects::migrate_from_vault(ws, &mut projects))
+        });
+        match outcome {
+            Some(Ok(outcome)) => {
+                if outcome.ran {
+                    eprintln!(
+                        "horus: moved {} projects, {} folders and {} tours into projects.db",
+                        outcome.projects_copied, outcome.folders_copied, outcome.tours_copied
+                    );
+                }
+                Ok(())
+            }
+            Some(Err(error)) => Err(IpcError::from(error)),
+            None => Err(IpcError::locked()),
         }
     }
 
@@ -85,14 +181,16 @@ impl AppState {
 
     /// Start or stop the door's transports to match whether any app is paired.
     ///
-    /// The door runs only while at least one app may use it: it starts when the
-    /// vault is unlocked with a paired app, and stops on lock, on quit and when
-    /// the last app is revoked.
+    /// The door runs whenever Horus runs and at least one app is paired: the
+    /// count comes from the vault while it is unlocked and from the Projects
+    /// mirror while it is locked. Locking does not stop the door if mirrored
+    /// apps exist; it only drops every capability except Projects, which the
+    /// service already enforces.
     pub fn sync_door_transports(&self) {
         let paired = self
             .session
             .with(|ws| horus_core::door::apps::active_count(ws.store().conn()).unwrap_or(0))
-            .unwrap_or(0)
+            .unwrap_or_else(|| self.mirror_app_count())
             > 0;
         let mut door = self
             .door
@@ -103,6 +201,8 @@ impl AppState {
                 let backend: Arc<dyn horus_core::door::Backend> =
                     Arc::new(crate::door_backend::SessionBackend::new(
                         self.session_arc(),
+                        self.projects_arc(),
+                        self.project_changed.clone(),
                         self.data_dir.clone(),
                     ));
                 *door = Some(crate::door_server::start(self.data_dir.clone(), backend));
@@ -209,13 +309,17 @@ impl AppState {
     /// were added, or `None` while locked. Paths come from the operating
     /// system's drop event, never from the webview.
     pub fn add_dropped_folders(&self, paths: &[PathBuf]) -> Option<usize> {
-        self.session.with(|ws| {
+        if !self.session.is_unlocked() {
+            return None;
+        }
+        let mut projects = self.projects();
+        Some(
             paths
                 .iter()
                 .filter(|path| path.is_dir())
-                .filter(|path| ws.add_project(path).is_ok())
-                .count()
-        })
+                .filter(|path| projects.add_project(path).is_ok())
+                .count(),
+        )
     }
 
     /// Read a picture dropped onto the window into a data URL, returning its
@@ -650,9 +754,13 @@ pub async fn backup_restore(state: State<'_, AppState>, name: String) -> IpcResu
         tauri::async_runtime::spawn_blocking(move || domain::restore_backup(&dir, &name)).await;
     state.session.finish(ticket, None);
     match result {
-        Ok(restored) => Ok(restored?),
-        Err(_) => Err(IpcError::internal()),
+        Ok(restored) => restored?,
+        Err(_) => return Err(IpcError::internal()),
     }
+    // The restored vault came with its own projects.db: reopen it so no
+    // connection keeps writing to the old file.
+    state.reopen_projects()?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -674,9 +782,12 @@ pub async fn vault_unlock(
             },
         )
         .await?;
+    // Move projects out of the vault the first time, and mirror the apps that
+    // may use Projects so the door can answer while locked.
+    state.prepare_projects_after_unlock()?;
     // Catch the index up in the background, so the first search is fast.
     std::thread::spawn(move || index_stale_pages(&app));
-    // The door serves only while the vault is unlocked and an app is paired.
+    // The door runs while Horus runs and at least one app is paired.
     state.sync_door_transports();
     Ok(())
 }
@@ -686,11 +797,12 @@ pub async fn vault_unlock(
 #[tauri::command]
 #[specta::specta]
 pub async fn vault_lock(state: State<'_, AppState>) -> IpcResult<()> {
-    // Cut every paired app off before the keys leave memory.
-    state.stop_door_transports();
     // A CSV preview holds file text in memory; it must not outlive the lock.
     crate::collection_commands::clear_csv_cache();
     state.session.lock();
+    // The door stays up if mirrored apps exist, but every non-Projects tool now
+    // answers `locked`; a lock is exactly what makes that true.
+    state.sync_door_transports();
     // Cached folder walks hold README text: do not keep it while locked.
     state.forget_summaries();
     Ok(())
@@ -1043,7 +1155,7 @@ pub async fn project_open(
 ) -> IpcResult<OpenOutcome> {
     state.with_workspace(|_| Ok(()))?;
     let id = parse_project_id(&project_id)?;
-    let path = state.with_workspace(|ws| ws.project_path(id, &rel_path))?;
+    let path = state.with_projects(|store| store.project_path(id, &rel_path))?;
     // A program or launcher in a downloaded project could run if handed to
     // the system opener. Show its folder instead. No app for a file, or a
     // folder that cannot be opened, is reported once every step has failed.
@@ -1095,7 +1207,7 @@ pub async fn project_rename(
 ) -> IpcResult<()> {
     state.with_workspace(|_| Ok(()))?;
     let id = parse_project_id(&project_id)?;
-    state.with_workspace(|ws| ws.rename_project(id, &name))
+    state.with_projects(|store| store.rename_project(id, &name))
 }
 
 /// Choose the project's folder again with the system dialog (it was moved or
@@ -1112,7 +1224,7 @@ pub async fn project_relink(
     let Some(folder) = pick_folder(app).await? else {
         return Ok(false);
     };
-    state.with_workspace(|ws| ws.relink_project(id, &folder))?;
+    state.with_projects(|store| store.relink_project(id, &folder))?;
     state.forget_summary(id);
     Ok(true)
 }
@@ -1244,8 +1356,8 @@ pub async fn page_trash_list(state: State<'_, AppState>) -> IpcResult<Vec<PageDt
 #[tauri::command]
 #[specta::specta]
 pub async fn project_list(state: State<'_, AppState>) -> IpcResult<Vec<ProjectDto>> {
-    state.with_workspace(|ws| {
-        Ok(ws
+    state.with_projects(|store| {
+        Ok(store
             .list_projects()?
             .into_iter()
             .map(ProjectDto::from)
@@ -1267,7 +1379,7 @@ pub async fn project_add(
     let Some(folder) = pick_folder(app).await? else {
         return Ok(None);
     };
-    state.with_workspace(|ws| Ok(Some(ws.add_project(&folder)?.into())))
+    state.with_projects(|store| Ok(Some(store.add_project(&folder)?.into())))
 }
 
 async fn pick_folder(app: tauri::AppHandle) -> IpcResult<Option<PathBuf>> {
@@ -1299,7 +1411,7 @@ async fn pick_folder(app: tauri::AppHandle) -> IpcResult<Option<PathBuf>> {
 pub async fn project_remove(state: State<'_, AppState>, project_id: String) -> IpcResult<()> {
     state.with_workspace(|_| Ok(()))?;
     let id = parse_project_id(&project_id)?;
-    state.with_workspace(|ws| ws.remove_project(id))?;
+    state.with_projects(|store| store.remove_project(id))?;
     state.forget_summary(id);
     Ok(())
 }
@@ -1314,8 +1426,8 @@ pub async fn project_entries(
 ) -> IpcResult<Vec<FileEntryDto>> {
     state.with_workspace(|_| Ok(()))?;
     let id = parse_project_id(&project_id)?;
-    state.with_workspace(|ws| {
-        Ok(ws
+    state.with_projects(|store| {
+        Ok(store
             .project_entries(id, &rel_dir)?
             .into_iter()
             .map(FileEntryDto::from)
@@ -1435,7 +1547,7 @@ impl From<domain::GitInfo> for GitInfoDto {
 /// fresh walk. Walking a large folder is slow, so it keeps off the async
 /// worker threads.
 async fn cached_walk(state: &AppState, id: Uuid) -> IpcResult<Arc<FolderSummary>> {
-    let root = state.with_workspace(|ws| ws.project_root(id))?;
+    let root = state.with_projects(|store| store.project_root(id))?;
     let modified = domain::folder_modified_ms(&root);
     if let Some(cached) = state.cached_summary(id, modified) {
         return Ok(cached);
@@ -1499,7 +1611,7 @@ pub async fn project_read_text(
 ) -> IpcResult<TextPreviewDto> {
     state.with_workspace(|_| Ok(()))?;
     let id = parse_project_id(&project_id)?;
-    let root = state.with_workspace(|ws| ws.project_root(id))?;
+    let root = state.with_projects(|store| store.project_root(id))?;
     let preview = tauri::async_runtime::spawn_blocking(move || domain::read_text(&root, &rel_path))
         .await
         .map_err(|_| IpcError::internal())?;
@@ -1517,7 +1629,7 @@ pub async fn project_read_image(
 ) -> IpcResult<String> {
     state.with_workspace(|_| Ok(()))?;
     let id = parse_project_id(&project_id)?;
-    let root = state.with_workspace(|ws| ws.project_root(id))?;
+    let root = state.with_projects(|store| store.project_root(id))?;
     let image = tauri::async_runtime::spawn_blocking(move || domain::read_image(&root, &rel_path))
         .await
         .map_err(|_| IpcError::internal())?;
@@ -1535,7 +1647,7 @@ pub async fn project_git(
     state.with_workspace(|_| Ok(()))?;
     let id = parse_project_id(&project_id)?;
     // A folder that is not on this device has no git facts to show.
-    let root = match state.with_workspace(|ws| ws.project_root(id)) {
+    let root = match state.with_projects(|store| store.project_root(id)) {
         Ok(root) => root,
         Err(e) if e.code == ErrorCode::Unavailable => return Ok(None),
         Err(e) => return Err(e),
@@ -1613,7 +1725,7 @@ mod tests {
 
     /// A vault at `dir`, left unlocked in `state`'s session.
     fn unlocked_state(dir: &std::path::Path) -> AppState {
-        let state = AppState::new(dir.to_path_buf());
+        let state = AppState::new(dir.to_path_buf(), None).unwrap();
         let workspace = Workspace::create_with_params(
             dir,
             &SecretString::from("correct horse battery".to_owned()),
@@ -1668,8 +1780,47 @@ mod tests {
     }
 
     #[test]
+    fn the_projects_mirror_follows_pair_and_lock_and_keeps_the_door_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        let (socket, _port) = crate::door_server::paths(dir.path());
+
+        // Pair an app that may use Projects, then copy it into the mirror the
+        // way the pairing command does.
+        let app = state
+            .door_workspace(|ws| {
+                let scopes = horus_core::door::AppScopes {
+                    sections: std::collections::BTreeSet::from([
+                        horus_core::door::scopes::PROJECTS_READ.to_owned(),
+                    ]),
+                    ..Default::default()
+                };
+                let (app, _token) =
+                    horus_core::door::apps::create(ws.store().conn(), "Agent", scopes, false, 1)?;
+                Ok(app)
+            })
+            .unwrap();
+        state.sync_app_mirror(app.id);
+        assert_eq!(state.mirror_app_count(), 1);
+
+        // Lock: the vault is closed, the mirror remains, and the door keeps
+        // serving Projects because a mirrored app exists.
+        state.session().lock();
+        assert!(!state.is_unlocked());
+        assert_eq!(state.mirror_app_count(), 1);
+        state.sync_door_transports();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !socket.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(socket.exists(), "the door stays up while locked");
+        state.stop_door_transports();
+    }
+
+    #[test]
     fn locked_state_rejects_data_access() {
-        let state = AppState::new(PathBuf::from("/nonexistent"));
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(dir.path().to_path_buf(), None).unwrap();
         let err = state.with_workspace(|ws| ws.list_pages()).unwrap_err();
         assert_eq!(err.code, ErrorCode::Locked);
         assert!(matches!(

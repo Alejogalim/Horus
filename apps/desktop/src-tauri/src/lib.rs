@@ -6,6 +6,7 @@ mod door_server;
 mod error;
 mod inbox_commands;
 mod polish_commands;
+mod project_commands;
 mod semantic_commands;
 mod session;
 mod transfer_commands;
@@ -67,6 +68,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         door_commands::door_update_app,
         door_commands::door_revoke_app,
         door_commands::door_app_log,
+        door_commands::door_projects_log,
         door_commands::door_status,
         polish_commands::page_move_ordered,
         polish_commands::page_set_icon,
@@ -114,6 +116,12 @@ fn specta_builder() -> Builder<tauri::Wry> {
         semantic_commands::semantic_refresh_batch,
         semantic_commands::semantic_search,
         semantic_commands::semantic_rebuild,
+        project_commands::project_content,
+        project_commands::project_note_add,
+        project_commands::project_pending_tours,
+        project_commands::project_accept_tour,
+        project_commands::project_reject_tour,
+        project_commands::project_cross_graph,
     ])
 }
 
@@ -128,7 +136,10 @@ pub fn run() {
         .on_window_event(on_window_event)
         .setup(|app| {
             let data_dir = data_dir(app)?;
-            app.manage(AppState::new(data_dir));
+            app.manage(AppState::new(data_dir, Some(app.handle().clone()))?);
+            // Start the door at launch if a mirrored app may use Projects, so
+            // an agent can read them before the vault is ever unlocked.
+            app.state::<AppState>().sync_door_transports();
             Ok(())
         })
         .build(tauri::generate_context!())

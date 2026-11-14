@@ -8,6 +8,7 @@
 use horus_core::domain::Workspace;
 use horus_core::door::service::{self, Backend};
 use horus_core::door::{apps, scopes::AppScopes, DoorResult, ToolOutput};
+use horus_core::projects::{mirror, ProjectStore};
 use horus_core::vault::KdfParams;
 use secrecy::SecretString;
 use serde_json::{json, Value};
@@ -15,6 +16,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 
 /// A backend over one workspace, the way the app's session works.
 struct Vault {
@@ -106,7 +108,7 @@ impl Drop for HttpServer {
 }
 
 /// Serve the routes the app serves, with the same `service` pipeline.
-fn serve(vault: Arc<Vault>) -> HttpServer {
+fn serve(vault: Arc<dyn Backend>) -> HttpServer {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     listener.set_nonblocking(true).unwrap();
@@ -116,7 +118,7 @@ fn serve(vault: Arc<Vault>) -> HttpServer {
     let handle = std::thread::spawn(move || {
         while !stop_thread.load(Ordering::SeqCst) {
             match listener.accept() {
-                Ok((stream, _)) => handle_connection(stream, &vault, &limiter),
+                Ok((stream, _)) => handle_connection(stream, vault.as_ref(), &limiter),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
@@ -149,7 +151,7 @@ impl RateTicker {
     }
 }
 
-fn handle_connection(mut stream: TcpStream, vault: &Vault, limiter: &Mutex<RateTicker>) {
+fn handle_connection(mut stream: TcpStream, vault: &dyn Backend, limiter: &Mutex<RateTicker>) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
@@ -223,7 +225,7 @@ fn route(
     query: &str,
     token: Option<&str>,
     body: &[u8],
-    vault: &Vault,
+    vault: &dyn Backend,
     limiter: &Mutex<RateTicker>,
 ) -> Reply {
     // Health and the public tool list need no token, as in the app.
@@ -483,7 +485,8 @@ fn vault_and_server() -> (HttpServer, Arc<Vault>) {
         reader_id,
         collection_id,
     });
-    let server = serve(vault.clone());
+    let shared: Arc<dyn Backend> = vault.clone();
+    let server = serve(shared);
     (server, vault)
 }
 
@@ -717,4 +720,208 @@ fn health_reports_the_lock_without_a_token() {
 fn port_of(server: &HttpServer) -> u16 {
     let port = AtomicU16::new(server.port);
     port.load(Ordering::SeqCst)
+}
+
+/// A door with NO unlocked vault, backed by the plain project store and the
+/// mirror of a paired app. Proves Projects answers over HTTP while locked.
+struct LockedProjects {
+    store: Mutex<ProjectStore>,
+    token: String,
+    app_id: Uuid,
+}
+
+impl LockedProjects {
+    fn with<T>(&self, f: impl FnOnce(&mut ProjectStore) -> T) -> T {
+        f(&mut self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+}
+
+impl Backend for LockedProjects {
+    fn is_unlocked(&self) -> bool {
+        false
+    }
+
+    fn call(
+        &self,
+        _token: &str,
+        _tool: &str,
+        _input: Value,
+        _kind: &'static str,
+    ) -> Option<DoorResult<ToolOutput>> {
+        None
+    }
+
+    fn described_tools(&self, token: &str) -> Option<DoorResult<Value>> {
+        self.with(|store| {
+            if mirror::mirror_row_count(store.conn()).ok()? == 0 {
+                return None;
+            }
+            Some(mirror::authenticate(store.conn(), token).map(|_| service::projects_tools_json()))
+        })
+    }
+
+    fn call_projects(
+        &self,
+        token: &str,
+        tool: &str,
+        input: Value,
+        kind: &'static str,
+    ) -> Option<DoorResult<ToolOutput>> {
+        let changed = || {};
+        Some(self.with(|store| {
+            if mirror::mirror_row_count(store.conn()).unwrap_or(0) == 0 {
+                return Err(horus_core::door::DoorError::locked());
+            }
+            horus_core::door::projects::respond(store, token, tool, input, kind, &changed, None)
+        }))
+    }
+
+    fn active_app_count(&self) -> Option<i64> {
+        self.with(|store| mirror::mirror_active_count(store.conn()).ok())
+    }
+
+    fn token_is_valid(&self, token: &str) -> bool {
+        self.with(|store| mirror::authenticate(store.conn(), token).is_ok())
+    }
+
+    fn mirror_token_is_valid(&self, token: &str) -> bool {
+        self.token_is_valid(token)
+    }
+}
+
+fn locked_projects_and_server() -> (HttpServer, Arc<LockedProjects>, tempfile::TempDir) {
+    let data = tempfile::tempdir().unwrap();
+    let code = tempfile::tempdir().unwrap();
+    let folder = code.path().join("Horus");
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("README.md"), "# Horus\n\nThe workspace.").unwrap();
+    std::fs::write(folder.join("src/main.rs"), "fn main() {}").unwrap();
+    let mut store = ProjectStore::open(data.path()).unwrap();
+    let project = store.add_project(&folder).unwrap();
+    let token = "horus_locked_http_token_0123456789".to_owned();
+    let app_id = Uuid::now_v7();
+    let scopes = AppScopes {
+        sections: std::collections::BTreeSet::from([
+            horus_core::door::scopes::PROJECTS_READ.to_owned(),
+            horus_core::door::scopes::PROJECTS_WRITE.to_owned(),
+        ]),
+        ..Default::default()
+    };
+    let hash = horus_core::door::apps::token_digest(&token);
+    store
+        .conn()
+        .execute(
+            "INSERT INTO apps (id, name, token_hash, token_hint, scopes, cloud_allowed, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, 1)",
+            rusqlite::params![
+                app_id.to_string(),
+                "curl",
+                &hash[..],
+                "horus_locked",
+                scopes.to_json()
+            ],
+        )
+        .unwrap();
+    let project_id = project.id;
+    let backend = Arc::new(LockedProjects {
+        store: Mutex::new(store),
+        token: token.clone(),
+        app_id,
+    });
+    let shared: Arc<dyn Backend> = backend.clone();
+    let server = serve(shared);
+    // Keep the project id reachable through the store for the test.
+    let _ = project_id;
+    let _ = &token;
+    (server, backend, code)
+}
+
+#[test]
+fn projects_answer_over_http_while_locked_and_the_rest_refuse() {
+    let (server, backend, _code) = locked_projects_and_server();
+
+    // GET /v1/projects answers with a token, while locked.
+    let projects = call(
+        server.port,
+        "GET",
+        "/v1/projects",
+        Some(&backend.token),
+        None,
+    );
+    assert_eq!(projects.status, 200, "{}", projects.body);
+    let cards: Value = serde_json::from_str(&projects.body).unwrap();
+    assert_eq!(cards[0]["name"], "Horus", "{cards}");
+
+    // GET /v1/projects/{id} and its graph answer too.
+    let id = {
+        let guard = backend.store.lock().unwrap();
+        guard.list_projects().unwrap()[0].id
+    };
+    let one = call(
+        server.port,
+        "GET",
+        &format!("/v1/projects/{id}"),
+        Some(&backend.token),
+        None,
+    );
+    assert_eq!(one.status, 200, "{}", one.body);
+    let graph = call(
+        server.port,
+        "GET",
+        &format!("/v1/projects/{id}/graph?depth=2"),
+        Some(&backend.token),
+        None,
+    );
+    assert_eq!(graph.status, 200, "{}", graph.body);
+    let graph: Value = serde_json::from_str(&graph.body).unwrap();
+    assert!(graph["nodes"].as_array().unwrap().len() > 1, "{graph}");
+
+    // A note can be written while locked.
+    let note = call(
+        server.port,
+        "POST",
+        &format!("/v1/projects/{id}/notes"),
+        Some(&backend.token),
+        Some(&json!({"markdown": "# Auth lives in session.rs"}).to_string()),
+    );
+    assert_eq!(note.status, 200, "{}", note.body);
+    let note: Value = serde_json::from_str(&note.body).unwrap();
+    assert_eq!(note["title"], "Auth lives in session.rs");
+
+    // Every Life route keeps refusing with the readable locked sentence.
+    for path in ["/v1/pages", "/v1/search?q=x"] {
+        let reply = call(server.port, "GET", path, Some(&backend.token), None);
+        assert_eq!(reply.status, 423, "{path}: {}", reply.body);
+        let body: Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(body["error"]["code"], "locked", "{path}: {body}");
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Horus is locked"),
+            "{body}"
+        );
+    }
+
+    // Revoking while locked takes effect on the next request.
+    backend.with(|store| {
+        store
+            .conn()
+            .execute(
+                "UPDATE apps SET revoked_at = 1 WHERE id = ?1",
+                [backend.app_id.to_string()],
+            )
+            .unwrap();
+    });
+    let after = call(
+        server.port,
+        "GET",
+        "/v1/projects",
+        Some(&backend.token),
+        None,
+    );
+    assert_eq!(after.status, 401, "{}", after.body);
 }

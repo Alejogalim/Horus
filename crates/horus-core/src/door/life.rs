@@ -305,7 +305,7 @@ pub fn tools() -> Vec<Tool> {
             scope: LIFE_READ,
             section: Section::Life,
             writes: false,
-            handler: search,
+            handler: crate::door::registry::Handler::Vault(search),
         },
         Tool {
             name: "list_pages",
@@ -314,7 +314,7 @@ pub fn tools() -> Vec<Tool> {
             scope: LIFE_READ,
             section: Section::Life,
             writes: false,
-            handler: list_pages,
+            handler: crate::door::registry::Handler::Vault(list_pages),
         },
         Tool {
             name: "page_links",
@@ -323,7 +323,7 @@ pub fn tools() -> Vec<Tool> {
             scope: LIFE_READ,
             section: Section::Life,
             writes: false,
-            handler: page_links,
+            handler: crate::door::registry::Handler::Vault(page_links),
         },
         Tool {
             name: "get_page",
@@ -332,7 +332,7 @@ pub fn tools() -> Vec<Tool> {
             scope: LIFE_READ,
             section: Section::Life,
             writes: false,
-            handler: get_page,
+            handler: crate::door::registry::Handler::Vault(get_page),
         },
     ]
 }
@@ -445,7 +445,12 @@ mod tests {
         let visibility = Visibility::load(ws.store().conn(), app.scopes.clone()).unwrap();
         let ctx = DoorContext::new(app, ws, visibility);
         let tool = tools().into_iter().find(|t| t.name == tool).unwrap();
-        (tool.handler)(&ctx, input)
+        match tool.handler {
+            crate::door::registry::Handler::Vault(handler) => handler(&ctx, input),
+            crate::door::registry::Handler::Projects(_) => {
+                unreachable!("life has no Projects tool")
+            }
+        }
     }
 
     /// A page whose body links to `target`, with the link's stored label set to

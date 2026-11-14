@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-door-projects-log"
+description = "Enables the door_projects_log command without any pre-configured scope."
+commands.allow = ["door_projects_log"]
+
+[[permission]]
+identifier = "deny-door-projects-log"
+description = "Denies the door_projects_log command without any pre-configured scope."
+commands.deny = ["door_projects_log"]

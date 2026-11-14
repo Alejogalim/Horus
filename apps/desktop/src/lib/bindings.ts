@@ -151,6 +151,8 @@ export const commands = {
 	doorRevokeApp: (appId: string) => __TAURI_INVOKE<null>("door_revoke_app", { appId }),
 	/**  One app's requests, newest first, at most 200. */
 	doorAppLog: (appId: string) => __TAURI_INVOKE<LogEntryDto[]>("door_app_log", { appId }),
+	/**  One app's Projects requests, from the plain store, newest first. */
+	doorProjectsLog: (appId: string) => __TAURI_INVOKE<LogEntryDto[]>("door_projects_log", { appId }),
 	doorStatus: () => __TAURI_INVOKE<DoorStatusDto_Serialize>("door_status"),
 	/**
 	 *  Place a page inside `parent_id` (or the top level) directly before
@@ -266,9 +268,33 @@ export const commands = {
 	 *  changing the model or when the owner wants the space back.
 	 */
 	semanticRebuild: () => __TAURI_INVOKE<SemanticStatusDto>("semantic_rebuild"),
+	projectContent: (projectId: string) => __TAURI_INVOKE<ProjectContentDto_Serialize>("project_content", { projectId }),
+	/**  The owner writes a plain Markdown note into a project. No origin app. */
+	projectNoteAdd: (projectId: string, markdown: string) => __TAURI_INVOKE<ProjectNoteDto_Serialize>("project_note_add", { projectId, markdown }),
+	/**  Every draft tour waiting for review, or one project's. */
+	projectPendingTours: (projectId: string | null) => __TAURI_INVOKE<PendingTourDto_Serialize[]>("project_pending_tours", { projectId }),
+	/**  Turn a draft into a real tour the Map can play. */
+	projectAcceptTour: (id: string) => __TAURI_INVOKE<TourDto_Serialize>("project_accept_tour", { id }),
+	projectRejectTour: (id: string) => __TAURI_INVOKE<null>("project_reject_tour", { id }),
+	/**
+	 *  One graph of every project, joined by shared tags and by Life pages that
+	 *  mention more than one project. The Life part is only read while unlocked.
+	 */
+	projectCrossGraph: () => __TAURI_INVOKE<CrossGraphDto>("project_cross_graph"),
 };
 
 /* Types */
+export type ActivityDto = {
+	id: string,
+	project_id: string,
+	app_id: string,
+	app_name: string,
+	kind: string,
+	target: string,
+	label: string,
+	at: number | null,
+};
+
 export type AppDto = AppDto_Serialize | AppDto_Deserialize;
 
 export type AppDto_Deserialize = {
@@ -297,6 +323,14 @@ export type AppDto_Serialize = {
 	/**  Unix milliseconds. */
 	last_used_at: number | null,
 	revoked: boolean,
+};
+
+export type AppSummaryDto = {
+	app_name: string,
+	notes: number | null,
+	tags: number | null,
+	links: number | null,
+	tour_steps: number | null,
 };
 
 export type BackupDto = {
@@ -371,6 +405,11 @@ export type CommitDto = {
 	author: string,
 	/**  Commit time, Unix milliseconds. */
 	at: number | null,
+};
+
+export type CrossGraphDto = {
+	nodes: GraphNodeDto[],
+	edges: GraphEdgeDto[],
 };
 
 export type CsvImportSummaryDto = {
@@ -507,6 +546,21 @@ export type GitInfoDto_Serialize = {
 	/**  Newest first, at most 10. */
 	commits: CommitDto[],
 	changed: ChangedFileDto[],
+};
+
+export type GraphEdgeDto = {
+	source: string,
+	target: string,
+	kind: string,
+};
+
+export type GraphNodeDto = {
+	id: string,
+	label: string,
+	kind: string,
+	open: boolean,
+	faded: boolean,
+	agent: boolean,
 };
 
 /**  What an import created, for the summary the person is shown. */
@@ -692,6 +746,53 @@ export type PairedAppDto_Serialize = {
 	mcp_command: string,
 };
 
+export type PendingTourDto = PendingTourDto_Serialize | PendingTourDto_Deserialize;
+
+export type PendingTourDto_Deserialize = {
+	id: string,
+	project_id: string,
+	project_name: string,
+	title: string,
+	origin_app: string,
+	created_at: number | null,
+	steps: TourStepDto_Deserialize[],
+};
+
+export type PendingTourDto_Serialize = {
+	id: string,
+	project_id: string,
+	project_name: string,
+	title: string,
+	origin_app: string,
+	created_at: number | null,
+	steps: TourStepDto_Serialize[],
+};
+
+/**  Everything the Projects screens show about one project's plain data. */
+export type ProjectContentDto = ProjectContentDto_Serialize | ProjectContentDto_Deserialize;
+
+/**  Everything the Projects screens show about one project's plain data. */
+export type ProjectContentDto_Deserialize = {
+	notes: ProjectNoteDto_Deserialize[],
+	tags: ProjectTagDto_Deserialize[],
+	links: ProjectLinkDto_Deserialize[],
+	tours: TourDto_Deserialize[],
+	pending_tours: PendingTourDto_Deserialize[],
+	activity: ActivityDto[],
+	apps: AppSummaryDto[],
+};
+
+/**  Everything the Projects screens show about one project's plain data. */
+export type ProjectContentDto_Serialize = {
+	notes: ProjectNoteDto_Serialize[],
+	tags: ProjectTagDto_Serialize[],
+	links: ProjectLinkDto_Serialize[],
+	tours: TourDto_Serialize[],
+	pending_tours: PendingTourDto_Serialize[],
+	activity: ActivityDto[],
+	apps: AppSummaryDto[],
+};
+
 export type ProjectDto = ProjectDto_Serialize | ProjectDto_Deserialize;
 
 export type ProjectDto_Deserialize = {
@@ -730,6 +831,48 @@ export type ProjectFileDto_Serialize = {
 	modified_at: number | null,
 };
 
+export type ProjectLinkDto = ProjectLinkDto_Serialize | ProjectLinkDto_Deserialize;
+
+export type ProjectLinkDto_Deserialize = {
+	id: string,
+	source: string,
+	target: string,
+	origin_app?: string | null,
+	created_at: number | null,
+};
+
+export type ProjectLinkDto_Serialize = {
+	id: string,
+	source: string,
+	target: string,
+	origin_app: string | null,
+	created_at: number | null,
+};
+
+export type ProjectNoteDto = ProjectNoteDto_Serialize | ProjectNoteDto_Deserialize;
+
+export type ProjectNoteDto_Deserialize = {
+	id: string,
+	project_id: string,
+	title: string,
+	markdown: string,
+	/**  The app that wrote it, when an agent did. */
+	origin_app?: string | null,
+	created_at: number | null,
+	updated_at: number | null,
+};
+
+export type ProjectNoteDto_Serialize = {
+	id: string,
+	project_id: string,
+	title: string,
+	markdown: string,
+	/**  The app that wrote it, when an agent did. */
+	origin_app: string | null,
+	created_at: number | null,
+	updated_at: number | null,
+};
+
 export type ProjectSummaryDto = ProjectSummaryDto_Serialize | ProjectSummaryDto_Deserialize;
 
 export type ProjectSummaryDto_Deserialize = {
@@ -756,6 +899,22 @@ export type ProjectSummaryDto_Serialize = {
 	modified_at: number | null,
 	/**  True when the walk stopped at its 50,000-entry cap. */
 	truncated: boolean,
+};
+
+export type ProjectTagDto = ProjectTagDto_Serialize | ProjectTagDto_Deserialize;
+
+export type ProjectTagDto_Deserialize = {
+	target: string,
+	tag: string,
+	origin_app?: string | null,
+	created_at: number | null,
+};
+
+export type ProjectTagDto_Serialize = {
+	target: string,
+	tag: string,
+	origin_app: string | null,
+	created_at: number | null,
 };
 
 export type ReadmeDto = {
@@ -874,6 +1033,46 @@ export type TextPreviewDto = {
 	binary: boolean,
 	/**  Full size of the file in bytes. */
 	size: number | null,
+};
+
+export type TourDto = TourDto_Serialize | TourDto_Deserialize;
+
+export type TourDto_Deserialize = {
+	id: string,
+	project_id: string,
+	title: string,
+	origin_app?: string | null,
+	created_at: number | null,
+	updated_at: number | null,
+	steps: TourStepDto_Deserialize[],
+};
+
+export type TourDto_Serialize = {
+	id: string,
+	project_id: string,
+	title: string,
+	origin_app: string | null,
+	created_at: number | null,
+	updated_at: number | null,
+	steps: TourStepDto_Serialize[],
+};
+
+export type TourStepDto = TourStepDto_Serialize | TourStepDto_Deserialize;
+
+export type TourStepDto_Deserialize = {
+	position: number | null,
+	path: string,
+	note: string,
+	origin_app?: string | null,
+	created_at: number | null,
+};
+
+export type TourStepDto_Serialize = {
+	position: number | null,
+	path: string,
+	note: string,
+	origin_app: string | null,
+	created_at: number | null,
 };
 
 export type VaultStatus = "no_vault" | "locked" | "unlocked";

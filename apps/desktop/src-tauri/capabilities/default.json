@@ -56,6 +56,7 @@
     "allow-door-update-app",
     "allow-door-revoke-app",
     "allow-door-app-log",
+    "allow-door-projects-log",
     "allow-door-status",
     "allow-page-move-ordered",
     "allow-page-set-icon",
@@ -102,6 +103,13 @@
     "allow-semantic-download-model",
     "allow-semantic-refresh-batch",
     "allow-semantic-search",
-    "allow-semantic-rebuild"
+    "allow-semantic-rebuild",
+    "allow-project-content",
+    "allow-project-note-add",
+    "allow-project-pending-tours",
+    "allow-project-accept-tour",
+    "allow-project-reject-tour",
+    "allow-project-cross-graph",
+    "core:event:default"
   ]
 }
