@@ -24,9 +24,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/Cargo.toml": {
-    "mtime": 1794581336.721337,
-    "seen": 1794611660.5332363,
-    "ast_hash": "f3e4a11a68903289176adcd87a529610",
+    "mtime": 1794614732.1611001,
+    "seen": 1794614857.6049886,
+    "ast_hash": "10da0f550b4d6a98af218c87ddb163d6",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/build.rs": {
@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/src/commands.rs": {
-    "mtime": 1794586243.7587886,
-    "seen": 1794611660.5332382,
-    "ast_hash": "d80d0dcbf6b3e0195ad6c11c7725d7c8",
+    "mtime": 1794614739.9942086,
+    "seen": 1794614857.6050222,
+    "ast_hash": "651742b90cad361f30d2ebc988a18837",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/src/error.rs": {
@@ -54,8 +54,8 @@
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/src/lib.rs": {
-    "mtime": 1794610995.1182685,
-    "seen": 1794611660.5332396,
+    "mtime": 1794614757.5888512,
+    "seen": 1794614857.6050375,
     "ast_hash": "d3ea7b3a35fe59ee67b127ba37d0c821",
     "semantic_hash": ""
   },
@@ -84,9 +84,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/app/Shell.tsx": {
-    "mtime": 1794603975.537306,
-    "seen": 1794611660.5332434,
-    "ast_hash": "a376d5382ca256659c698b38ab13b7c5",
+    "mtime": 1794614732.0921779,
+    "seen": 1794614857.6050944,
+    "ast_hash": "c90f869073662e46612f68259134c55b",
     "semantic_hash": ""
   },
   "apps/desktop/src/components/CommandPalette.tsx": {
@@ -108,9 +108,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/components/ParticleField.tsx": {
-    "mtime": 1794515875.642364,
-    "seen": 1794611660.533246,
-    "ast_hash": "23ef5d12dd8a1e7850b379bc06561f9b",
+    "mtime": 1794614506.604973,
+    "seen": 1794614857.6051369,
+    "ast_hash": "721eab56e300cd738b9ecabf217b700f",
     "semantic_hash": ""
   },
   "apps/desktop/src/components/ShortcutSheet.tsx": {
@@ -120,15 +120,15 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/features/life/LifeScreen.tsx": {
-    "mtime": 1794600506.3328762,
-    "seen": 1794611660.5332472,
-    "ast_hash": "ab62790002382dd8f98f95927c9da0d4",
+    "mtime": 1794614506.6149733,
+    "seen": 1794614857.605151,
+    "ast_hash": "2aced8abfaa994c56861c0ec44cf67ec",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/life/PageEditor.tsx": {
-    "mtime": 1794600506.3319583,
-    "seen": 1794611660.533248,
-    "ast_hash": "0b8ca592417ec2c820dc7d5e2de6a185",
+    "mtime": 1794614732.1052501,
+    "seen": 1794614857.6051517,
+    "ast_hash": "5b56fbd181c3ad73b16d2aac7be78163",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/life/editorInit.test.ts": {
@@ -162,15 +162,15 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/Graph.tsx": {
-    "mtime": 1794604529.9050171,
-    "seen": 1794611660.5332518,
-    "ast_hash": "44ee2408091d7e2ddcb26bb67ef36e4c",
+    "mtime": 1794614506.604973,
+    "seen": 1794614857.6052244,
+    "ast_hash": "826a15d75c581bc58ebb590de6b3b7dc",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/ProjectsScreen.tsx": {
-    "mtime": 1794604735.4484327,
-    "seen": 1794611660.5332522,
-    "ast_hash": "d1380437de6aa689b766f03e1b66607b",
+    "mtime": 1794614732.092491,
+    "seen": 1794614857.6052253,
+    "ast_hash": "8b8552aac5374938e1eb379db3d324d5",
     "semantic_hash": ""
   },
   "apps/desktop/src/features/projects/graphModel.test.ts": {
@@ -234,8 +234,8 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/bindings.ts": {
-    "mtime": 1794604845.1096907,
-    "seen": 1794611660.5332599,
+    "mtime": 1794614745.9732914,
+    "seen": 1794614857.605373,
     "ast_hash": "c50b0c880bd8c2370567b086a5689112",
     "semantic_hash": ""
   },
@@ -246,15 +246,15 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/markdown.test.ts": {
-    "mtime": 1794586382.9581892,
-    "seen": 1794611660.5332608,
-    "ast_hash": "53a2332e64f0fe5de6a971988dca6ed6",
+    "mtime": 1794614506.6149733,
+    "seen": 1794614857.6053874,
+    "ast_hash": "524c735f257f53d54adf46329da27b7c",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/markdown.ts": {
-    "mtime": 1794586382.9580774,
-    "seen": 1794611660.5332615,
-    "ast_hash": "7557a328dbee00365a263a40de804257",
+    "mtime": 1794614506.6159732,
+    "seen": 1794614857.6053884,
+    "ast_hash": "bc789e66f0fb7ba4aee7e374f1b34605",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/pageTitles.ts": {
@@ -294,9 +294,9 @@
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/transition.ts": {
-    "mtime": 1794515875.642275,
-    "seen": 1794611660.5332665,
-    "ast_hash": "cad015610dd7cac747d99933daded97d",
+    "mtime": 1794614732.0926986,
+    "seen": 1794614857.6054697,
+    "ast_hash": "f5f481d1e1a4ac0c188508b500d70ed4",
     "semantic_hash": ""
   },
   "apps/desktop/src/lib/updateBatcher.test.ts": {
@@ -504,9 +504,9 @@
     "semantic_hash": ""
   },
   "docs/plans/v0.3.md": {
-    "mtime": 1794602967.6671255,
-    "seen": 1794611660.5332882,
-    "ast_hash": "5f672127cfe1999ad7c8740b842f0cc6",
+    "mtime": 1794612149.5226262,
+    "seen": 1794614857.605881,
+    "ast_hash": "04656e2d3bc23e15cf8dee2db9937352",
     "semantic_hash": ""
   },
   "apps/desktop/src-tauri/icons/icon.png": {
