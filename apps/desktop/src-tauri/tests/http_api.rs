@@ -814,15 +814,9 @@ fn locked_projects_and_server() -> (HttpServer, Arc<LockedProjects>, tempfile::T
     store
         .conn()
         .execute(
-            "INSERT INTO apps (id, name, token_hash, token_hint, scopes, cloud_allowed, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 0, 1)",
-            rusqlite::params![
-                app_id.to_string(),
-                "curl",
-                &hash[..],
-                "horus_locked",
-                scopes.to_json()
-            ],
+            "INSERT INTO apps (id, name, token_hash, scopes, cloud_allowed)
+             VALUES (?1, ?2, ?3, ?4, 0)",
+            rusqlite::params![app_id.to_string(), "curl", &hash[..], scopes.to_json()],
         )
         .unwrap();
     let project_id = project.id;

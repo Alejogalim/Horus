@@ -29,13 +29,14 @@ pub mod tours;
 pub use content::{
     note_title, recent_agent_nodes, target_node, ActivityEntry, AppSummary, Origin, PendingTour,
     ProjectLink, ProjectNote, ProjectTag, Tour, TourStep, MAX_ACTIVITY_KEPT, MAX_LINKS_PER_PROJECT,
-    MAX_NOTE_BYTES, MAX_NOTE_TITLE_CHARS, MAX_PENDING_TOURS, MAX_PENDING_TOURS_PER_PROJECT,
-    MAX_TAGS_PER_PROJECT, MAX_TOUR_STEPS, MAX_TOUR_STEP_CHARS,
+    MAX_NOTES_PER_PROJECT, MAX_NOTES_TOTAL, MAX_NOTE_BYTES, MAX_NOTE_TITLE_CHARS,
+    MAX_PENDING_TOURS, MAX_PENDING_TOURS_PER_PROJECT, MAX_TAGS_PER_PROJECT, MAX_TOURS_PER_PROJECT,
+    MAX_TOURS_TOTAL, MAX_TOUR_STEPS, MAX_TOUR_STEP_CHARS,
 };
 pub use folders::{ensure_project, is_gitignored, FileEntry, MAX_DIR_ENTRIES, SKIPPED_DIRS};
 pub use graph::{
     build_cross_graph, build_project_graph, CrossGraph, GraphEdge, GraphInput, GraphNode, LifeNote,
-    Mention, ProjectGraph, MAX_CHILDREN, MAX_GRAPH_NODES,
+    Mention, ProjectGraph, ProjectLinkRef, ProjectNoteRef, MAX_CHILDREN, MAX_GRAPH_NODES,
 };
 pub use migrate::{is_migrated, migrate_from_vault, MigrationOutcome, MARKER as MIGRATION_MARKER};
 pub use mirror::{
@@ -50,7 +51,10 @@ pub const DATABASE_FILE: &str = "projects.db";
 /// Numbered, forward-only migrations for the plain store. Its numbering is
 /// separate from the vault's, so a migration here never has to wait for a
 /// number in another part of Horus.
-const MIGRATIONS: &[(u32, &str)] = &[(1, include_str!("migrations/0001_projects.sql"))];
+const MIGRATIONS: &[(u32, &str)] = &[
+    (1, include_str!("migrations/0001_projects.sql")),
+    (2, include_str!("migrations/0002_trim_mirror.sql")),
+];
 
 /// Milliseconds since the Unix epoch, the unit Horus uses everywhere.
 pub fn now_ms() -> i64 {
@@ -210,7 +214,7 @@ mod tests {
                 .conn()
                 .query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(applied, 1);
+            assert_eq!(applied, 2);
             let tables: Vec<String> = {
                 let mut stmt = store
                     .conn()

@@ -273,13 +273,12 @@ fn harness() -> Harness {
     store
         .conn()
         .execute(
-            "INSERT INTO apps (id, name, token_hash, token_hint, scopes, cloud_allowed, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 0, 1)",
+            "INSERT INTO apps (id, name, token_hash, scopes, cloud_allowed)
+             VALUES (?1, ?2, ?3, ?4, 0)",
             rusqlite::params![
                 app_id.to_string(),
                 "Claude Code",
                 &hash[..],
-                "horus_locked",
                 scopes.to_json()
             ],
         )

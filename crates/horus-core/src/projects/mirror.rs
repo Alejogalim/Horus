@@ -24,23 +24,26 @@ pub fn has_projects_scope(scopes: &AppScopes) -> bool {
     scopes.allows(PROJECTS_READ) || scopes.allows(PROJECTS_WRITE)
 }
 
-const COLUMNS: &str =
-    "id, name, token_hint, scopes, cloud_allowed, created_at, last_used_at, revoked_at";
+/// Only the columns a Projects request needs. The token hint, creation time
+/// and last use stay in the vault's registry.
+const COLUMNS: &str = "id, name, scopes, cloud_allowed, revoked_at";
 
 fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<App> {
     let id: String = r.get(0)?;
-    let scopes: String = r.get(3)?;
+    let scopes: String = r.get(2)?;
     Ok(App {
         id: Uuid::parse_str(&id).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
         })?,
         name: r.get(1)?,
-        token_hint: r.get(2)?,
+        // The mirror does not store the hint; nothing a Projects request
+        // answers shows it.
+        token_hint: String::new(),
         scopes: AppScopes::from_json(&scopes).unwrap_or_default(),
-        cloud_allowed: r.get::<_, i64>(4)? != 0,
-        created_at: r.get(5)?,
-        last_used_at: r.get(6)?,
-        revoked_at: r.get(7)?,
+        cloud_allowed: r.get::<_, i64>(3)? != 0,
+        created_at: 0,
+        last_used_at: None,
+        revoked_at: r.get(4)?,
     })
 }
 
@@ -66,26 +69,20 @@ pub fn mirror_put_with_hash(conn: &Connection, app: &App, vault: &Connection) ->
 
 fn upsert(conn: &Connection, app: &App, hash: &[u8]) -> Result<()> {
     conn.execute(
-        "INSERT INTO apps
-         (id, name, token_hash, token_hint, scopes, cloud_allowed, created_at, last_used_at, revoked_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        "INSERT INTO apps (id, name, token_hash, scopes, cloud_allowed, revoked_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(id) DO UPDATE SET
              name = excluded.name,
              token_hash = excluded.token_hash,
-             token_hint = excluded.token_hint,
              scopes = excluded.scopes,
              cloud_allowed = excluded.cloud_allowed,
-             last_used_at = excluded.last_used_at,
              revoked_at = excluded.revoked_at",
         params![
             app.id.to_string(),
             app.name,
             hash,
-            app.token_hint,
             app.scopes.to_json(),
             app.cloud_allowed as i64,
-            app.created_at,
-            app.last_used_at,
             app.revoked_at
         ],
     )?;
@@ -146,7 +143,7 @@ pub fn authenticate(conn: &Connection, token: &str) -> DoorResult<App> {
         .query_row(
             &format!("SELECT {COLUMNS}, token_hash FROM apps WHERE token_hash = ?1"),
             [&presented[..]],
-            |r| Ok((from_row(r)?, r.get(8)?)),
+            |r| Ok((from_row(r)?, r.get(5)?)),
         )
         .optional()
         .map_err(|_| DoorError::internal())?;
@@ -158,15 +155,6 @@ pub fn authenticate(conn: &Connection, token: &str) -> DoorResult<App> {
         return Err(DoorError::unauthorized());
     }
     Ok(app)
-}
-
-/// Remember that a mirrored app was used while the vault was locked.
-pub fn touch(conn: &Connection, app_id: Uuid, now: i64) -> Result<()> {
-    conn.execute(
-        "UPDATE apps SET last_used_at = ?2 WHERE id = ?1",
-        params![app_id.to_string(), now],
-    )?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -277,8 +265,8 @@ mod tests {
         store
             .conn()
             .execute(
-                "INSERT INTO apps (id, name, token_hash, token_hint, scopes, created_at)
-                 VALUES ('stale', 'Gone', x'00', 'horus_x', '{\"sections\":[\"projects:read\"]}', 1)",
+                "INSERT INTO apps (id, name, token_hash, scopes, cloud_allowed)
+                 VALUES ('stale', 'Gone', x'00', '{\"sections\":[\"projects:read\"]}', 0)",
                 [],
             )
             .unwrap();
@@ -289,6 +277,32 @@ mod tests {
         mirror_sync(store.conn_mut(), vault.conn()).unwrap();
         assert_eq!(mirror_active_count(store.conn()).unwrap(), 1);
         assert!(authenticate(store.conn(), &token).is_ok());
+    }
+
+    #[test]
+    fn the_mirror_stores_only_the_six_allowed_columns() {
+        let (dir, _vault) = vault();
+        let store = projects(dir.path());
+        let mut stmt = store
+            .conn()
+            .prepare("SELECT name FROM pragma_table_info('apps') ORDER BY cid")
+            .unwrap();
+        let columns: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            columns,
+            [
+                "id",
+                "name",
+                "token_hash",
+                "scopes",
+                "cloud_allowed",
+                "revoked_at"
+            ]
+        );
     }
 
     #[test]
