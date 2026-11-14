@@ -37,6 +37,11 @@ export function revealTheme(
   wipe.style.width = `${radius * 2}px`;
   wipe.style.height = `${radius * 2}px`;
   let applied = false;
+  const finish = () => {
+    if (!applied) apply();
+    applied = true;
+    wipe.remove();
+  };
   wipe.addEventListener("animationend", () => {
     if (!applied) {
       applied = true;
@@ -46,5 +51,7 @@ export function revealTheme(
       wipe.remove();
     }
   });
+  // Backstop: a hidden window may never deliver animationend.
+  window.setTimeout(finish, 1000);
   document.body.append(wipe);
 }

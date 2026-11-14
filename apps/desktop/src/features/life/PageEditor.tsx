@@ -325,6 +325,7 @@ function countWords(editor: Editor): number {
 }
 
 const MAX_LINK_CHOICES = 8;
+const MAX_IMAGES_PER_PASTE_BYTES = 3_000_000;
 
 function Surface({
   doc,
@@ -439,6 +440,13 @@ function Surface({
   };
 
   const addImages = (editor: Editor, files: File[]) => {
+    // Pictures are stored as text, about a third larger than the file. Keep one
+    // paste well under the 8 MB that a single saved change may be.
+    const total = files.reduce((sum, file) => sum + file.size, 0);
+    if (total > MAX_IMAGES_PER_PASTE_BYTES) {
+      onReport("Those pictures are too large together. Add them a few at a time.");
+      return;
+    }
     for (const file of files) {
       readImage(file).then(
         (src) => editor.chain().focus().insertImage(src, file.name).run(),

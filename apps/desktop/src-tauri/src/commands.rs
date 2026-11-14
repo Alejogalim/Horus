@@ -596,7 +596,38 @@ pub async fn project_open(
     state.with_workspace(|_| Ok(()))?;
     let id = parse_project_id(&project_id)?;
     let path = state.with_workspace(|ws| ws.project_path(id, &rel_path))?;
-    open_with_system(path.as_os_str())
+    // A program or launcher in a downloaded project could run if handed to
+    // the system opener. Show its folder instead.
+    let target = if runs_when_opened(&path) {
+        path.parent().map(PathBuf::from).unwrap_or(path)
+    } else {
+        path
+    };
+    open_with_system(target.as_os_str())
+}
+
+/// Files the system opener might execute rather than display.
+fn runs_when_opened(path: &std::path::Path) -> bool {
+    const LAUNCHERS: &[&str] = &[
+        "desktop", "exe", "msi", "bat", "cmd", "com", "ps1", "vbs", "scr", "jar", "sh", "bash",
+        "zsh", "fish", "run", "bin", "appimage", "app", "command", "pkg", "deb", "rpm", "lnk",
+        "url", "py", "pl", "rb",
+    ];
+    if path.is_dir() {
+        return false;
+    }
+    let by_name = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| LAUNCHERS.contains(&e.to_ascii_lowercase().as_str()));
+    #[cfg(unix)]
+    let by_mode = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+    };
+    #[cfg(not(unix))]
+    let by_mode = false;
+    by_name || by_mode
 }
 
 #[tauri::command]
@@ -922,6 +953,28 @@ mod tests {
             "https://{}",
             "a".repeat(MAX_URL_CHARS)
         )));
+    }
+
+    #[test]
+    fn programs_and_launchers_are_not_opened_directly() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "x").unwrap();
+            path
+        };
+        assert!(!runs_when_opened(&write("notes.md")));
+        assert!(!runs_when_opened(dir.path()));
+        for name in ["evil.desktop", "setup.EXE", "run.sh", "tool.AppImage"] {
+            assert!(runs_when_opened(&write(name)), "{name}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let script = write("no-extension");
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(runs_when_opened(&script));
+        }
     }
 
     #[test]

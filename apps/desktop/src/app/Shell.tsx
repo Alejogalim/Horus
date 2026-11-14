@@ -369,11 +369,17 @@ export function Shell() {
       }
     };
     document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [layer]);
+  // Focus returns to the opener only when the last overlay closes. Going from
+  // one overlay to another (palette to move picker) must keep the new one focused.
+  const hadLayer = useRef(false);
+  useEffect(() => {
+    if (hadLayer.current && !layer) {
       const back = opener.current;
       if (back?.isConnected) back.focus();
-    };
+    }
+    hadLayer.current = layer !== null;
   }, [layer]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {

@@ -228,7 +228,8 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
             continue;
           }
           const before = next.get(nodeId);
-          if (before && sameEntries(before, entries)) continue;
+          // Closed (or its project removed) while the read was in flight.
+          if (!before || sameEntries(before, entries)) continue;
           next.set(nodeId, entries);
           changed = true;
         }
