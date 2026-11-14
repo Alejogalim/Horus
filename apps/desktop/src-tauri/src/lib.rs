@@ -1,4 +1,7 @@
 mod commands;
+mod door_backend;
+mod door_commands;
+mod door_server;
 mod error;
 mod inbox_commands;
 mod session;
@@ -52,6 +55,13 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::project_relink,
         commands::export_markdown,
         commands::app_close_ready,
+        commands::page_set_private,
+        door_commands::door_paired_apps,
+        door_commands::door_pair_app,
+        door_commands::door_update_app,
+        door_commands::door_revoke_app,
+        door_commands::door_app_log,
+        door_commands::door_status,
         inbox_commands::inbox_status,
         inbox_commands::inbox_list,
         inbox_commands::inbox_keep,
@@ -77,7 +87,16 @@ pub fn run() {
             app.manage(AppState::new(data_dir));
             Ok(())
         })
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+        .map(|app| {
+            app.run(|handle, event| {
+                // The app is really going away: leave no listening socket or
+                // port file behind. (A window that closes is not the app.)
+                if let tauri::RunEvent::Exit = event {
+                    handle.state::<AppState>().stop_door_transports();
+                }
+            });
+        });
     if let Err(err) = result {
         eprintln!("horus failed to start: {err}");
         std::process::exit(1);

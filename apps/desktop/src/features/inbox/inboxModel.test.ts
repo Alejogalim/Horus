@@ -12,6 +12,7 @@ function page(id: string, parentId: string | null = null, title = id): Page {
     projectId: null,
     deletedAt: null,
     parentId,
+    private: false,
   };
 }
 

@@ -52,6 +52,10 @@ interface Props {
   pageCount: number;
   /** The app that wrote this page, shown as "from <app>" while it stays true. */
   originApp?: string | null;
+  /** Mark this page Private, or clear it, from the page's own menu. */
+  onSetPrivate?: (isPrivate: boolean) => void;
+  /** True when a parent page carries the mark, so this page is hidden too. */
+  privateInherited?: boolean;
 }
 
 const TITLE_MAX = 200;
@@ -69,7 +73,15 @@ const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
 });
 
-export const PageEditor = memo(function PageEditor({ page, onRename, onReport, pageCount, originApp }: Props) {
+export const PageEditor = memo(function PageEditor({
+  page,
+  onRename,
+  onReport,
+  pageCount,
+  originApp,
+  onSetPrivate,
+  privateInherited,
+}: Props) {
   const pageId = page.id;
   const [loaded, setLoaded] = useState<Y.Doc | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -226,6 +238,24 @@ export const PageEditor = memo(function PageEditor({ page, onRename, onReport, p
           {page.createdAt > 0 && <span>Created {DATE_FORMAT.format(new Date(page.createdAt))}</span>}
           {words !== null && <span>{readingTime(words)}</span>}
           <SaveIndicator state={save.state} at={save.at} />
+          {onSetPrivate && (
+            <button
+              className="doc-private"
+              aria-pressed={page.private}
+              data-inherited={privateInherited || undefined}
+              title={
+                privateInherited
+                  ? "Private through a parent page. No app can read it."
+                  : page.private
+                    ? "Remove the Private mark"
+                    : "Mark Private: no app can read this page or its subpages"
+              }
+              onClick={() => onSetPrivate(!page.private)}
+            >
+              <Icon name="lock" />
+              {privateInherited ? "Private through a parent" : page.private ? "Private" : "Make Private"}
+            </button>
+          )}
         </p>
         <h1
           ref={titleRef}

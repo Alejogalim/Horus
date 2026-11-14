@@ -43,7 +43,8 @@ struct CachedSummary {
 /// unlocked, so while locked no data command can reach anything.
 pub struct AppState {
     data_dir: PathBuf,
-    session: Session<Workspace>,
+    /// Shared so the door's transports, on their own threads, see a lock at once.
+    session: Arc<Session<Workspace>>,
     /// Folder walks, so a dashboard refresh does not re-walk every project.
     summaries: Mutex<HashMap<Uuid, CachedSummary>>,
     /// One gate per project: a second request for the same walk waits for the
@@ -51,16 +52,76 @@ pub struct AppState {
     walks: Mutex<HashMap<Uuid, Arc<tauri::async_runtime::Mutex<()>>>>,
     /// Set while a window close waits for the webview to save its edits.
     pub close_pending: AtomicBool,
+    /// The door's two transports, while at least one app is paired.
+    door: Mutex<Option<crate::door_server::Door>>,
 }
 
 impl AppState {
     pub fn new(data_dir: PathBuf) -> Self {
         Self {
             data_dir,
-            session: Session::new(),
+            session: Arc::new(Session::new()),
             summaries: Mutex::new(HashMap::new()),
             walks: Mutex::new(HashMap::new()),
             close_pending: AtomicBool::new(false),
+            door: Mutex::new(None),
+        }
+    }
+
+    /// The unlocked workspace session, for commands.
+    pub(crate) fn session(&self) -> &Session<Workspace> {
+        &self.session
+    }
+
+    /// A share of the session, for the door's transports.
+    pub(crate) fn session_arc(&self) -> Arc<Session<Workspace>> {
+        self.session.clone()
+    }
+
+    /// The vault's folder on this device.
+    pub(crate) fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
+
+    /// Start or stop the door's transports to match whether any app is paired.
+    ///
+    /// The door runs only while at least one app may use it: it starts when the
+    /// vault is unlocked with a paired app, and stops on lock, on quit and when
+    /// the last app is revoked.
+    pub fn sync_door_transports(&self) {
+        let paired = self
+            .session
+            .with(|ws| horus_core::door::apps::active_count(ws.store().conn()).unwrap_or(0))
+            .unwrap_or(0)
+            > 0;
+        let mut door = self
+            .door
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if paired {
+            if door.is_none() {
+                let backend: Arc<dyn horus_core::door::Backend> =
+                    Arc::new(crate::door_backend::SessionBackend::new(
+                        self.session_arc(),
+                        self.data_dir.clone(),
+                    ));
+                *door = Some(crate::door_server::start(self.data_dir.clone(), backend));
+            }
+        } else if let Some(running) = door.take() {
+            drop(door);
+            running.stop();
+        }
+    }
+
+    /// Stop the door's transports, e.g. on lock or quit.
+    pub fn stop_door_transports(&self) {
+        let running = self
+            .door
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(running) = running {
+            running.stop();
         }
     }
 
@@ -242,6 +303,8 @@ pub struct PageDto {
     pub deleted_at: Option<f64>,
     /// The page this one sits inside, if any.
     pub parent_id: Option<String>,
+    /// Whether this page itself carries the Private mark.
+    pub private: bool,
 }
 
 #[derive(Debug, Serialize, Type)]
@@ -369,6 +432,7 @@ impl From<PageSummary> for PageDto {
             project_id: p.project_id.map(|id| id.to_string()),
             deleted_at: p.deleted_at.map(|ms| ms as f64),
             parent_id: p.parent_id.map(|id| id.to_string()),
+            private: p.private,
         }
     }
 }
@@ -434,6 +498,9 @@ pub async fn vault_create(state: State<'_, AppState>, passphrase: String) -> Ipc
     let key = state
         .with_workspace(|ws| Ok(ws.take_recovery_key()))?
         .ok_or_else(IpcError::internal)?;
+    // A fresh vault has no paired apps, so this is a no-op today; it keeps the
+    // door's state correct if creation ever carries apps over.
+    state.sync_door_transports();
     Ok(key.to_text().to_string())
 }
 
@@ -600,6 +667,8 @@ pub async fn vault_unlock(
         .await?;
     // Catch the index up in the background, so the first search is fast.
     std::thread::spawn(move || index_stale_pages(&app));
+    // The door serves only while the vault is unlocked and an app is paired.
+    state.sync_door_transports();
     Ok(())
 }
 
@@ -608,6 +677,8 @@ pub async fn vault_unlock(
 #[tauri::command]
 #[specta::specta]
 pub async fn vault_lock(state: State<'_, AppState>) -> IpcResult<()> {
+    // Cut every paired app off before the keys leave memory.
+    state.stop_door_transports();
     state.session.lock();
     // Cached folder walks hold README text: do not keep it while locked.
     state.forget_summaries();
@@ -1111,6 +1182,18 @@ pub async fn page_rename(
     state.with_page(&page_id, |ws, id| ws.rename_page(id, &title))
 }
 
+/// Mark a page, or clear the mark, as Private. Private pages and their
+/// subpages are invisible to every paired app, whatever its scopes.
+#[tauri::command]
+#[specta::specta]
+pub async fn page_set_private(
+    state: State<'_, AppState>,
+    page_id: String,
+    is_private: bool,
+) -> IpcResult<()> {
+    state.with_page(&page_id, |ws, id| ws.set_page_private(id, is_private))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn page_set_pinned(
@@ -1516,6 +1599,62 @@ pub async fn app_close_ready(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A vault at `dir`, left unlocked in `state`'s session.
+    fn unlocked_state(dir: &std::path::Path) -> AppState {
+        let state = AppState::new(dir.to_path_buf());
+        let workspace = Workspace::create_with_params(
+            dir,
+            &SecretString::from("correct horse battery".to_owned()),
+            vault::KdfParams::OWASP_MIN,
+        )
+        .unwrap();
+        let (_, ticket) = state.session().begin().unwrap();
+        assert!(state.session().finish(ticket.unwrap(), Some(workspace)));
+        state
+    }
+
+    #[test]
+    fn the_door_starts_with_the_first_pair_and_stops_with_the_last_revoke() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        let (socket, _port) = crate::door_server::paths(dir.path());
+
+        // No app yet: the door is off.
+        state.sync_door_transports();
+        assert!(!socket.exists());
+
+        // The first pairing starts it, with no relock needed.
+        let app_id = state
+            .door_workspace(|ws| {
+                let (app, _token) = horus_core::door::apps::create(
+                    ws.store().conn(),
+                    "Claude Code",
+                    horus_core::door::AppScopes::life_read(),
+                    false,
+                    1,
+                )?;
+                Ok(app.id)
+            })
+            .unwrap();
+        state.sync_door_transports();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !socket.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(socket.exists(), "the socket appears after the first pair");
+
+        // Revoking the last app closes the door and removes the socket.
+        state
+            .door_workspace(|ws| horus_core::door::apps::revoke(ws.store().conn(), app_id, 2))
+            .unwrap();
+        state.sync_door_transports();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while socket.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!socket.exists(), "the socket is gone after the last revoke");
+    }
 
     #[test]
     fn locked_state_rejects_data_access() {

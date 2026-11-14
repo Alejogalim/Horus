@@ -20,6 +20,38 @@ Guiding principles:
 
 ## 2. Security model
 
+### The five features and the door
+
+Horus is the database of the owner's life, and other apps read from it through a
+door the owner controls. That is five features, and one door:
+
+| Feature | Encrypted | Other apps | In Horus |
+|---|---|---|---|
+| **Life** (pages and collections) | Yes | Read and search while unlocked. Writes go to an **Inbox** | Shown and edited. Export as Markdown |
+| **Keys** (passwords, API keys) | Yes | **Never** | Shown and edited only here |
+| **Projects** | **No** | Read and write, **even while the vault is locked** | Graph, project page and file preview |
+| **Calendar** | Yes | Read while unlocked | One merged view of every source |
+| **Documents** | Yes | Read extracted text while unlocked | Preview only |
+
+The door is **one core with two transports**: an MCP server (a small helper
+binary an MCP client launches over stdio) and a local HTTP API on `127.0.0.1`. A
+single tool registry in `horus-core::door` describes every tool; both transports
+are generated from it, so there is no tool-specific code in either. The contract
+is `docs/API.md`.
+
+Rules the door keeps, checked in Rust rather than left to each tool:
+
+- **Apps are paired with a token**, shown once and stored only as its SHA-256
+  hash, compared in constant time. A revoked token fails at once.
+- **Every request re-reads the lock.** A locked vault refuses everything; the
+  helper says so in one readable sentence.
+- **Scopes and Private apply to every result.** Private pages, and their
+  subpages, are hidden from every app whatever its scopes. Handlers funnel
+  results through the context, so a tool cannot forget.
+- **Everything is logged** (app, time, tool, item count, result code — never the
+  content), and the log lives encrypted in the vault.
+- **Keys have no route at all**, and a test proves it.
+
 ### What is protected
 
 | Asset | Protected against | How |

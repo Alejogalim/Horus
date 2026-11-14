@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-door-update-app"
+description = "Enables the door_update_app command without any pre-configured scope."
+commands.allow = ["door_update_app"]
+
+[[permission]]
+identifier = "deny-door-update-app"
+description = "Denies the door_update_app command without any pre-configured scope."
+commands.deny = ["door_update_app"]

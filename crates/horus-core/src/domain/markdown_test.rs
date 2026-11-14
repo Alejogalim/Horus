@@ -216,7 +216,7 @@ fn the_body_export_leaves_the_title_out() {
 fn plain_text_keeps_the_words_without_the_markdown() {
     let fixture = load("everything");
     let state = to_state(&fixture);
-    let text = page_plain_text(&state).unwrap();
+    let text = page_plain_text(&state, &MarkdownOptions::default()).unwrap();
     for word in [
         "colorimeter",
         "cuvettes",

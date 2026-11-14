@@ -122,7 +122,8 @@ impl Workspace {
         let rows = stmt.query_map([], |r| {
             Ok(InboxNote {
                 page: summary_from_row(r)?,
-                origin_app: r.get::<_, Option<String>>(8)?.unwrap_or_default(),
+                // `origin_app` follows PAGE_COLUMNS; keep this in step with it.
+                origin_app: r.get::<_, Option<String>>(9)?.unwrap_or_default(),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

@@ -125,6 +125,23 @@ export const commands = {
 	 *  edits could not be saved, in which case the window stays open.
 	 */
 	appCloseReady: (saved: boolean) => __TAURI_INVOKE<null>("app_close_ready", { saved }),
+	/**
+	 *  Mark a page, or clear the mark, as Private. Private pages and their
+	 *  subpages are invisible to every paired app, whatever its scopes.
+	 */
+	pageSetPrivate: (pageId: string, isPrivate: boolean) => __TAURI_INVOKE<null>("page_set_private", { pageId, isPrivate }),
+	doorPairedApps: () => __TAURI_INVOKE<AppDto_Serialize[]>("door_paired_apps"),
+	/**  Pair a new app. The token is returned once and never stored. */
+	doorPairApp: (name: string, scopes: ScopeInput, cloudAllowed: boolean) => __TAURI_INVOKE<PairedAppDto_Serialize>("door_pair_app", { name, scopes, cloudAllowed }),
+	doorUpdateApp: (appId: string, name: string, scopes: ScopeInput, cloudAllowed: boolean) => __TAURI_INVOKE<AppDto_Serialize>("door_update_app", { appId, name, scopes, cloudAllowed }),
+	/**
+	 *  Cut an app off. Its token stops working immediately, including for a
+	 *  session that is already open.
+	 */
+	doorRevokeApp: (appId: string) => __TAURI_INVOKE<null>("door_revoke_app", { appId }),
+	/**  One app's requests, newest first, at most 200. */
+	doorAppLog: (appId: string) => __TAURI_INVOKE<LogEntryDto[]>("door_app_log", { appId }),
+	doorStatus: () => __TAURI_INVOKE<DoorStatusDto_Serialize>("door_status"),
 	/**  The Inbox page and how many items wait in it. Creates the page on first use. */
 	inboxStatus: () => __TAURI_INVOKE<InboxStatusDto>("inbox_status"),
 	/**  Notes waiting in the Inbox, oldest first. */
@@ -147,6 +164,36 @@ export const commands = {
 };
 
 /* Types */
+export type AppDto = AppDto_Serialize | AppDto_Deserialize;
+
+export type AppDto_Deserialize = {
+	id: string,
+	name: string,
+	/**  The first characters of the token, so two apps can be told apart. */
+	token_hint: string,
+	scopes: ScopeDto,
+	cloud_allowed: boolean,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	/**  Unix milliseconds. */
+	last_used_at?: number | null,
+	revoked: boolean,
+};
+
+export type AppDto_Serialize = {
+	id: string,
+	name: string,
+	/**  The first characters of the token, so two apps can be told apart. */
+	token_hint: string,
+	scopes: ScopeDto,
+	cloud_allowed: boolean,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	/**  Unix milliseconds. */
+	last_used_at: number | null,
+	revoked: boolean,
+};
+
 export type BackupDto = {
 	name: string,
 	/**  Unix milliseconds. */
@@ -168,6 +215,32 @@ export type CommitDto = {
 	author: string,
 	/**  Commit time, Unix milliseconds. */
 	at: number | null,
+};
+
+/**
+ *  Whether the door is listening, and where. The screen shows this so the owner
+ *  knows whether apps can reach Horus right now.
+ */
+export type DoorStatusDto = DoorStatusDto_Serialize | DoorStatusDto_Deserialize;
+
+/**
+ *  Whether the door is listening, and where. The screen shows this so the owner
+ *  knows whether apps can reach Horus right now.
+ */
+export type DoorStatusDto_Deserialize = {
+	listening: boolean,
+	socket_path?: string | null,
+	http_port?: number | null,
+};
+
+/**
+ *  Whether the door is listening, and where. The screen shows this so the owner
+ *  knows whether apps can reach Horus right now.
+ */
+export type DoorStatusDto_Serialize = {
+	listening: boolean,
+	socket_path: string | null,
+	http_port: number | null,
 };
 
 /**
@@ -252,6 +325,17 @@ export type LanguageDto = {
 	files: number | null,
 };
 
+export type LogEntryDto = {
+	id: string,
+	app_name: string,
+	/**  Unix milliseconds. */
+	at: number | null,
+	kind: string,
+	name: string,
+	item_count: number | null,
+	result_code: string,
+};
+
 /**  What "Open" ended up showing, so the screen can say when it fell back. */
 export type OpenOutcome = 
 /**  The file or folder that was asked for. */
@@ -274,6 +358,8 @@ export type PageDto_Deserialize = {
 	deleted_at?: number | null,
 	/**  The page this one sits inside, if any. */
 	parent_id?: string | null,
+	/**  Whether this page itself carries the Private mark. */
+	private: boolean,
 };
 
 export type PageDto_Serialize = {
@@ -289,6 +375,8 @@ export type PageDto_Serialize = {
 	deleted_at: number | null,
 	/**  The page this one sits inside, if any. */
 	parent_id: string | null,
+	/**  Whether this page itself carries the Private mark. */
+	private: boolean,
 };
 
 export type PageGraphDto = {
@@ -323,6 +411,30 @@ export type PageStateDto_Serialize = {
 export type PageTagDto = {
 	page_id: string,
 	tag: string,
+};
+
+export type PairedAppDto = PairedAppDto_Serialize | PairedAppDto_Deserialize;
+
+export type PairedAppDto_Deserialize = {
+	app: AppDto_Deserialize,
+	/**
+	 *  The token, shown once. Horus keeps only its hash, so it cannot be
+	 *  recovered later: pair the app again if it is lost.
+	 */
+	token: string,
+	/**  The exact command that pairs a Claude Code session with this app. */
+	mcp_command: string,
+};
+
+export type PairedAppDto_Serialize = {
+	app: AppDto_Serialize,
+	/**
+	 *  The token, shown once. Horus keeps only its hash, so it cannot be
+	 *  recovered later: pair the app again if it is lost.
+	 */
+	token: string,
+	/**  The exact command that pairs a Claude Code session with this app. */
+	mcp_command: string,
 };
 
 export type ProjectDto = ProjectDto_Serialize | ProjectDto_Deserialize;
@@ -396,6 +508,18 @@ export type ReadmeDto = {
 	name: string,
 	/**  The first ~2 KB, cut at a word. */
 	excerpt: string,
+};
+
+export type ScopeDto = {
+	sections: string[],
+	tags: string[],
+	subtrees: string[],
+};
+
+export type ScopeInput = {
+	sections: string[],
+	tags: string[],
+	subtrees: string[],
 };
 
 export type SearchHitDto = SearchHitDto_Serialize | SearchHitDto_Deserialize;
