@@ -35,7 +35,7 @@ test("a tour is a note whose title starts with Tour", () => {
     { id: "new", title: "Tour the app", projectId: "p", updatedAt: 20 },
     { id: "other", title: "Notes", projectId: "p", updatedAt: 30 },
     { id: "elsewhere", title: "Tour", projectId: "q", updatedAt: 40 },
-  ].map((page) => ({ createdAt: 0, pinned: false, deletedAt: null, parentId: null, private: false, ...page }));
+  ].map((page) => ({ createdAt: 0, pinned: false, deletedAt: null, parentId: null, private: false, collectionId: null, ...page }));
   expect(findTourNote(pages, "p")?.id).toBe("new");
   expect(findTourNote(pages, "q")?.id).toBe("elsewhere");
   expect(findTourNote(pages, "none")).toBe(null);

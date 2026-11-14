@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-collection-entry-list"
+description = "Enables the collection_entry_list command without any pre-configured scope."
+commands.allow = ["collection_entry_list"]
+
+[[permission]]
+identifier = "deny-collection-entry-list"
+description = "Denies the collection_entry_list command without any pre-configured scope."
+commands.deny = ["collection_entry_list"]

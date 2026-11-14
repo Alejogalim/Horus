@@ -14,7 +14,7 @@ export const KNOWN_SCOPES: { id: string; label: string; hint: string }[] = [
   {
     id: "collections:read",
     label: "Read collections",
-    hint: "Structured lists such as Books or Tasks. Arrives with collections.",
+    hint: "Read structured lists such as Books, Tasks or Reading, and their entries.",
   },
   {
     id: "semantic:read",

@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useLayoutEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Workspace } from "../../app/Shell";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
@@ -28,6 +28,8 @@ function daysLeft(page: Page): string {
 
 export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: Workspace }) {
   const { pages, projects, loaded, selected, sidebarOpen, privateIds } = workspace;
+  // Entries live under their collection in the Collections section, not here.
+  const treePages = useMemo(() => pages.filter((page) => !page.collectionId), [pages]);
   /** The trash, while its view is open. */
   const [trash, setTrash] = useState<Page[] | null>(null);
 
@@ -70,11 +72,11 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
   // Collapsed pages hide their subpages, except on the way to the open page.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const ancestors = new Set<string>();
-  for (let at = pages.find((p) => p.id === selected); at?.parentId && !ancestors.has(at.parentId); ) {
+  for (let at = treePages.find((p) => p.id === selected); at?.parentId && !ancestors.has(at.parentId); ) {
     ancestors.add(at.parentId);
-    at = pages.find((p) => p.id === at?.parentId);
+    at = treePages.find((p) => p.id === at?.parentId);
   }
-  const rows = treeRows(pages, new Set([...collapsed].filter((id) => !ancestors.has(id))));
+  const rows = treeRows(treePages, new Set([...collapsed].filter((id) => !ancestors.has(id))));
   const toggle = (pageId: string) =>
     setCollapsed((current) => {
       const next = new Set(current);
@@ -118,7 +120,7 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
     // the trash) moves the marker; a re-render for anything else leaves it be.
   }, [selected, order, trashOpen]);
 
-  const page = pages.find((candidate) => candidate.id === selected) ?? null;
+  const page = treePages.find((candidate) => candidate.id === selected) ?? null;
   const projectName = (id: string | null) => projects.find((project) => project.id === id)?.name;
 
   return (
@@ -281,7 +283,7 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
                   </li>
                 ))}
               </ul>
-              {loaded && pages.length === 0 && (
+              {loaded && treePages.length === 0 && (
                 <p className="sidebar-empty">No pages yet. Start one and give it a name.</p>
               )}
               <div className="sidebar-foot">
@@ -329,7 +331,7 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
             <Suspense fallback={<EditorSkeleton />}>
               <PageEditor key={page.id} page={page} onRename={workspace.renamePage}
                 onReport={workspace.report}
-                pageCount={pages.length}
+                pageCount={treePages.length}
                 onSetPrivate={(isPrivate) => workspace.setPrivate(page.id, isPrivate)}
                 privateInherited={privateIds.has(page.id) && !page.private}
               />
@@ -338,10 +340,10 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
             <div className="blank">
               <HorusMark />
               <h1 className="blank-title">
-                {pages.length === 0 ? "Start your first page" : "Pick up where you left off"}
+                {treePages.length === 0 ? "Start your first page" : "Pick up where you left off"}
               </h1>
               <p className="blank-text">
-                {pages.length === 0
+                {treePages.length === 0
                   ? "Notes, plans, anything you want to keep. It is encrypted before it touches the disk."
                   : "Choose a page from the list, or start a new one."}
               </p>

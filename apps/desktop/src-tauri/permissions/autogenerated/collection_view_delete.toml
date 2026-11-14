@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-collection-view-delete"
+description = "Enables the collection_view_delete command without any pre-configured scope."
+commands.allow = ["collection_view_delete"]
+
+[[permission]]
+identifier = "deny-collection-view-delete"
+description = "Denies the collection_view_delete command without any pre-configured scope."
+commands.deny = ["collection_view_delete"]

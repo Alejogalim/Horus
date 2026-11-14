@@ -23,7 +23,8 @@ export type IconName =
   | "back"
   | "folder"
   | "map"
-  | "apps";
+  | "apps"
+  | "collections";
 
 const PATHS: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -94,6 +95,12 @@ const PATHS: Record<IconName, ReactNode> = {
       <rect x="14" y="3" width="7" height="7" rx="1.6" />
       <rect x="3" y="14" width="7" height="7" rx="1.6" />
       <rect x="14" y="14" width="7" height="7" rx="1.6" />
+    </>
+  ),
+  collections: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 9h18M9 9v11" />
     </>
   ),
   shield: <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.800-7-5.500-7-10V6zM9.200 12l2 2 3.600-4" />,

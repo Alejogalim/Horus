@@ -36,6 +36,7 @@ pub struct ScopeDto {
     pub sections: Vec<String>,
     pub tags: Vec<String>,
     pub subtrees: Vec<String>,
+    pub collections: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Type)]
@@ -65,6 +66,8 @@ pub struct ScopeInput {
     pub sections: Vec<String>,
     pub tags: Vec<String>,
     pub subtrees: Vec<String>,
+    #[serde(default)]
+    pub collections: Vec<String>,
 }
 
 impl From<&App> for AppDto {
@@ -82,6 +85,7 @@ impl From<&App> for AppDto {
                     .iter()
                     .map(|id| id.to_string())
                     .collect(),
+                collections: app.scopes.collections.iter().cloned().collect(),
             },
             cloud_allowed: app.cloud_allowed,
             created_at: app.created_at as f64,
@@ -118,6 +122,7 @@ fn parse_scopes(input: ScopeInput) -> IpcResult<AppScopes> {
         sections: input.sections.into_iter().collect(),
         tags: input.tags.into_iter().collect(),
         subtrees,
+        collections: input.collections.into_iter().collect(),
     })
 }
 

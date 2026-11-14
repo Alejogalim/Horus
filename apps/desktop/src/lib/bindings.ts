@@ -142,8 +142,8 @@ export const commands = {
 	pageSetPrivate: (pageId: string, isPrivate: boolean) => __TAURI_INVOKE<null>("page_set_private", { pageId, isPrivate }),
 	doorPairedApps: () => __TAURI_INVOKE<AppDto_Serialize[]>("door_paired_apps"),
 	/**  Pair a new app. The token is returned once and never stored. */
-	doorPairApp: (name: string, scopes: ScopeInput, cloudAllowed: boolean) => __TAURI_INVOKE<PairedAppDto_Serialize>("door_pair_app", { name, scopes, cloudAllowed }),
-	doorUpdateApp: (appId: string, name: string, scopes: ScopeInput, cloudAllowed: boolean) => __TAURI_INVOKE<AppDto_Serialize>("door_update_app", { appId, name, scopes, cloudAllowed }),
+	doorPairApp: (name: string, scopes: ScopeInput_Deserialize, cloudAllowed: boolean) => __TAURI_INVOKE<PairedAppDto_Serialize>("door_pair_app", { name, scopes, cloudAllowed }),
+	doorUpdateApp: (appId: string, name: string, scopes: ScopeInput_Deserialize, cloudAllowed: boolean) => __TAURI_INVOKE<AppDto_Serialize>("door_update_app", { appId, name, scopes, cloudAllowed }),
 	/**
 	 *  Cut an app off. Its token stops working immediately, including for a
 	 *  session that is already open.
@@ -152,6 +152,41 @@ export const commands = {
 	/**  One app's requests, newest first, at most 200. */
 	doorAppLog: (appId: string) => __TAURI_INVOKE<LogEntryDto[]>("door_app_log", { appId }),
 	doorStatus: () => __TAURI_INVOKE<DoorStatusDto_Serialize>("door_status"),
+	collectionList: () => __TAURI_INVOKE<CollectionDto_Serialize[]>("collection_list"),
+	collectionCreate: (name: string, icon: string | null, description: string | null, isPrivate: boolean) => __TAURI_INVOKE<CollectionDto_Serialize>("collection_create", { name, icon, description, isPrivate }),
+	collectionUpdate: (collectionId: string, name: string, icon: string | null, description: string | null, isPrivate: boolean) => __TAURI_INVOKE<CollectionDto_Serialize>("collection_update", { collectionId, name, icon, description, isPrivate }),
+	collectionDelete: (collectionId: string, confirmed: boolean) => __TAURI_INVOKE<null>("collection_delete", { collectionId, confirmed }),
+	collectionFieldList: (collectionId: string) => __TAURI_INVOKE<FieldDto_Serialize[]>("collection_field_list", { collectionId }),
+	collectionFieldCreate: (collectionId: string, name: string, fieldType: string, options: FieldOptionsDto_Deserialize, linkCollectionId: string | null) => __TAURI_INVOKE<FieldDto_Serialize>("collection_field_create", { collectionId, name, fieldType, options, linkCollectionId }),
+	collectionFieldUpdate: (fieldId: string, name: string, options: FieldOptionsDto_Deserialize, linkCollectionId: string | null) => __TAURI_INVOKE<FieldDto_Serialize>("collection_field_update", { fieldId, name, options, linkCollectionId }),
+	collectionFieldReorder: (collectionId: string, fieldIds: string[]) => __TAURI_INVOKE<null>("collection_field_reorder", { collectionId, fieldIds }),
+	collectionFieldDelete: (fieldId: string) => __TAURI_INVOKE<null>("collection_field_delete", { fieldId }),
+	collectionEntryCreate: (collectionId: string, title: string) => __TAURI_INVOKE<EntryDto>("collection_entry_create", { collectionId, title }),
+	/**
+	 *  Entries after a saved view, or after the filter and sort JSON the screen is
+	 *  showing. Both are optional; with neither, all entries are returned.
+	 */
+	collectionEntryList: (collectionId: string, viewId: string | null, filterJson: string | null, sortJson: string | null) => __TAURI_INVOKE<EntryDto[]>("collection_entry_list", { collectionId, viewId, filterJson, sortJson }),
+	collectionEntryGet: (entryId: string) => __TAURI_INVOKE<EntryDto>("collection_entry_get", { entryId }),
+	collectionEntrySetValue: (entryId: string, fieldId: string, valueJson: string) => __TAURI_INVOKE<null>("collection_entry_set_value", { entryId, fieldId, valueJson }),
+	collectionEntrySetValues: (entryId: string, valuesJson: string) => __TAURI_INVOKE<null>("collection_entry_set_values", { entryId, valuesJson }),
+	collectionEntryDelete: (entryId: string) => __TAURI_INVOKE<null>("collection_entry_delete", { entryId }),
+	collectionRelations: (entryId: string) => __TAURI_INVOKE<RelationDto[]>("collection_relations", { entryId }),
+	collectionViewList: (collectionId: string) => __TAURI_INVOKE<CollectionViewDto[]>("collection_view_list", { collectionId }),
+	collectionViewCreate: (collectionId: string, name: string, optionsJson: string) => __TAURI_INVOKE<CollectionViewDto>("collection_view_create", { collectionId, name, optionsJson }),
+	collectionViewUpdate: (viewId: string, name: string, optionsJson: string) => __TAURI_INVOKE<CollectionViewDto>("collection_view_update", { viewId, name, optionsJson }),
+	collectionViewDelete: (viewId: string) => __TAURI_INVOKE<null>("collection_view_delete", { viewId }),
+	/**
+	 *  Choose a CSV file with the system dialog and parse it for a preview. The
+	 *  parsed file waits in memory under `token` until the import or the next pick.
+	 */
+	collectionCsvPick: () => __TAURI_INVOKE<CsvPreviewDto | null>("collection_csv_pick"),
+	/**
+	 *  Import the previewed file into a collection, or into a new one when
+	 *  `collection_id` is null. `mapping_json` is an array of
+	 *  `{column, target:"skip"|"title"|"existing"|"new", field_id?, name?, field_type?}`.
+	 */
+	collectionCsvImport: (token: string, collectionId: string | null, mappingJson: string) => __TAURI_INVOKE<CsvImportSummaryDto>("collection_csv_import", { token, collectionId, mappingJson }),
 };
 
 /* Types */
@@ -199,6 +234,57 @@ export type ChangedFileDto = {
 	status: string,
 };
 
+export type ChoiceDtoInput = ChoiceDtoInput_Serialize | ChoiceDtoInput_Deserialize;
+
+export type ChoiceDtoInput_Deserialize = {
+	id: string,
+	name: string,
+	color?: string,
+};
+
+export type ChoiceDtoInput_Serialize = {
+	id: string,
+	name: string,
+	color: string,
+};
+
+export type CollectionDto = CollectionDto_Serialize | CollectionDto_Deserialize;
+
+export type CollectionDto_Deserialize = {
+	id: string,
+	name: string,
+	icon?: string | null,
+	description?: string | null,
+	built_in?: string | null,
+	private: boolean,
+	created_at: number | null,
+	updated_at: number | null,
+	field_count: number | null,
+	entry_count: number | null,
+};
+
+export type CollectionDto_Serialize = {
+	id: string,
+	name: string,
+	icon: string | null,
+	description: string | null,
+	built_in: string | null,
+	private: boolean,
+	created_at: number | null,
+	updated_at: number | null,
+	field_count: number | null,
+	entry_count: number | null,
+};
+
+export type CollectionViewDto = {
+	id: string,
+	collection_id: string,
+	name: string,
+	position: number | null,
+	/**  A JSON object: `{"filter":…,"sort":…,"kind":"table"|"board","group_field_id":…}`. */
+	options_json: string,
+};
+
 export type CommitDto = {
 	/**  Short hash. */
 	hash: string,
@@ -206,6 +292,30 @@ export type CommitDto = {
 	author: string,
 	/**  Commit time, Unix milliseconds. */
 	at: number | null,
+};
+
+export type CsvImportSummaryDto = {
+	collection_id: string,
+	collection_name: string,
+	entries_created: number | null,
+	fields_created: number | null,
+	skipped_cells: number | null,
+};
+
+export type CsvPreviewDto = {
+	/**  The handle `collection_csv_import` takes. One use only. */
+	token: string,
+	file_name: string,
+	/**  The delimiter the parser found, as a character. */
+	delimiter: string,
+	has_header: boolean,
+	headers: string[],
+	/**  The first rows, already split into cells. */
+	rows: string[][],
+	total_rows: number | null,
+	errors: string[],
+	/**  A collection name guessed from the file name. */
+	suggested_name: string,
 };
 
 /**
@@ -234,6 +344,17 @@ export type DoorStatusDto_Serialize = {
 	http_port: number | null,
 };
 
+export type EntryDto = {
+	id: string,
+	collection_id: string,
+	title: string,
+	created_at: number | null,
+	updated_at: number | null,
+	/**  A JSON object keyed by field id, holding each typed value. */
+	values_json: string,
+	linked_from: RelationDto[],
+};
+
 /**
  *  Stable, machine-readable error codes. The UI branches on these strings;
  *  never rename one.
@@ -246,7 +367,42 @@ export type ErrorCode = "locked" | "wrong_passphrase" | "passphrase_too_short" |
 export type ExportSummaryDto = {
 	pages: number,
 	pictures: number,
+	collections: number,
 	skipped: number,
+};
+
+export type FieldDto = FieldDto_Serialize | FieldDto_Deserialize;
+
+export type FieldDto_Deserialize = {
+	id: string,
+	collection_id: string,
+	name: string,
+	type: string,
+	position: number | null,
+	options: FieldOptionsDto_Deserialize,
+	link_collection_id?: string | null,
+};
+
+export type FieldDto_Serialize = {
+	id: string,
+	collection_id: string,
+	name: string,
+	type: string,
+	position: number | null,
+	options: FieldOptionsDto_Serialize,
+	link_collection_id: string | null,
+};
+
+export type FieldOptionsDto = FieldOptionsDto_Serialize | FieldOptionsDto_Deserialize;
+
+export type FieldOptionsDto_Deserialize = {
+	choices?: ChoiceDtoInput_Deserialize[],
+	include_time?: boolean,
+};
+
+export type FieldOptionsDto_Serialize = {
+	choices: ChoiceDtoInput_Serialize[],
+	include_time: boolean,
 };
 
 export type FileEntryDto = {
@@ -332,6 +488,8 @@ export type PageDto_Deserialize = {
 	parent_id?: string | null,
 	/**  Whether this page itself carries the Private mark. */
 	private: boolean,
+	/**  Set when the page is an entry of a collection. */
+	collection_id?: string | null,
 };
 
 export type PageDto_Serialize = {
@@ -349,6 +507,8 @@ export type PageDto_Serialize = {
 	parent_id: string | null,
 	/**  Whether this page itself carries the Private mark. */
 	private: boolean,
+	/**  Set when the page is an entry of a collection. */
+	collection_id: string | null,
 };
 
 export type PageGraphDto = {
@@ -477,16 +637,35 @@ export type ReadmeDto = {
 	excerpt: string,
 };
 
+export type RelationDto = {
+	field_id: string,
+	field_name: string,
+	collection_id: string,
+	entry_id: string,
+	title: string,
+};
+
 export type ScopeDto = {
 	sections: string[],
 	tags: string[],
 	subtrees: string[],
+	collections: string[],
 };
 
-export type ScopeInput = {
+export type ScopeInput = ScopeInput_Serialize | ScopeInput_Deserialize;
+
+export type ScopeInput_Deserialize = {
 	sections: string[],
 	tags: string[],
 	subtrees: string[],
+	collections?: string[],
+};
+
+export type ScopeInput_Serialize = {
+	sections: string[],
+	tags: string[],
+	subtrees: string[],
+	collections: string[],
 };
 
 export type SearchHitDto = SearchHitDto_Serialize | SearchHitDto_Deserialize;
