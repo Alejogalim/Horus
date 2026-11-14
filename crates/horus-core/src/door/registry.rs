@@ -250,6 +250,86 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nothing_in_the_door_can_reach_keys() {
+        // Keys are not pages and have no door (decision 0005). This walks the
+        // whole registry — every tool, every friendly route and every scope —
+        // so a later tool cannot quietly expose the `keys` table.
+        //
+        // Descriptions are prose ("sort keys, first wins" is about a sort
+        // option, not the section), so they are checked only for the words
+        // that would name a secret or a key row.
+        let forbidden_description = ["password", "passwd", "secret", "key id", "reveal"];
+        for tool in tools() {
+            let name = tool.name.to_lowercase();
+            assert!(
+                !name.contains("key") && !name.contains("password") && !name.contains("secret"),
+                "tool {} names Keys",
+                tool.name
+            );
+            let description = tool.description.to_lowercase();
+            for word in forbidden_description {
+                assert!(
+                    !description.contains(word),
+                    "tool {} mentions {word:?}",
+                    tool.name
+                );
+            }
+            let schema = tool.input();
+            for property in schema["properties"].as_object().unwrap().keys() {
+                assert!(
+                    !matches!(
+                        property.as_str(),
+                        "key" | "keys" | "key_id" | "secret" | "password"
+                    ),
+                    "tool {} takes a Keys argument {property}",
+                    tool.name
+                );
+            }
+            assert!(
+                !schema.to_string().to_lowercase().contains("key_id"),
+                "tool {} takes a key id",
+                tool.name
+            );
+        }
+
+        for route in routes() {
+            for segment in route.segments() {
+                assert!(
+                    !matches!(segment, "key" | "keys" | "password" | "secret"),
+                    "route {} reaches Keys",
+                    route.path
+                );
+            }
+            assert!(
+                !route.tool.to_lowercase().contains("key"),
+                "route {} calls a Keys tool",
+                route.path
+            );
+        }
+
+        for scope in super::super::scopes::KNOWN_SCOPES {
+            let scope = scope.to_lowercase();
+            assert!(
+                !scope.contains("key") && !scope.contains("secret"),
+                "scope {scope} opens Keys"
+            );
+        }
+
+        // There is no Keys section and no Keys handler shape: every registered
+        // tool belongs to one of the four sections that may answer apps.
+        let sections: std::collections::BTreeSet<&str> =
+            tools().iter().map(|tool| tool.section.as_str()).collect();
+        assert_eq!(
+            sections,
+            std::collections::BTreeSet::from(["life", "collections", "semantic", "projects"])
+        );
+        let rendered = serde_json::to_string(&describe()).unwrap().to_lowercase();
+        for word in ["password", "secret", "key_id", "keys\""] {
+            assert!(!rendered.contains(word), "the tool list mentions {word:?}");
+        }
+    }
+
+    #[test]
     fn every_tool_is_well_formed_and_unique() {
         let all = tools();
         assert!(!all.is_empty());

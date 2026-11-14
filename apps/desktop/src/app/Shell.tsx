@@ -12,6 +12,7 @@ import { TransferPanel } from "../features/life/TransferPanel";
 import { ProjectsScreen } from "../features/projects/ProjectsScreen";
 import { sameProjects } from "../features/projects/graphModel";
 import { ConnectedAppsPanel } from "../features/apps/ConnectedAppsPanel";
+import { KeysScreen } from "../features/keys/KeysScreen";
 import { VaultPanel } from "../features/vault/VaultPanel";
 import { autoLockMinutes, shouldLock } from "../lib/autoLock";
 import { ipc, type Page, type Project } from "../lib/ipc";
@@ -21,7 +22,7 @@ import { CLOSE_BLOCKED, saveAll } from "../lib/saveRegistry";
 import { currentTheme, setTheme, type Theme } from "../lib/theme";
 import { revealTheme } from "../lib/transition";
 
-export type Section = "life" | "projects" | "collections";
+export type Section = "life" | "projects" | "collections" | "keys";
 
 /** What the sections can read and do. Owned here so both share one copy. */
 export interface Workspace {
@@ -90,6 +91,8 @@ export function Shell() {
   /** True once the local embedding model is loaded, so "by meaning" can run. */
   const [semanticReady, setSemanticReady] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  /** The key open in the Keys section, if any. Never causes a reveal. */
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [theme, setThemeState] = useState<Theme>(currentTheme);
   const [locking, setLocking] = useState(false);
@@ -182,6 +185,12 @@ export function Shell() {
     setSection("life");
     setSelected(pageId);
     setOverlay("transfer");
+  }, []);
+
+  /** Opens a key from Ctrl+K. It only opens the item; Reveal is a separate act. */
+  const openKey = useCallback((keyId: string) => {
+    setSection("keys");
+    setSelectedKey(keyId);
   }, []);
 
   const newPage = useCallback(
@@ -480,6 +489,7 @@ export function Shell() {
         "1": () => setSection("life"),
         "2": () => setSection("projects"),
         "3": () => setSection("collections"),
+        "4": () => setSection("keys"),
       };
       const shifted: Record<string, () => void> = {
         l: () => void lock(),
@@ -584,6 +594,13 @@ export function Shell() {
         label: "Go to Collections",
         keys: "Ctrl 3",
         run: () => setSection("collections"),
+      },
+      {
+        id: "keys",
+        group: "Actions",
+        label: "Go to Keys",
+        keys: "Ctrl 4",
+        run: () => setSection("keys"),
       },
       {
         id: "new-from-template",
@@ -854,6 +871,15 @@ export function Shell() {
           <Icon name="collections" />
           <span className="sr-only">Collections</span>
         </button>
+        <button
+          className="ribbon-btn"
+          aria-current={section === "keys" ? "true" : undefined}
+          onClick={() => setSection("keys")}
+          title="Keys (Ctrl+4)"
+        >
+          <Icon name="keys" />
+          <span className="sr-only">Keys</span>
+        </button>
         <div className="ribbon-spacer" />
         <button className="ribbon-btn" onClick={() => setOverlay("palette")} title="Search and commands (Ctrl+K)">
           <Icon name="search" />
@@ -890,8 +916,16 @@ export function Shell() {
         <LifeScreen workspace={workspace} />
       ) : section === "projects" ? (
         <ProjectsScreen workspace={workspace} />
-      ) : (
+      ) : section === "collections" ? (
         <CollectionsScreen workspace={workspace} />
+      ) : (
+        <KeysScreen
+          selectedKeyId={selectedKey}
+          onSelectKey={setSelectedKey}
+          sidebarOpen={sidebarOpen}
+          toggleSidebar={toggleSidebar}
+          onReport={report}
+        />
       )}
 
       {overlay === "palette" && (
@@ -900,7 +934,9 @@ export function Shell() {
           onClose={() => setOverlay(null)}
           search={ipc.search}
           semanticSearch={semanticReady ? ipc.semanticSearch : undefined}
+          keySearch={ipc.keySearch}
           onOpenPage={openPage}
+          onOpenKey={openKey}
         />
       )}
       {moving && (

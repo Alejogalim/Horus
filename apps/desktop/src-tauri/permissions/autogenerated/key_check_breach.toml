@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-key-check-breach"
+description = "Enables the key_check_breach command without any pre-configured scope."
+commands.allow = ["key_check_breach"]
+
+[[permission]]
+identifier = "deny-key-check-breach"
+description = "Denies the key_check_breach command without any pre-configured scope."
+commands.deny = ["key_check_breach"]

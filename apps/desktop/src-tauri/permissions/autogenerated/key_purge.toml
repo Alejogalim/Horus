@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-key-purge"
+description = "Enables the key_purge command without any pre-configured scope."
+commands.allow = ["key_purge"]
+
+[[permission]]
+identifier = "deny-key-purge"
+description = "Denies the key_purge command without any pre-configured scope."
+commands.deny = ["key_purge"]

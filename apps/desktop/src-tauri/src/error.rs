@@ -59,11 +59,14 @@ impl From<CoreError> for IpcError {
                 ErrorCode::InvalidInput
             }
             CoreError::PageNotFound(_)
+            | CoreError::KeyNotFound(_)
             | CoreError::ProjectNotFound(_)
             | CoreError::BackupNotFound(_) => ErrorCode::NotFound,
             CoreError::RecoveryKeyInvalid => ErrorCode::RecoveryKeyInvalid,
             CoreError::NoRecoveryKey => ErrorCode::NoRecoveryKey,
-            CoreError::FolderUnavailable | CoreError::Embedding(_) => ErrorCode::Unavailable,
+            CoreError::FolderUnavailable
+            | CoreError::Embedding(_)
+            | CoreError::ClipboardUnavailable => ErrorCode::Unavailable,
             CoreError::HeaderInvalid(_)
             | CoreError::UnsupportedVersion(_)
             | CoreError::DatabaseUnreadable => ErrorCode::Corrupt,

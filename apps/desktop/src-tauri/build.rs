@@ -106,6 +106,19 @@ const COMMANDS: &[&str] = &[
     "project_accept_tour",
     "project_reject_tour",
     "project_cross_graph",
+    "key_list",
+    "key_trash_list",
+    "key_get",
+    "key_create",
+    "key_update",
+    "key_reveal",
+    "key_copy_secret",
+    "key_delete",
+    "key_restore",
+    "key_purge",
+    "key_search",
+    "key_generate",
+    "key_check_breach",
 ];
 
 fn main() {

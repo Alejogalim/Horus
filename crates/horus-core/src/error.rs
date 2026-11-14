@@ -34,6 +34,12 @@ pub enum Error {
     ProjectFull(String),
     #[error("page {0} not found")]
     PageNotFound(Uuid),
+    #[error("key {0} not found")]
+    KeyNotFound(Uuid),
+    /// The system clipboard could not be opened or used. The message never
+    /// carries clipboard text.
+    #[error("the clipboard is not available")]
+    ClipboardUnavailable,
     #[error("that is not a valid recovery key: check it for typos")]
     RecoveryKeyInvalid,
     #[error("this vault has no recovery key")]
