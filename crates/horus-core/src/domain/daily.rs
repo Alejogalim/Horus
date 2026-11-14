@@ -47,7 +47,8 @@ impl Workspace {
             .list_fields(journal.id)?
             .into_iter()
             .find(|field| {
-                field.field_type == FieldType::Date && field.name.eq_ignore_ascii_case(DATE_FIELD_NAME)
+                field.field_type == FieldType::Date
+                    && field.name.eq_ignore_ascii_case(DATE_FIELD_NAME)
             })
             .ok_or_else(|| {
                 Error::InvalidInput("the Journal has no Date field to find entries by".into())
@@ -64,11 +65,7 @@ impl Workspace {
                  WHERE p.collection_id = ?1 AND p.deleted_at IS NULL
                    AND v.field_id = ?2 AND v.value = ?3
                  ORDER BY p.created_at, p.id LIMIT 1",
-                params![
-                    journal.id.to_string(),
-                    date_field.id.to_string(),
-                    stored
-                ],
+                params![journal.id.to_string(), date_field.id.to_string(), stored],
                 |row| row.get(0),
             )
             .optional()?;
@@ -174,15 +171,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
         for bad in ["", "2026-13-01", "14/11/2026", "2026-11-14T09:30"] {
-            assert!(matches!(
-                ws.daily_note(bad),
-                Err(Error::InvalidInput(_))
-            ));
+            assert!(matches!(ws.daily_note(bad), Err(Error::InvalidInput(_))));
         }
-        assert!(ws
-            .collection_entries(journal(&ws).id)
-            .unwrap()
-            .is_empty());
+        assert!(ws.collection_entries(journal(&ws).id).unwrap().is_empty());
     }
 
     #[test]

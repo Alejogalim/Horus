@@ -23,6 +23,9 @@ pub enum DoorErrorCode {
     InvalidInput,
     /// Too many requests for this token; try again after `Retry-After`.
     RateLimited,
+    /// An optional local part of Horus is not set up, such as the embedding
+    /// model. Retrying after the owner sets it up may work.
+    Unavailable,
     /// Something failed inside Horus.
     Internal,
 }
@@ -36,6 +39,7 @@ impl DoorErrorCode {
             DoorErrorCode::NotFound => "not_found",
             DoorErrorCode::InvalidInput => "invalid_input",
             DoorErrorCode::RateLimited => "rate_limited",
+            DoorErrorCode::Unavailable => "unavailable",
             DoorErrorCode::Internal => "internal",
         }
     }
@@ -96,6 +100,12 @@ impl DoorError {
         }
     }
 
+    /// A feature that needs a local, optional resource (currently the embedding
+    /// model) is not set up. The message is a sentence the client can show.
+    pub fn unavailable(message: impl Into<String>) -> Self {
+        Self::new(DoorErrorCode::Unavailable, message)
+    }
+
     pub fn internal() -> Self {
         Self::new(DoorErrorCode::Internal, "internal error")
     }
@@ -119,6 +129,7 @@ impl DoorError {
             DoorErrorCode::NotFound => 404,
             DoorErrorCode::InvalidInput => 400,
             DoorErrorCode::RateLimited => 429,
+            DoorErrorCode::Unavailable => 503,
             DoorErrorCode::Internal => 500,
         }
     }
@@ -152,6 +163,7 @@ mod tests {
             (DoorErrorCode::NotFound, "not_found", 404),
             (DoorErrorCode::InvalidInput, "invalid_input", 400),
             (DoorErrorCode::RateLimited, "rate_limited", 429),
+            (DoorErrorCode::Unavailable, "unavailable", 503),
             (DoorErrorCode::Internal, "internal", 500),
         ];
         for (code, text, status) in cases {

@@ -238,6 +238,34 @@ export const commands = {
 	 *  `{column, target:"skip"|"title"|"existing"|"new", field_id?, name?, field_type?}`.
 	 */
 	collectionCsvImport: (token: string, collectionId: string | null, mappingJson: string) => __TAURI_INVOKE<CsvImportSummaryDto>("collection_csv_import", { token, collectionId, mappingJson }),
+	semanticStatus: () => __TAURI_INVOKE<SemanticStatusDto>("semantic_status"),
+	/**
+	 *  Load the model if it is already on disk. This never fetches anything: the
+	 *  app calls it after unlock so semantic search is ready without a surprise
+	 *  download.
+	 */
+	semanticPrepare: () => __TAURI_INVOKE<SemanticStatusDto>("semantic_prepare"),
+	/**
+	 *  Fetch the model (a few hundred megabytes) and load it. Only the owner's
+	 *  explicit click may run this; the size is shown first. The network work runs
+	 *  outside the vault lock, so the rest of Horus stays usable while it runs.
+	 */
+	semanticDownloadModel: () => __TAURI_INVOKE<SemanticStatusDto>("semantic_download_model"),
+	/**
+	 *  Embed the next batch of stale pages and report progress. The caller repeats
+	 *  this while `pending_pages` is above zero, so each call releases the vault.
+	 */
+	semanticRefreshBatch: () => __TAURI_INVOKE<SemanticBatchDto>("semantic_refresh_batch"),
+	/**
+	 *  Find pages by meaning. The owner sees every page in their own vault, so the
+	 *  local command does not filter; the door applies visibility for apps.
+	 */
+	semanticSearch: (query: string, limit: number) => __TAURI_INVOKE<SemanticHitDto_Serialize[]>("semantic_search", { query, limit }),
+	/**
+	 *  Forget every stored vector. The next refresh rebuilds them; useful after
+	 *  changing the model or when the owner wants the space back.
+	 */
+	semanticRebuild: () => __TAURI_INVOKE<SemanticStatusDto>("semantic_rebuild"),
 };
 
 /* Types */
@@ -780,6 +808,44 @@ export type SearchHitDto_Serialize = {
 	page: PageDto_Serialize,
 	/**  Text around the match. Matched words sit between U+0002 and U+0003. */
 	snippet: string,
+};
+
+export type SemanticBatchDto = {
+	/**  Pages embedded by this call; zero means the index is up to date. */
+	indexed: number | null,
+	status: SemanticStatusDto,
+};
+
+export type SemanticHitDto = SemanticHitDto_Serialize | SemanticHitDto_Deserialize;
+
+export type SemanticHitDto_Deserialize = {
+	page: PageDto_Deserialize,
+	snippet: string,
+	score: number | null,
+};
+
+export type SemanticHitDto_Serialize = {
+	page: PageDto_Serialize,
+	snippet: string,
+	score: number | null,
+};
+
+export type SemanticStatusDto = {
+	model: string,
+	/**  Size of the download, shown before it is fetched. */
+	model_bytes: number | null,
+	/**  Whether the model is on disk. */
+	downloaded: boolean,
+	/**  Whether it is loaded and semantic search can answer now. */
+	ready: boolean,
+	/**  Bytes the model has on disk right now. Rises while it downloads. */
+	disk_bytes: number | null,
+	total_pages: number | null,
+	indexed_pages: number | null,
+	pending_pages: number | null,
+	chunks: number | null,
+	/**  Bytes the vectors take inside the encrypted vault. */
+	vector_bytes: number | null,
 };
 
 export type SuggestionAcceptDto = {

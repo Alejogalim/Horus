@@ -7,6 +7,8 @@ Prerequisites: Rust (stable), Node 22+, pnpm, a C toolchain, `pkg-config`, OpenS
 
 The Tauri crate embeds `apps/desktop/dist`, so run `pnpm install` and `pnpm build` once before any `cargo` command on a fresh clone; otherwise cargo fails.
 
+The first `cargo` build also needs network access: the embedding dependency's build script (`ort-download-binaries`) fetches the ONNX Runtime binaries for this platform and links them in. That is a build dependency only; at runtime nothing is fetched until the owner clicks "Download model" in the vault settings.
+
 ```sh
 pnpm install                                   # frontend dependencies
 pnpm build                                     # production frontend build into apps/desktop/dist (needed by cargo)

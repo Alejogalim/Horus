@@ -61,7 +61,7 @@ impl From<CoreError> for IpcError {
             | CoreError::BackupNotFound(_) => ErrorCode::NotFound,
             CoreError::RecoveryKeyInvalid => ErrorCode::RecoveryKeyInvalid,
             CoreError::NoRecoveryKey => ErrorCode::NoRecoveryKey,
-            CoreError::FolderUnavailable => ErrorCode::Unavailable,
+            CoreError::FolderUnavailable | CoreError::Embedding(_) => ErrorCode::Unavailable,
             CoreError::HeaderInvalid(_)
             | CoreError::UnsupportedVersion(_)
             | CoreError::DatabaseUnreadable => ErrorCode::Corrupt,

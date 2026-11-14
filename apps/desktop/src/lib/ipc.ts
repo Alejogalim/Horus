@@ -26,6 +26,8 @@ import {
   type CsvPreviewDto,
   type CsvImportSummaryDto,
   type FieldOptionsDto_Serialize,
+  type SemanticHitDto_Serialize,
+  type SemanticStatusDto,
 } from "./bindings";
 import { base64ToBytes, bytesToBase64 } from "./base64";
 
@@ -237,6 +239,37 @@ export interface SearchHit {
   page: Page;
   /** Text around the match, split into plain and matched pieces. */
   snippet: { text: string; match: boolean }[];
+}
+
+/** A page found by meaning, with its closest chunk and similarity. */
+export interface SemanticHit {
+  page: Page;
+  snippet: string;
+  /** Cosine similarity, best first. */
+  score: number;
+}
+
+/** The local model and how much of the vault is embedded. */
+export interface SemanticStatus {
+  model: string;
+  /** Size of the download, shown before it is fetched. */
+  modelBytes: number;
+  downloaded: boolean;
+  ready: boolean;
+  /** Bytes the model has on disk right now; rises while it downloads. */
+  diskBytes: number;
+  totalPages: number;
+  indexedPages: number;
+  pendingPages: number;
+  chunks: number;
+  /** Bytes the vectors take inside the encrypted vault. */
+  vectorBytes: number;
+}
+
+export interface SemanticBatch {
+  /** Pages embedded by this call; zero means the index is up to date. */
+  indexed: number;
+  status: SemanticStatus;
 }
 
 export interface PageGraph {
@@ -543,6 +576,25 @@ function toCsvImportSummary(dto: CsvImportSummaryDto): CsvImportSummary {
   };
 }
 
+function toSemanticStatus(dto: SemanticStatusDto): SemanticStatus {
+  return {
+    model: dto.model,
+    modelBytes: dto.model_bytes ?? 0,
+    downloaded: dto.downloaded,
+    ready: dto.ready,
+    diskBytes: dto.disk_bytes ?? 0,
+    totalPages: dto.total_pages ?? 0,
+    indexedPages: dto.indexed_pages ?? 0,
+    pendingPages: dto.pending_pages ?? 0,
+    chunks: dto.chunks ?? 0,
+    vectorBytes: dto.vector_bytes ?? 0,
+  };
+}
+
+function toSemanticHit(dto: SemanticHitDto_Serialize): SemanticHit {
+  return { page: toPage(dto.page), snippet: dto.snippet, score: dto.score ?? 0 };
+}
+
 function toImportSummary(dto: ImportSummaryDto): ImportSummary {
   return {
     rootPageId: dto.root_page_id,
@@ -619,6 +671,26 @@ export const ipc = {
       page: toPage(hit.page),
       snippet: toSnippet(hit.snippet),
     })),
+  /** The local model and index status; safe before the model is downloaded. */
+  semanticStatus: async (): Promise<SemanticStatus> =>
+    toSemanticStatus(await call(commands.semanticStatus())),
+  /** Loads a model that is already on disk. Never downloads. */
+  semanticPrepare: async (): Promise<SemanticStatus> =>
+    toSemanticStatus(await call(commands.semanticPrepare())),
+  /** Downloads and loads the model. Only from an explicit click. */
+  semanticDownloadModel: async (): Promise<SemanticStatus> =>
+    toSemanticStatus(await call(commands.semanticDownloadModel())),
+  /** Embeds the next batch of stale pages; repeat while `pendingPages` > 0. */
+  semanticRefreshBatch: async (): Promise<SemanticBatch> => {
+    const batch = await call(commands.semanticRefreshBatch());
+    return { indexed: batch.indexed ?? 0, status: toSemanticStatus(batch.status) };
+  },
+  /** Pages closest in meaning. Empty while the model is not set up. */
+  semanticSearch: async (query: string, limit = 10): Promise<SemanticHit[]> =>
+    (await call(commands.semanticSearch(query, limit))).map(toSemanticHit),
+  /** Forgets the vectors; the next refresh rebuilds them. */
+  semanticRebuild: async (): Promise<SemanticStatus> =>
+    toSemanticStatus(await call(commands.semanticRebuild())),
   pageBacklinks: async (pageId: string): Promise<Page[]> =>
     (await call(commands.pageBacklinks(pageId))).map(toPage),
   pageGraph: async (): Promise<PageGraph> => {

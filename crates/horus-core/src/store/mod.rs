@@ -15,6 +15,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (4, include_str!("migrations/0004_door.sql")),
     (5, include_str!("migrations/0005_inbox.sql")),
     (7, include_str!("migrations/0007_collections.sql")),
+    (8, include_str!("migrations/0008_embeddings.sql")),
     (9, include_str!("migrations/0009_polish.sql")),
 ];
 
@@ -137,6 +138,8 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
+            // Numbers are pre-assigned across parallel parts, so the highest
+            // applied version is the highest registered number, not the count.
             assert_eq!(
                 highest,
                 MIGRATIONS

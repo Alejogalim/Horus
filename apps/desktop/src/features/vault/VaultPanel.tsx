@@ -6,7 +6,8 @@ import {
   autoLockMinutes,
   setAutoLockMinutes,
 } from "../../lib/autoLock";
-import { IpcCallError, ipc, type Backup } from "../../lib/ipc";
+import { IpcCallError, ipc, type Backup, type SemanticStatus } from "../../lib/ipc";
+import { indexPercent, sizeLabel } from "../../lib/semantic";
 import { RecoveryKeyCard } from "./RecoveryKeyCard";
 
 const MIN_LENGTH = 8;
@@ -42,10 +43,12 @@ interface Props {
   onClose: () => void;
   /** Tells the shell the auto-lock choice changed. */
   onAutoLockChange: (minutes: number) => void;
+  /** Tells the shell the model is now loaded, so "by meaning" can appear. */
+  onSemanticReady?: () => void;
 }
 
 /** Vault settings: passphrase, recovery key, auto-lock and backups. */
-export function VaultPanel({ onClose, onAutoLockChange }: Props) {
+export function VaultPanel({ onClose, onAutoLockChange, onSemanticReady }: Props) {
   const [busy, setBusy] = useState<"passphrase" | "recovery" | "backup" | null>(null);
   const [passNote, setPassNote] = useState<Note | null>(null);
   const [keyNote, setKeyNote] = useState<Note | null>(null);
@@ -55,12 +58,99 @@ export function VaultPanel({ onClose, onAutoLockChange }: Props) {
   const [minutes, setMinutes] = useState(autoLockMinutes);
   const [backups, setBackups] = useState<Backup[] | null>(null);
   const [location, setLocation] = useState("");
+  const [semantic, setSemantic] = useState<SemanticStatus | null>(null);
+  const [semanticBusy, setSemanticBusy] = useState<"download" | "prepare" | "index" | null>(null);
+  const [semanticNote, setSemanticNote] = useState<Note | null>(null);
 
   useEffect(() => {
     ipc.vaultHasRecoveryKey().then(setHasKey, () => undefined);
     ipc.backupList().then(setBackups, () => setBackups([]));
     ipc.vaultLocation().then(setLocation, () => undefined);
-  }, []);
+    ipc.semanticStatus().then(
+      (status) => {
+        setSemantic(status);
+        if (status.ready) onSemanticReady?.();
+      },
+      () => undefined,
+    );
+  }, [onSemanticReady]);
+
+  // While the model downloads, its size on disk is the only honest progress:
+  // poll it, since the vault lock is free and status stays cheap.
+  useEffect(() => {
+    if (semanticBusy !== "download") return;
+    const timer = window.setInterval(() => {
+      ipc.semanticStatus().then(setSemantic, () => undefined);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [semanticBusy]);
+
+  /** Embed the remaining stale pages, one batch per call. */
+  const indexAll = async (status: SemanticStatus) => {
+    setSemanticBusy("index");
+    setSemanticNote(null);
+    let current = status;
+    try {
+      while (current.pendingPages > 0) {
+        const batch = await ipc.semanticRefreshBatch();
+        current = batch.status;
+        setSemantic(current);
+        if (batch.indexed === 0) break;
+        await new Promise((resolve) => window.setTimeout(resolve, 30));
+      }
+      setSemanticNote({ text: "Search by meaning is up to date.", bad: false });
+    } catch {
+      setSemanticNote({ text: "The index couldn't be updated.", bad: true });
+    } finally {
+      setSemanticBusy(null);
+    }
+  };
+
+  const downloadModel = async () => {
+    setSemanticBusy("download");
+    setSemanticNote(null);
+    let downloaded: SemanticStatus | null = null;
+    try {
+      downloaded = await ipc.semanticDownloadModel();
+      setSemantic(downloaded);
+      setSemanticNote({ text: "Model downloaded. Pages are being indexed.", bad: false });
+      if (downloaded.ready) onSemanticReady?.();
+    } catch {
+      setSemanticNote({ text: "The model couldn't be downloaded.", bad: true });
+    } finally {
+      setSemanticBusy(null);
+    }
+    if (downloaded) void indexAll(downloaded);
+  };
+
+  const prepareModel = async () => {
+    setSemanticBusy("prepare");
+    setSemanticNote(null);
+    let prepared: SemanticStatus | null = null;
+    try {
+      prepared = await ipc.semanticPrepare();
+      setSemantic(prepared);
+      if (prepared.ready) onSemanticReady?.();
+    } catch {
+      setSemanticNote({ text: "The model couldn't be loaded.", bad: true });
+    } finally {
+      setSemanticBusy(null);
+    }
+    if (prepared?.pendingPages) void indexAll(prepared);
+  };
+
+  const rebuildIndex = async () => {
+    setSemanticBusy("index");
+    setSemanticNote(null);
+    try {
+      const status = await ipc.semanticRebuild();
+      setSemantic(status);
+      void indexAll(status);
+    } catch {
+      setSemanticNote({ text: "The index couldn't be cleared.", bad: true });
+      setSemanticBusy(null);
+    }
+  };
 
   // Passphrases are read from the form and sent once, never kept in state.
   const changePassphrase: SubmitEventHandler<HTMLFormElement> = async (event) => {
@@ -227,6 +317,85 @@ export function VaultPanel({ onClose, onAutoLockChange }: Props) {
                 </button>
               ))}
             </div>
+          </section>
+
+          <section className="panel-section">
+            <h3 className="sheet-title">Search by meaning</h3>
+            <p className="panel-text">
+              Finds pages by what they are about, not by the words they contain. A small model runs on this computer;
+              the page text and the vectors stay inside the encrypted vault and nothing is sent anywhere.
+            </p>
+            {semantic ? (
+              <>
+                <div className="semantic-status">
+                  <span>{semantic.model}</span>
+                  <span className="semantic-size">{sizeLabel(semantic.modelBytes)}</span>
+                </div>
+                {semanticBusy === "download" ? (
+                  <>
+                    <progress
+                      className="semantic-progress"
+                      value={indexPercent(semantic.diskBytes, semantic.modelBytes)}
+                      max={100}
+                      aria-label="Model download progress"
+                    />
+                    <p className="panel-text semantic-counts">
+                      {sizeLabel(semantic.diskBytes)} of {sizeLabel(semantic.modelBytes)}
+                    </p>
+                  </>
+                ) : (
+                  semantic.totalPages > 0 && (
+                    <>
+                      <progress
+                        className="semantic-progress"
+                        value={indexPercent(semantic.indexedPages, semantic.totalPages)}
+                        max={100}
+                        aria-label="Pages indexed for search by meaning"
+                      />
+                      <p className="panel-text semantic-counts">
+                        {semantic.indexedPages} of {semantic.totalPages} pages · {semantic.chunks} chunks ·{" "}
+                        {sizeLabel(semantic.vectorBytes)} of vectors
+                      </p>
+                    </>
+                  )
+                )}
+                {semanticBusy === "download" ? (
+                  <button className="btn btn-quiet" disabled>
+                    Downloading…
+                  </button>
+                ) : !semantic.downloaded ? (
+                  <button className="btn btn-quiet" onClick={() => void downloadModel()}>
+                    {`Download model (${sizeLabel(semantic.modelBytes)})`}
+                  </button>
+                ) : !semantic.ready ? (
+                  <button
+                    className="btn btn-quiet"
+                    disabled={semanticBusy !== null}
+                    onClick={() => void prepareModel()}
+                  >
+                    {semanticBusy === "prepare" ? "Loading…" : "Load model"}
+                  </button>
+                ) : (
+                  <div className="semantic-actions">
+                    {semantic.pendingPages > 0 && semanticBusy !== "index" && (
+                      <button className="btn btn-quiet" onClick={() => void indexAll(semantic)}>
+                        Index {semantic.pendingPages} pages
+                      </button>
+                    )}
+                    <button
+                      className="btn btn-quiet"
+                      disabled={semanticBusy !== null}
+                      onClick={() => void rebuildIndex()}
+                    >
+                      {semanticBusy === "index" ? "Indexing…" : "Rebuild index"}
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="panel-text">Checking the model…</p>
+            )}
+            <Status note={semanticNote} />
           </section>
 
           <section className="panel-section">

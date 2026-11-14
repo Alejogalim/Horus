@@ -106,6 +106,7 @@ One shape on both doors:
 | `not_found` | 404 | No such tool, route, page — or the app may not see it. |
 | `invalid_input` | 400 | The request is malformed. |
 | `rate_limited` | 429 | Too many requests, or the Inbox is holding its fill; the message says which. |
+| `unavailable` | 503 | An optional local part of Horus is not set up, e.g. the embedding model has not been downloaded. |
 | `internal` | 500 | Something failed inside Horus. |
 
 `not_found` is used for a page the app may not read, on purpose: an app cannot
@@ -131,7 +132,7 @@ add their own scope; the model does not change.
 | `life:read` | Search pages, read their text (as Markdown), walk the tree, read links and tags. |
 | `life:inbox` | Add notes and proposed edits to the Inbox you review. Never changes a page on its own. |
 | `collections:read` | Read collections, their fields and their entries. |
-| `semantic:read` | Search by meaning. Arrives with semantic search. |
+| `semantic:read` | Search by meaning, using the local embedding model. |
 
 **Resource filters**, per app:
 
@@ -430,6 +431,78 @@ sort and board grouping replace the arguments, and the response's `view.kind`
 is `"table"` or `"board"`. A view of another collection, or a hidden one, is
 `not_found`.
 
+### `semantic_search`
+
+Find pages by what they mean, not only by the words they contain. Horus embeds
+the query with a small model that runs on this computer — no text leaves the
+machine — and returns the closest pages, each with its best matching chunk.
+
+```json
+{"query": "how concentration changes the rate of reaction", "limit": 10}
+```
+
+```json
+[
+  {"id": "0192…", "title": "Chemistry IA",
+   "snippet": "The iodine clock was used to time the reaction at each concentration…",
+   "score": 0.72}
+]
+```
+
+`limit` is optional and capped at 30. The score is cosine similarity, best
+first. Results pass through the same Private and scope filters as every other
+tool, **before** the limit is applied, so an app never gets fewer results while
+more pages it may see exist. A Private page's chunk is never used as a snippet.
+
+The model is optional: the owner downloads it explicitly in **Vault → Search by
+meaning** (the size is shown first), and it is never fetched by a door request.
+If it has not been downloaded, this tool answers `unavailable` (HTTP 503) with
+the readable message `search by meaning is not available in Horus: …`; every
+other tool keeps working.
+
+`GET /v1/semantic_search?q=how+concentration+changes+the+rate`.
+
+### `changes_since`
+
+What happened to pages since a cursor, so a reader can sync cheaply: call this,
+then `get_page` for the changed ids it wants. No content, no titles — an id, a
+kind and a time.
+
+```json
+{"since": "v1:42", "limit": 100}
+```
+
+```json
+{
+  "changes": [
+    {"id": "0192…", "kind": "updated", "at": 1731580000000},
+    {"id": "0193…", "kind": "removed", "at": 1731580010000}
+  ],
+  "next_cursor": "v1:57",
+  "has_more": false
+}
+```
+
+One entry per page; the page's latest change in the window wins. Kinds are
+`created`, `updated` and `removed`. `removed` means the app may no longer see the
+page — it was trashed, deleted, or made Private (a subpage under a newly Private
+parent counts). A page that is hidden now and was only created or updated while
+hidden is left out entirely, so the feed never discloses that a Private page
+exists. Omit `since` for the first call. The cursor is opaque: store
+`next_cursor` and pass it back; treat it as a string, not a number.
+
+A `removed` entry can name an id the app never saw. For example, a page created,
+marked Private and then trashed between two polls has `trashed` as its latest
+change, so the feed reports `removed` even though the app was never told the page
+existed. The feed gives each page's latest state in the window, not a history;
+an unknown id marked `removed` is safe to ignore.
+
+`GET /v1/changes?since=v1:42`.
+
+`changes_since` needs `life:read`; `semantic_search` needs `semantic:read`. A page
+that leaves an app's tag or subtree filter is simply not reported; the app may
+keep a stale id, and `get_page` on it answers `not_found`.
+
 ## HTTP routes
 
 Everything is under `/v1`. `Authorization: Bearer <token>` on every request
@@ -447,6 +520,8 @@ except `GET /v1/health` and `GET /v1/tools`, which carry no vault data.
 | `POST` | `/v1/inbox` | `add_to_inbox` |
 | `GET` | `/v1/collections` | `list_collections` |
 | `GET` | `/v1/collections/{id}/entries` | `list_entries` |
+| `GET` | `/v1/semantic_search?q=` | `semantic_search` |
+| `GET` | `/v1/changes?since=` | `changes_since` |
 
 Example:
 

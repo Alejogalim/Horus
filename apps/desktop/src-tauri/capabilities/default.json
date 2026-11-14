@@ -96,6 +96,12 @@
     "allow-collection-view-update",
     "allow-collection-view-delete",
     "allow-collection-csv-pick",
-    "allow-collection-csv-import"
+    "allow-collection-csv-import",
+    "allow-semantic-status",
+    "allow-semantic-prepare",
+    "allow-semantic-download-model",
+    "allow-semantic-refresh-batch",
+    "allow-semantic-search",
+    "allow-semantic-rebuild"
   ]
 }

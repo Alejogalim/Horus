@@ -87,7 +87,7 @@ fn search(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
 /// It scans the text's own characters rather than a lower-cased copy, so a
 /// title in a script whose lowercase changes length can never misalign the
 /// result or panic on a byte boundary.
-fn redact_titles(text: &str, hidden_titles: &[String]) -> String {
+pub(crate) fn redact_titles(text: &str, hidden_titles: &[String]) -> String {
     // Longest first, so a longer title wins over a shorter one at the same spot.
     let mut needles: Vec<String> = hidden_titles
         .iter()

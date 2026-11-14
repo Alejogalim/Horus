@@ -44,6 +44,10 @@ pub enum Error {
     Crypto(&'static str),
     #[error("document error: {0}")]
     Document(String),
+    /// The local embedding model is missing, could not be loaded, or could not
+    /// run. Never carries page text.
+    #[error("embedding error: {0}")]
+    Embedding(String),
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
     #[error("i/o error: {0}")]

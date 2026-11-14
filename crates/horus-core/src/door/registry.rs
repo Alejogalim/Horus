@@ -69,6 +69,12 @@ impl ToolOutput {
             item_count: 0,
         }
     }
+
+    /// A result whose item count is not the array length, e.g. a page of
+    /// changes wrapped in an object.
+    pub fn counted(value: Value, item_count: usize) -> Self {
+        Self { value, item_count }
+    }
 }
 
 /// The handler signature every tool implements. It receives the authenticated
@@ -169,6 +175,7 @@ pub fn tools() -> Vec<Tool> {
     all.extend(super::life::tools());
     all.extend(super::inbox::tools());
     all.extend(super::collections::tools());
+    all.extend(super::semantic::tools());
     all
 }
 
@@ -178,6 +185,7 @@ pub fn routes() -> Vec<HttpRoute> {
     all.extend(super::life::routes());
     all.extend(super::inbox::routes());
     all.extend(super::collections::routes());
+    all.extend(super::semantic::routes());
     all
 }
 

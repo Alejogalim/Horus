@@ -6,6 +6,7 @@ mod door_server;
 mod error;
 mod inbox_commands;
 mod polish_commands;
+mod semantic_commands;
 mod session;
 mod transfer_commands;
 
@@ -107,6 +108,12 @@ fn specta_builder() -> Builder<tauri::Wry> {
         collection_commands::collection_view_delete,
         collection_commands::collection_csv_pick,
         collection_commands::collection_csv_import,
+        semantic_commands::semantic_status,
+        semantic_commands::semantic_prepare,
+        semantic_commands::semantic_download_model,
+        semantic_commands::semantic_refresh_batch,
+        semantic_commands::semantic_search,
+        semantic_commands::semantic_rebuild,
     ])
 }
 
