@@ -535,10 +535,8 @@ export const DocumentsScreen = memo(function DocumentsScreen({
               {loading ? (
                 <p className="doc-preview-note">Loading documents…</p>
               ) : list.length === 0 ? (
-                <p className="sidebar-empty">
-                  {showingTrash
-                    ? "The Documents trash is empty."
-                    : "Nothing here yet. Add a file, or drop one on this screen."}
+                <p className="documents-empty">
+                  {showingTrash ? "The trash is empty." : "No documents in this folder."}
                 </p>
               ) : (
                 <ul className="pages">
@@ -580,16 +578,28 @@ export const DocumentsScreen = memo(function DocumentsScreen({
               {!selected ? (
                 <div className="key-empty">
                   <Icon name="documents" />
-                  <h1>Your files, encrypted</h1>
-                  <p>
-                    Originals are stored encrypted in Horus. Preview them, export the identical file,
-                    or open one in your own editor and let Horus keep each saved version.
-                  </p>
-                  {!showingTrash && (
-                    <button className="btn btn-primary" onClick={() => void importFile()} disabled={busy}>
-                      <Icon name="plus" />
-                      Add the first document
-                    </button>
+                  {list.length === 0 && !showingTrash ? (
+                    <>
+                      <h1>Your files, encrypted</h1>
+                      <p>
+                        Add a PDF, a Word or LibreOffice file, a spreadsheet or a picture. Horus keeps the
+                        original encrypted, previews it, and saves every edit as a new version. You can also
+                        drop files on this screen.
+                      </p>
+                      <button className="btn btn-primary" onClick={() => void importFile()} disabled={busy}>
+                        <Icon name="plus" />
+                        Add a document
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <h1>{showingTrash ? "Deleted documents" : "Choose a document"}</h1>
+                      <p>
+                        {showingTrash
+                          ? "Select one to restore it or delete it for good."
+                          : "Select a file on the left to preview it, open it in your editor, or see its versions."}
+                      </p>
+                    </>
                   )}
                 </div>
               ) : showingTrash ? (
