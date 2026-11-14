@@ -5082,6 +5082,7 @@ button.twisty:hover {
   font-size: 1.05rem;
   overflow-wrap: anywhere;
   user-select: all;
+  white-space: pre-wrap;
 }
 .key-secret-hidden {
   color: var(--faint);

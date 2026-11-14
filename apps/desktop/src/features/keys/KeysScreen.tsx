@@ -101,6 +101,19 @@ export const KeysScreen = memo(function KeysScreen({
     return () => window.clearTimeout(timer);
   }, [revealed]);
 
+  // Escape closes the topmost Keys dialog.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (confirmPurge) setConfirmPurge(null);
+      else if (confirmTrash) setConfirmTrash(null);
+      else if (breachTarget) setBreachTarget(null);
+      else if (form) setForm(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [breachTarget, confirmPurge, confirmTrash, form]);
+
   // Typing in the sidebar searches names, usernames, urls, kinds and sources.
   useEffect(() => {
     const wanted = query.trim();
