@@ -68,7 +68,7 @@ impl From<KeySummary> for KeyDto {
 
 /// The editable fields of a key, in the shape the form sends them. `secret`
 /// is required when creating and optional when editing.
-#[derive(Debug, Deserialize, Type)]
+#[derive(Deserialize, Type)]
 pub struct KeyDraftDto {
     pub name: String,
     pub kind: String,

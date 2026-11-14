@@ -82,6 +82,9 @@ impl BreachClient for UreqBreachClient {
             .agent
             .get(&url)
             .header("User-Agent", "Horus")
+            // Pad the answer to a constant-ish size, so the response length
+            // says nothing about how common the prefix is.
+            .header("Add-Padding", "true")
             .call()
             .map_err(|_| BreachError::Unavailable)?
             .body_mut()

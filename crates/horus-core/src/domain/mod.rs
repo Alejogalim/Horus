@@ -255,7 +255,8 @@ impl Workspace {
                  SELECT MAX(hlc) AS h FROM pages
                  UNION ALL SELECT MAX(hlc) FROM page_docs
                  UNION ALL SELECT MAX(hlc) FROM page_updates
-                 UNION ALL SELECT MAX(hlc) FROM projects)",
+                 UNION ALL SELECT MAX(hlc) FROM projects
+                 UNION ALL SELECT MAX(hlc) FROM keys)",
             [],
             |r| r.get(0),
         )?;
