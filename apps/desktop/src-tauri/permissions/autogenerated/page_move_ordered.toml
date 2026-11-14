@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-page-move-ordered"
+description = "Enables the page_move_ordered command without any pre-configured scope."
+commands.allow = ["page_move_ordered"]
+
+[[permission]]
+identifier = "deny-page-move-ordered"
+description = "Denies the page_move_ordered command without any pre-configured scope."
+commands.deny = ["page_move_ordered"]

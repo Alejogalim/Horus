@@ -9,13 +9,21 @@ publish = false
 argon2 = "0.6.0"
 base64 = "0.23.1"
 chacha20poly1305 = "0.11.0"
+fastembed = { version = "7.7.0", default-features = false, features = [
+    "onnx",
+    "ort-download-binaries-native-tls",
+    "hf-hub-native-tls",
+] }
 hkdf = "0.13.0"
+ignore = "0.4.23"
+pulldown-cmark = "0.13.0"
 rand = "0.10.3"
 rusqlite = { version = "0.42.0", features = ["bundled-sqlcipher"] }
 secrecy = "0.10.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
+subtle = "2.6.1"
 thiserror = "2.0.21"
 uuid = { version = "1.29.2", features = ["v7", "serde"] }
 yrs = "0.28.1"

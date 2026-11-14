@@ -46,6 +46,28 @@ export const commands = {
 	projectRemove: (projectId: string) => __TAURI_INVOKE<null>("project_remove", { projectId }),
 	/**  The contents of one folder of a project ("" is the project folder itself). */
 	projectEntries: (projectId: string, relDir: string) => __TAURI_INVOKE<FileEntryDto[]>("project_entries", { projectId, relDir }),
+	projectSummary: (projectId: string) => __TAURI_INVOKE<ProjectSummaryDto_Serialize>("project_summary", { projectId }),
+	/**
+	 *  Read-only git facts: branch, recent commits and uncommitted changes. Null
+	 *  when the folder is not a repository or git is not installed.
+	 */
+	projectGit: (projectId: string) => __TAURI_INVOKE<GitInfoDto_Serialize | null>("project_git", { projectId }),
+	/**
+	 *  Every file of the project, for quick open and the recent-files list. Uses
+	 *  the same walk as the summary.
+	 */
+	projectFiles: (projectId: string) => __TAURI_INVOKE<ProjectFileDto_Serialize[]>("project_files", { projectId }),
+	/**
+	 *  A text file of the project for the preview pane, at most 256 KB. Binary
+	 *  files come back flagged; anything outside the folder or skipped by the walk
+	 *  is refused.
+	 */
+	projectReadText: (projectId: string, relPath: string) => __TAURI_INVOKE<TextPreviewDto>("project_read_text", { projectId, relPath }),
+	/**
+	 *  A picture of the project as a `data:` URL (PNG, JPEG, GIF or WebP, up to
+	 *  5 MB, judged by its bytes). Anything else is refused.
+	 */
+	projectReadImage: (projectId: string, relPath: string) => __TAURI_INVOKE<string>("project_read_image", { projectId, relPath }),
 	/**  Where the vault lives on this device, so the user can see and back it up. */
 	vaultLocation: () => __TAURI_INVOKE<string>("vault_location"),
 	/**
@@ -85,7 +107,7 @@ export const commands = {
 	 */
 	openExternal: (url: string) => __TAURI_INVOKE<null>("open_external", { url }),
 	/**  Open a file or folder of a project with the system's default program. */
-	projectOpen: (projectId: string, relPath: string) => __TAURI_INVOKE<null>("project_open", { projectId, relPath }),
+	projectOpen: (projectId: string, relPath: string) => __TAURI_INVOKE<OpenOutcome>("project_open", { projectId, relPath }),
 	projectRename: (projectId: string, name: string) => __TAURI_INVOKE<null>("project_rename", { projectId, name }),
 	/**
 	 *  Choose the project's folder again with the system dialog (it was moved or
@@ -99,13 +121,222 @@ export const commands = {
 	 */
 	exportMarkdown: (suggestedName: string, markdown: string) => __TAURI_INVOKE<boolean>("export_markdown", { suggestedName, markdown }),
 	/**
+	 *  Export a page and its subpages (`pageId`) or every page (`null`) as a
+	 *  folder of Markdown files. Resolves to `null` when the dialog was cancelled.
+	 */
+	exportPagesMarkdown: (pageId: string | null, folderName: string) => __TAURI_INVOKE<ExportSummaryDto | null>("export_pages_markdown", { pageId, folderName }),
+	/**
+	 *  Import a folder of Markdown as pages under one new "Imported" page.
+	 *  Resolves to `null` when the dialog was cancelled.
+	 */
+	importMarkdownFolder: () => __TAURI_INVOKE<ImportSummaryDto | null>("import_markdown_folder"),
+	/**
 	 *  The webview's answer to a window close request: `saved` is false if its
 	 *  edits could not be saved, in which case the window stays open.
 	 */
 	appCloseReady: (saved: boolean) => __TAURI_INVOKE<null>("app_close_ready", { saved }),
+	/**
+	 *  Mark a page, or clear the mark, as Private. Private pages and their
+	 *  subpages are invisible to every paired app, whatever its scopes.
+	 */
+	pageSetPrivate: (pageId: string, isPrivate: boolean) => __TAURI_INVOKE<null>("page_set_private", { pageId, isPrivate }),
+	doorPairedApps: () => __TAURI_INVOKE<AppDto_Serialize[]>("door_paired_apps"),
+	/**  Pair a new app. The token is returned once and never stored. */
+	doorPairApp: (name: string, scopes: ScopeInput_Deserialize, cloudAllowed: boolean) => __TAURI_INVOKE<PairedAppDto_Serialize>("door_pair_app", { name, scopes, cloudAllowed }),
+	doorUpdateApp: (appId: string, name: string, scopes: ScopeInput_Deserialize, cloudAllowed: boolean) => __TAURI_INVOKE<AppDto_Serialize>("door_update_app", { appId, name, scopes, cloudAllowed }),
+	/**
+	 *  Cut an app off. Its token stops working immediately, including for a
+	 *  session that is already open.
+	 */
+	doorRevokeApp: (appId: string) => __TAURI_INVOKE<null>("door_revoke_app", { appId }),
+	/**  One app's requests, newest first, at most 200. */
+	doorAppLog: (appId: string) => __TAURI_INVOKE<LogEntryDto[]>("door_app_log", { appId }),
+	/**  One app's Projects requests, from the plain store, newest first. */
+	doorProjectsLog: (appId: string) => __TAURI_INVOKE<LogEntryDto[]>("door_projects_log", { appId }),
+	doorStatus: () => __TAURI_INVOKE<DoorStatusDto_Serialize>("door_status"),
+	/**
+	 *  Place a page inside `parent_id` (or the top level) directly before
+	 *  `before_id`, or last when that is null. One row changes, so the rest of the
+	 *  order stays as it was.
+	 */
+	pageMoveOrdered: (pageId: string, parentId: string | null, beforeId: string | null) => __TAURI_INVOKE<null>("page_move_ordered", { pageId, parentId, beforeId }),
+	/**  Give a page an emoji or one of the app's icons, or clear it with null. */
+	pageSetIcon: (pageId: string, icon: string | null) => __TAURI_INVOKE<null>("page_set_icon", { pageId, icon }),
+	/**  Every `#tag` in the vault, with how many live pages carry it. */
+	tagList: () => __TAURI_INVOKE<TagDto[]>("tag_list"),
+	/**  The live pages that carry one tag. */
+	tagPages: (tag: string) => __TAURI_INVOKE<PageDto_Serialize[]>("tag_pages", { tag }),
+	/**  The built-in templates and the ones saved in this vault. */
+	templateList: () => __TAURI_INVOKE<TemplateDto[]>("template_list"),
+	/**  Save a page and its subpages as a template in the vault. */
+	templateSave: (pageId: string, name: string) => __TAURI_INVOKE<TemplateDto>("template_save", { pageId, name }),
+	/**  Make a new page, and the template's subpages, inside `parent_id`. */
+	templateCreate: (templateId: string, parentId: string | null) => __TAURI_INVOKE<PageDto_Serialize>("template_create", { templateId, parentId }),
+	/**  Remove a saved template. Built-ins stay. */
+	templateDelete: (templateId: string) => __TAURI_INVOKE<null>("template_delete", { templateId }),
+	/**
+	 *  Open today's Journal entry, creating it the first time. `date` is the
+	 *  local day as `YYYY-MM-DD`, so the note follows the device's calendar
+	 *  rather than UTC.
+	 */
+	dailyNote: (date: string) => __TAURI_INVOKE<PageDto_Serialize>("daily_note", { date }),
+	/**
+	 *  Save a quick capture as a note in the Inbox, with the origin
+	 *  "Quick capture". The Inbox's own limits apply; when it is full the core
+	 *  error says so and the box shows it.
+	 */
+	quickCapture: (text: string) => __TAURI_INVOKE<PageDto_Serialize>("quick_capture", { text }),
+	/**  The Inbox page and how many items wait in it. Creates the page on first use. */
+	inboxStatus: () => __TAURI_INVOKE<InboxStatusDto>("inbox_status"),
+	/**  Notes waiting in the Inbox, oldest first. */
+	inboxList: () => __TAURI_INVOKE<InboxNoteDto_Serialize[]>("inbox_list"),
+	/**  File a waiting note under a page (or at the top level with null). */
+	inboxKeep: (pageId: string, parentId: string | null) => __TAURI_INVOKE<null>("inbox_keep", { pageId, parentId }),
+	/**  Send a waiting note to the trash. */
+	inboxDiscard: (pageId: string) => __TAURI_INVOKE<null>("inbox_discard", { pageId }),
+	/**  Which app wrote each page, for the "from <app>" badge after it is kept. */
+	inboxOrigins: () => __TAURI_INVOKE<PageOriginDto[]>("inbox_origins"),
+	/**  Suggested edits waiting for review, with their page's current Markdown. */
+	inboxSuggestions: () => __TAURI_INVOKE<InboxSuggestionDto[]>("inbox_suggestions"),
+	/**
+	 *  Apply a suggestion to its page. `force` accepts a page that changed since
+	 *  the suggestion was made.
+	 */
+	inboxAcceptSuggestion: (suggestionId: string, force: boolean) => __TAURI_INVOKE<SuggestionAcceptDto>("inbox_accept_suggestion", { suggestionId, force }),
+	/**  Drop a suggested edit without touching the page. */
+	inboxRejectSuggestion: (suggestionId: string) => __TAURI_INVOKE<null>("inbox_reject_suggestion", { suggestionId }),
+	collectionList: () => __TAURI_INVOKE<CollectionDto_Serialize[]>("collection_list"),
+	collectionCreate: (name: string, icon: string | null, description: string | null, isPrivate: boolean) => __TAURI_INVOKE<CollectionDto_Serialize>("collection_create", { name, icon, description, isPrivate }),
+	collectionUpdate: (collectionId: string, name: string, icon: string | null, description: string | null, isPrivate: boolean) => __TAURI_INVOKE<CollectionDto_Serialize>("collection_update", { collectionId, name, icon, description, isPrivate }),
+	collectionDelete: (collectionId: string, confirmed: boolean) => __TAURI_INVOKE<null>("collection_delete", { collectionId, confirmed }),
+	collectionFieldList: (collectionId: string) => __TAURI_INVOKE<FieldDto_Serialize[]>("collection_field_list", { collectionId }),
+	collectionFieldCreate: (collectionId: string, name: string, fieldType: string, options: FieldOptionsDto_Deserialize, linkCollectionId: string | null) => __TAURI_INVOKE<FieldDto_Serialize>("collection_field_create", { collectionId, name, fieldType, options, linkCollectionId }),
+	collectionFieldUpdate: (fieldId: string, name: string, options: FieldOptionsDto_Deserialize, linkCollectionId: string | null) => __TAURI_INVOKE<FieldDto_Serialize>("collection_field_update", { fieldId, name, options, linkCollectionId }),
+	collectionFieldReorder: (collectionId: string, fieldIds: string[]) => __TAURI_INVOKE<null>("collection_field_reorder", { collectionId, fieldIds }),
+	collectionFieldDelete: (fieldId: string) => __TAURI_INVOKE<null>("collection_field_delete", { fieldId }),
+	collectionEntryCreate: (collectionId: string, title: string) => __TAURI_INVOKE<EntryDto>("collection_entry_create", { collectionId, title }),
+	/**
+	 *  Entries after a saved view, or after the filter and sort JSON the screen is
+	 *  showing. Both are optional; with neither, all entries are returned.
+	 */
+	collectionEntryList: (collectionId: string, viewId: string | null, filterJson: string | null, sortJson: string | null) => __TAURI_INVOKE<EntryDto[]>("collection_entry_list", { collectionId, viewId, filterJson, sortJson }),
+	collectionEntryGet: (entryId: string) => __TAURI_INVOKE<EntryDto>("collection_entry_get", { entryId }),
+	collectionEntrySetValue: (entryId: string, fieldId: string, valueJson: string) => __TAURI_INVOKE<null>("collection_entry_set_value", { entryId, fieldId, valueJson }),
+	collectionEntrySetValues: (entryId: string, valuesJson: string) => __TAURI_INVOKE<null>("collection_entry_set_values", { entryId, valuesJson }),
+	collectionEntryDelete: (entryId: string) => __TAURI_INVOKE<null>("collection_entry_delete", { entryId }),
+	collectionRelations: (entryId: string) => __TAURI_INVOKE<RelationDto[]>("collection_relations", { entryId }),
+	collectionViewList: (collectionId: string) => __TAURI_INVOKE<CollectionViewDto[]>("collection_view_list", { collectionId }),
+	collectionViewCreate: (collectionId: string, name: string, optionsJson: string) => __TAURI_INVOKE<CollectionViewDto>("collection_view_create", { collectionId, name, optionsJson }),
+	collectionViewUpdate: (viewId: string, name: string, optionsJson: string) => __TAURI_INVOKE<CollectionViewDto>("collection_view_update", { viewId, name, optionsJson }),
+	collectionViewDelete: (viewId: string) => __TAURI_INVOKE<null>("collection_view_delete", { viewId }),
+	/**
+	 *  Choose a CSV file with the system dialog and parse it for a preview. The
+	 *  parsed file waits in memory under `token` until the import or the next pick.
+	 */
+	collectionCsvPick: () => __TAURI_INVOKE<CsvPreviewDto | null>("collection_csv_pick"),
+	/**
+	 *  Import the previewed file into a collection, or into a new one when
+	 *  `collection_id` is null. `mapping_json` is an array of
+	 *  `{column, target:"skip"|"title"|"existing"|"new", field_id?, name?, field_type?}`.
+	 */
+	collectionCsvImport: (token: string, collectionId: string | null, mappingJson: string) => __TAURI_INVOKE<CsvImportSummaryDto>("collection_csv_import", { token, collectionId, mappingJson }),
+	semanticStatus: () => __TAURI_INVOKE<SemanticStatusDto>("semantic_status"),
+	/**
+	 *  Load the model if it is already on disk. This never fetches anything: the
+	 *  app calls it after unlock so semantic search is ready without a surprise
+	 *  download.
+	 */
+	semanticPrepare: () => __TAURI_INVOKE<SemanticStatusDto>("semantic_prepare"),
+	/**
+	 *  Fetch the model (a few hundred megabytes) and load it. Only the owner's
+	 *  explicit click may run this; the size is shown first. The network work runs
+	 *  outside the vault lock, so the rest of Horus stays usable while it runs.
+	 */
+	semanticDownloadModel: () => __TAURI_INVOKE<SemanticStatusDto>("semantic_download_model"),
+	/**
+	 *  Embed the next batch of stale pages and report progress. The caller repeats
+	 *  this while `pending_pages` is above zero, so each call releases the vault.
+	 */
+	semanticRefreshBatch: () => __TAURI_INVOKE<SemanticBatchDto>("semantic_refresh_batch"),
+	/**
+	 *  Find pages by meaning. The owner sees every page in their own vault, so the
+	 *  local command does not filter; the door applies visibility for apps.
+	 */
+	semanticSearch: (query: string, limit: number) => __TAURI_INVOKE<SemanticHitDto_Serialize[]>("semantic_search", { query, limit }),
+	/**
+	 *  Forget every stored vector. The next refresh rebuilds them; useful after
+	 *  changing the model or when the owner wants the space back.
+	 */
+	semanticRebuild: () => __TAURI_INVOKE<SemanticStatusDto>("semantic_rebuild"),
+	projectContent: (projectId: string) => __TAURI_INVOKE<ProjectContentDto_Serialize>("project_content", { projectId }),
+	/**
+	 *  The owner writes a plain Markdown note into a project, optionally about one
+	 *  of its folders or files (`about` is `folder:<path>` or `file:<path>`; the
+	 *  path is checked against the project root). No origin app.
+	 */
+	projectNoteAdd: (projectId: string, markdown: string, about: string | null) => __TAURI_INVOKE<ProjectNoteDto_Serialize>("project_note_add", { projectId, markdown, about }),
+	/**  Every draft tour waiting for review, or one project's. */
+	projectPendingTours: (projectId: string | null) => __TAURI_INVOKE<PendingTourDto_Serialize[]>("project_pending_tours", { projectId }),
+	/**  Turn a draft into a real tour the Map can play. */
+	projectAcceptTour: (id: string) => __TAURI_INVOKE<TourDto_Serialize>("project_accept_tour", { id }),
+	projectRejectTour: (id: string) => __TAURI_INVOKE<null>("project_reject_tour", { id }),
+	/**
+	 *  One graph of every project, joined by shared tags and by Life pages that
+	 *  mention more than one project. The Life part is only read while unlocked.
+	 */
+	projectCrossGraph: () => __TAURI_INVOKE<CrossGraphDto>("project_cross_graph"),
 };
 
 /* Types */
+export type ActivityDto = {
+	id: string,
+	project_id: string,
+	app_id: string,
+	app_name: string,
+	kind: string,
+	target: string,
+	label: string,
+	at: number | null,
+};
+
+export type AppDto = AppDto_Serialize | AppDto_Deserialize;
+
+export type AppDto_Deserialize = {
+	id: string,
+	name: string,
+	/**  The first characters of the token, so two apps can be told apart. */
+	token_hint: string,
+	scopes: ScopeDto,
+	cloud_allowed: boolean,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	/**  Unix milliseconds. */
+	last_used_at?: number | null,
+	revoked: boolean,
+};
+
+export type AppDto_Serialize = {
+	id: string,
+	name: string,
+	/**  The first characters of the token, so two apps can be told apart. */
+	token_hint: string,
+	scopes: ScopeDto,
+	cloud_allowed: boolean,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	/**  Unix milliseconds. */
+	last_used_at: number | null,
+	revoked: boolean,
+};
+
+export type AppSummaryDto = {
+	app_name: string,
+	notes: number | null,
+	tags: number | null,
+	links: number | null,
+	tour_steps: number | null,
+};
+
 export type BackupDto = {
 	name: string,
 	/**  Unix milliseconds. */
@@ -113,11 +344,188 @@ export type BackupDto = {
 	size_bytes: number | null,
 };
 
+export type ChangedFileDto = {
+	/**  Relative to the project folder, `/` separated. */
+	path: string,
+	/**  Git's two-letter code, e.g. " M" or "??". */
+	status: string,
+};
+
+export type ChoiceDtoInput = ChoiceDtoInput_Serialize | ChoiceDtoInput_Deserialize;
+
+export type ChoiceDtoInput_Deserialize = {
+	id: string,
+	name: string,
+	color?: string,
+};
+
+export type ChoiceDtoInput_Serialize = {
+	id: string,
+	name: string,
+	color: string,
+};
+
+export type CollectionDto = CollectionDto_Serialize | CollectionDto_Deserialize;
+
+export type CollectionDto_Deserialize = {
+	id: string,
+	name: string,
+	icon?: string | null,
+	description?: string | null,
+	built_in?: string | null,
+	private: boolean,
+	created_at: number | null,
+	updated_at: number | null,
+	field_count: number | null,
+	entry_count: number | null,
+};
+
+export type CollectionDto_Serialize = {
+	id: string,
+	name: string,
+	icon: string | null,
+	description: string | null,
+	built_in: string | null,
+	private: boolean,
+	created_at: number | null,
+	updated_at: number | null,
+	field_count: number | null,
+	entry_count: number | null,
+};
+
+export type CollectionViewDto = {
+	id: string,
+	collection_id: string,
+	name: string,
+	position: number | null,
+	/**  A JSON object: `{"filter":…,"sort":…,"kind":"table"|"board","group_field_id":…}`. */
+	options_json: string,
+};
+
+export type CommitDto = {
+	/**  Short hash. */
+	hash: string,
+	subject: string,
+	author: string,
+	/**  Commit time, Unix milliseconds. */
+	at: number | null,
+};
+
+export type CrossGraphDto = {
+	nodes: GraphNodeDto[],
+	edges: GraphEdgeDto[],
+};
+
+export type CsvImportSummaryDto = {
+	collection_id: string,
+	collection_name: string,
+	entries_created: number | null,
+	fields_created: number | null,
+	skipped_cells: number | null,
+};
+
+export type CsvPreviewDto = {
+	/**  The handle `collection_csv_import` takes. One use only. */
+	token: string,
+	file_name: string,
+	/**  The delimiter the parser found, as a character. */
+	delimiter: string,
+	has_header: boolean,
+	headers: string[],
+	/**  The first rows, already split into cells. */
+	rows: string[][],
+	total_rows: number | null,
+	errors: string[],
+	/**  A collection name guessed from the file name. */
+	suggested_name: string,
+};
+
+/**
+ *  Whether the door is listening, and where. The screen shows this so the owner
+ *  knows whether apps can reach Horus right now.
+ */
+export type DoorStatusDto = DoorStatusDto_Serialize | DoorStatusDto_Deserialize;
+
+/**
+ *  Whether the door is listening, and where. The screen shows this so the owner
+ *  knows whether apps can reach Horus right now.
+ */
+export type DoorStatusDto_Deserialize = {
+	listening: boolean,
+	socket_path?: string | null,
+	http_port?: number | null,
+};
+
+/**
+ *  Whether the door is listening, and where. The screen shows this so the owner
+ *  knows whether apps can reach Horus right now.
+ */
+export type DoorStatusDto_Serialize = {
+	listening: boolean,
+	socket_path: string | null,
+	http_port: number | null,
+};
+
+export type EntryDto = {
+	id: string,
+	collection_id: string,
+	title: string,
+	created_at: number | null,
+	updated_at: number | null,
+	/**  A JSON object keyed by field id, holding each typed value. */
+	values_json: string,
+	linked_from: RelationDto[],
+};
+
 /**
  *  Stable, machine-readable error codes. The UI branches on these strings;
  *  never rename one.
  */
-export type ErrorCode = "locked" | "wrong_passphrase" | "passphrase_too_short" | "vault_exists" | "vault_not_found" | "invalid_input" | "not_found" | "unavailable" | "recovery_key_invalid" | "no_recovery_key" | "corrupt" | "busy" | "internal";
+export type ErrorCode = "locked" | "wrong_passphrase" | "passphrase_too_short" | "vault_exists" | "vault_not_found" | "invalid_input" | "not_found" | "unavailable" | 
+/**  No application is set to open the file; its folder was opened instead. */
+"no_app" | "recovery_key_invalid" | "no_recovery_key" | "corrupt" | "busy" | "internal";
+
+/**  What an export wrote, for the confirmation. */
+export type ExportSummaryDto = {
+	pages: number,
+	pictures: number,
+	collections: number,
+	skipped: number,
+};
+
+export type FieldDto = FieldDto_Serialize | FieldDto_Deserialize;
+
+export type FieldDto_Deserialize = {
+	id: string,
+	collection_id: string,
+	name: string,
+	type: string,
+	position: number | null,
+	options: FieldOptionsDto_Deserialize,
+	link_collection_id?: string | null,
+};
+
+export type FieldDto_Serialize = {
+	id: string,
+	collection_id: string,
+	name: string,
+	type: string,
+	position: number | null,
+	options: FieldOptionsDto_Serialize,
+	link_collection_id: string | null,
+};
+
+export type FieldOptionsDto = FieldOptionsDto_Serialize | FieldOptionsDto_Deserialize;
+
+export type FieldOptionsDto_Deserialize = {
+	choices?: ChoiceDtoInput_Deserialize[],
+	include_time?: boolean,
+};
+
+export type FieldOptionsDto_Serialize = {
+	choices: ChoiceDtoInput_Serialize[],
+	include_time: boolean,
+};
 
 export type FileEntryDto = {
 	name: string,
@@ -126,11 +534,115 @@ export type FileEntryDto = {
 	is_dir: boolean,
 };
 
+export type GitInfoDto = GitInfoDto_Serialize | GitInfoDto_Deserialize;
+
+export type GitInfoDto_Deserialize = {
+	/**  The current branch, or null on a detached HEAD. */
+	branch?: string | null,
+	/**  Newest first, at most 10. */
+	commits: CommitDto[],
+	changed: ChangedFileDto[],
+};
+
+export type GitInfoDto_Serialize = {
+	/**  The current branch, or null on a detached HEAD. */
+	branch: string | null,
+	/**  Newest first, at most 10. */
+	commits: CommitDto[],
+	changed: ChangedFileDto[],
+};
+
+export type GraphEdgeDto = {
+	source: string,
+	target: string,
+	kind: string,
+};
+
+export type GraphNodeDto = {
+	id: string,
+	label: string,
+	kind: string,
+	open: boolean,
+	faded: boolean,
+	agent: boolean,
+};
+
+/**  What an import created, for the summary the person is shown. */
+export type ImportSummaryDto = {
+	root_page_id: string,
+	pages: number,
+	links_resolved: number,
+	links_unresolved: number,
+	pictures: number,
+	skipped: number,
+};
+
+export type InboxNoteDto = InboxNoteDto_Serialize | InboxNoteDto_Deserialize;
+
+export type InboxNoteDto_Deserialize = {
+	page: PageDto_Deserialize,
+	/**  The app that wrote the note, e.g. "Claude Code". */
+	origin_app: string,
+};
+
+export type InboxNoteDto_Serialize = {
+	page: PageDto_Serialize,
+	/**  The app that wrote the note, e.g. "Claude Code". */
+	origin_app: string,
+};
+
+export type InboxStatusDto = {
+	/**  The pinned Inbox page, created on first use. */
+	page_id: string,
+	/**  How many things wait: notes plus suggested edits. */
+	count: number | null,
+};
+
+export type InboxSuggestionDto = {
+	id: string,
+	target_page_id: string,
+	target_title: string,
+	origin_app: string,
+	/**  The Markdown the page would become. */
+	proposal: string,
+	/**  The page's Markdown right now, to build the difference. */
+	base: string,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	/**  True when the target changed since the suggestion was made. */
+	page_changed: boolean,
+};
+
 /**  The single error type that crosses the IPC boundary. */
 export type IpcError = {
 	code: ErrorCode,
 	message: string,
 };
+
+export type LanguageDto = {
+	name: string,
+	/**  Total size of this language's files; the bar is drawn by bytes. */
+	bytes: number | null,
+	files: number | null,
+};
+
+export type LogEntryDto = {
+	id: string,
+	app_name: string,
+	/**  Unix milliseconds. */
+	at: number | null,
+	kind: string,
+	name: string,
+	item_count: number | null,
+	result_code: string,
+};
+
+/**  What "Open" ended up showing, so the screen can say when it fell back. */
+export type OpenOutcome = 
+/**  The file or folder that was asked for. */
+"opened" | 
+/**  No program could open the file, so its folder was opened instead. */
+"opened_folder";
 
 export type PageDto = PageDto_Serialize | PageDto_Deserialize;
 
@@ -147,6 +659,14 @@ export type PageDto_Deserialize = {
 	deleted_at?: number | null,
 	/**  The page this one sits inside, if any. */
 	parent_id?: string | null,
+	/**  Whether this page itself carries the Private mark. */
+	private: boolean,
+	/**  An emoji, or `icon:<name>` for one of the app's icons. */
+	icon?: string | null,
+	/**  Fractional index among the page's siblings. */
+	position: string,
+	/**  Set when the page is an entry of a collection. */
+	collection_id?: string | null,
 };
 
 export type PageDto_Serialize = {
@@ -162,6 +682,14 @@ export type PageDto_Serialize = {
 	deleted_at: number | null,
 	/**  The page this one sits inside, if any. */
 	parent_id: string | null,
+	/**  Whether this page itself carries the Private mark. */
+	private: boolean,
+	/**  An emoji, or `icon:<name>` for one of the app's icons. */
+	icon: string | null,
+	/**  Fractional index among the page's siblings. */
+	position: string,
+	/**  Set when the page is an entry of a collection. */
+	collection_id: string | null,
 };
 
 export type PageGraphDto = {
@@ -172,6 +700,11 @@ export type PageGraphDto = {
 export type PageLinkDto = {
 	source: string,
 	target: string,
+};
+
+export type PageOriginDto = {
+	page_id: string,
+	app: string,
 };
 
 export type PageStateDto = PageStateDto_Serialize | PageStateDto_Deserialize;
@@ -191,6 +724,77 @@ export type PageStateDto_Serialize = {
 export type PageTagDto = {
 	page_id: string,
 	tag: string,
+};
+
+export type PairedAppDto = PairedAppDto_Serialize | PairedAppDto_Deserialize;
+
+export type PairedAppDto_Deserialize = {
+	app: AppDto_Deserialize,
+	/**
+	 *  The token, shown once. Horus keeps only its hash, so it cannot be
+	 *  recovered later: pair the app again if it is lost.
+	 */
+	token: string,
+	/**  The exact command that pairs a Claude Code session with this app. */
+	mcp_command: string,
+};
+
+export type PairedAppDto_Serialize = {
+	app: AppDto_Serialize,
+	/**
+	 *  The token, shown once. Horus keeps only its hash, so it cannot be
+	 *  recovered later: pair the app again if it is lost.
+	 */
+	token: string,
+	/**  The exact command that pairs a Claude Code session with this app. */
+	mcp_command: string,
+};
+
+export type PendingTourDto = PendingTourDto_Serialize | PendingTourDto_Deserialize;
+
+export type PendingTourDto_Deserialize = {
+	id: string,
+	project_id: string,
+	project_name: string,
+	title: string,
+	origin_app: string,
+	created_at: number | null,
+	steps: TourStepDto_Deserialize[],
+};
+
+export type PendingTourDto_Serialize = {
+	id: string,
+	project_id: string,
+	project_name: string,
+	title: string,
+	origin_app: string,
+	created_at: number | null,
+	steps: TourStepDto_Serialize[],
+};
+
+/**  Everything the Projects screens show about one project's plain data. */
+export type ProjectContentDto = ProjectContentDto_Serialize | ProjectContentDto_Deserialize;
+
+/**  Everything the Projects screens show about one project's plain data. */
+export type ProjectContentDto_Deserialize = {
+	notes: ProjectNoteDto_Deserialize[],
+	tags: ProjectTagDto_Deserialize[],
+	links: ProjectLinkDto_Deserialize[],
+	tours: TourDto_Deserialize[],
+	pending_tours: PendingTourDto_Deserialize[],
+	activity: ActivityDto[],
+	apps: AppSummaryDto[],
+};
+
+/**  Everything the Projects screens show about one project's plain data. */
+export type ProjectContentDto_Serialize = {
+	notes: ProjectNoteDto_Serialize[],
+	tags: ProjectTagDto_Serialize[],
+	links: ProjectLinkDto_Serialize[],
+	tours: TourDto_Serialize[],
+	pending_tours: PendingTourDto_Serialize[],
+	activity: ActivityDto[],
+	apps: AppSummaryDto[],
 };
 
 export type ProjectDto = ProjectDto_Serialize | ProjectDto_Deserialize;
@@ -213,6 +817,148 @@ export type ProjectDto_Serialize = {
 	available: boolean,
 };
 
+export type ProjectFileDto = ProjectFileDto_Serialize | ProjectFileDto_Deserialize;
+
+export type ProjectFileDto_Deserialize = {
+	/**  Relative to the project folder, `/` separated. */
+	path: string,
+	size: number | null,
+	/**  Unix milliseconds. */
+	modified_at?: number | null,
+};
+
+export type ProjectFileDto_Serialize = {
+	/**  Relative to the project folder, `/` separated. */
+	path: string,
+	size: number | null,
+	/**  Unix milliseconds. */
+	modified_at: number | null,
+};
+
+export type ProjectLinkDto = ProjectLinkDto_Serialize | ProjectLinkDto_Deserialize;
+
+export type ProjectLinkDto_Deserialize = {
+	id: string,
+	source: string,
+	target: string,
+	origin_app?: string | null,
+	created_at: number | null,
+};
+
+export type ProjectLinkDto_Serialize = {
+	id: string,
+	source: string,
+	target: string,
+	origin_app: string | null,
+	created_at: number | null,
+};
+
+export type ProjectNoteDto = ProjectNoteDto_Serialize | ProjectNoteDto_Deserialize;
+
+export type ProjectNoteDto_Deserialize = {
+	id: string,
+	project_id: string,
+	title: string,
+	markdown: string,
+	/**  The app that wrote it, when an agent did. */
+	origin_app?: string | null,
+	created_at: number | null,
+	updated_at: number | null,
+};
+
+export type ProjectNoteDto_Serialize = {
+	id: string,
+	project_id: string,
+	title: string,
+	markdown: string,
+	/**  The app that wrote it, when an agent did. */
+	origin_app: string | null,
+	created_at: number | null,
+	updated_at: number | null,
+};
+
+export type ProjectSummaryDto = ProjectSummaryDto_Serialize | ProjectSummaryDto_Deserialize;
+
+export type ProjectSummaryDto_Deserialize = {
+	readme?: ReadmeDto | null,
+	/**  Top 5 languages by bytes, then "Other". */
+	languages: LanguageDto[],
+	files: number | null,
+	dirs: number | null,
+	bytes: number | null,
+	/**  Newest file modification time, Unix milliseconds. */
+	modified_at?: number | null,
+	/**  True when the walk stopped at its 50,000-entry cap. */
+	truncated: boolean,
+};
+
+export type ProjectSummaryDto_Serialize = {
+	readme: ReadmeDto | null,
+	/**  Top 5 languages by bytes, then "Other". */
+	languages: LanguageDto[],
+	files: number | null,
+	dirs: number | null,
+	bytes: number | null,
+	/**  Newest file modification time, Unix milliseconds. */
+	modified_at: number | null,
+	/**  True when the walk stopped at its 50,000-entry cap. */
+	truncated: boolean,
+};
+
+export type ProjectTagDto = ProjectTagDto_Serialize | ProjectTagDto_Deserialize;
+
+export type ProjectTagDto_Deserialize = {
+	target: string,
+	tag: string,
+	origin_app?: string | null,
+	created_at: number | null,
+};
+
+export type ProjectTagDto_Serialize = {
+	target: string,
+	tag: string,
+	origin_app: string | null,
+	created_at: number | null,
+};
+
+export type ReadmeDto = {
+	/**  The file the excerpt came from, e.g. "README.md". */
+	name: string,
+	/**  The first ~2 KB, cut at a word. */
+	excerpt: string,
+};
+
+export type RelationDto = {
+	field_id: string,
+	field_name: string,
+	collection_id: string,
+	entry_id: string,
+	title: string,
+};
+
+export type ScopeDto = {
+	sections: string[],
+	tags: string[],
+	subtrees: string[],
+	collections: string[],
+};
+
+export type ScopeInput = ScopeInput_Serialize | ScopeInput_Deserialize;
+
+export type ScopeInput_Deserialize = {
+	sections: string[],
+	tags: string[],
+	subtrees: string[],
+	collections?: string[],
+};
+
+export type ScopeInput_Serialize = {
+	sections: string[],
+	tags: string[],
+	subtrees: string[],
+	collections: string[],
+};
+
 export type SearchHitDto = SearchHitDto_Serialize | SearchHitDto_Deserialize;
 
 export type SearchHitDto_Deserialize = {
@@ -225,6 +971,112 @@ export type SearchHitDto_Serialize = {
 	page: PageDto_Serialize,
 	/**  Text around the match. Matched words sit between U+0002 and U+0003. */
 	snippet: string,
+};
+
+export type SemanticBatchDto = {
+	/**  Pages embedded by this call; zero means the index is up to date. */
+	indexed: number | null,
+	status: SemanticStatusDto,
+};
+
+export type SemanticHitDto = SemanticHitDto_Serialize | SemanticHitDto_Deserialize;
+
+export type SemanticHitDto_Deserialize = {
+	page: PageDto_Deserialize,
+	snippet: string,
+	score: number | null,
+};
+
+export type SemanticHitDto_Serialize = {
+	page: PageDto_Serialize,
+	snippet: string,
+	score: number | null,
+};
+
+export type SemanticStatusDto = {
+	model: string,
+	/**  Size of the download, shown before it is fetched. */
+	model_bytes: number | null,
+	/**  Whether the model is on disk. */
+	downloaded: boolean,
+	/**  Whether it is loaded and semantic search can answer now. */
+	ready: boolean,
+	/**  Bytes the model has on disk right now. Rises while it downloads. */
+	disk_bytes: number | null,
+	total_pages: number | null,
+	indexed_pages: number | null,
+	pending_pages: number | null,
+	chunks: number | null,
+	/**  Bytes the vectors take inside the encrypted vault. */
+	vector_bytes: number | null,
+};
+
+export type SuggestionAcceptDto = {
+	applied: boolean,
+	page_changed: boolean,
+};
+
+export type TagDto = {
+	tag: string,
+	pages: number,
+};
+
+export type TemplateDto = {
+	id: string,
+	name: string,
+	builtin: boolean,
+	pages: number,
+};
+
+export type TextPreviewDto = {
+	/**  At most 256 KB, as UTF-8 (invalid bytes replaced). */
+	text: string,
+	/**  True when the file was longer than what is returned. */
+	truncated: boolean,
+	/**  True for a binary file; `text` is then empty. */
+	binary: boolean,
+	/**  Full size of the file in bytes. */
+	size: number | null,
+};
+
+export type TourDto = TourDto_Serialize | TourDto_Deserialize;
+
+export type TourDto_Deserialize = {
+	id: string,
+	project_id: string,
+	title: string,
+	origin_app?: string | null,
+	created_at: number | null,
+	updated_at: number | null,
+	steps: TourStepDto_Deserialize[],
+};
+
+export type TourDto_Serialize = {
+	id: string,
+	project_id: string,
+	title: string,
+	origin_app: string | null,
+	created_at: number | null,
+	updated_at: number | null,
+	steps: TourStepDto_Serialize[],
+};
+
+export type TourStepDto = TourStepDto_Serialize | TourStepDto_Deserialize;
+
+export type TourStepDto_Deserialize = {
+	position: number | null,
+	path: string,
+	note: string,
+	origin_app?: string | null,
+	created_at: number | null,
+};
+
+export type TourStepDto_Serialize = {
+	position: number | null,
+	path: string,
+	note: string,
+	origin_app: string | null,
+	created_at: number | null,
 };
 
 export type VaultStatus = "no_vault" | "locked" | "unlocked";

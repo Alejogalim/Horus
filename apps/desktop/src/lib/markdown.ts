@@ -31,15 +31,19 @@ function inline(nodes: DocNode[] | undefined, titles: TitleLookup): string {
       const id = String(node.attrs?.pageId ?? "");
       out += `[[${titles(id) ?? String(node.attrs?.label ?? "Untitled")}]]`;
     } else if (node.type === "image") {
-      out += `![${String(node.attrs?.name ?? "image")}]()`;
+      out += `![${escapeAlt(String(node.attrs?.name ?? "image"))}]()`;
+    } else if (node.type === "mathInline") {
+      // LaTeX is written exactly as typed, never escaped.
+      out += `$${String(node.attrs?.latex ?? "")}$`;
     } else if (node.type === "text") {
       const marks = node.marks ?? [];
       let text = node.text ?? "";
       if (marks.some((mark) => mark.type === "code")) {
         text = `\`${text}\``;
       } else {
-        // Escape what would otherwise turn into formatting.
-        text = text.replace(/([\\`*_[\]])/g, "\\$1");
+        // Escape what would otherwise turn into formatting, including a lone
+        // dollar that would otherwise re-import as an equation.
+        text = text.replace(/([\\`*_[\]$])/g, "\\$1");
         // Markers go inside the surrounding spaces, or Markdown ignores them.
         const [, lead = "", core = "", trail = ""] = /^(\s*)(.*?)(\s*)$/s.exec(text) ?? [];
         let wrapped = core;
@@ -124,7 +128,9 @@ function block(node: DocNode, titles: TitleLookup): string {
     case "table":
       return table(node, titles);
     case "image":
-      return `![${String(node.attrs?.name ?? "image")}]()`;
+      return `![${escapeAlt(String(node.attrs?.name ?? "image"))}]()`;
+    case "mathBlock":
+      return `$$\n${String(node.attrs?.latex ?? "")}\n$$`;
     default:
       return node.content ? blocks(node.content, titles) : inline([node], titles);
   }
@@ -143,4 +149,9 @@ export function toMarkdown(title: string, doc: DocNode, titles: TitleLookup): st
   const page = `# ${title || "Untitled"}\n${body ? `\n${body}\n` : ""}`;
   // No line ends in a space: a hard break is a backslash, not two spaces.
   return page.replace(/[ \t]+$/gm, "");
+}
+
+/** Escape what would end a picture's alt text early; same as the Rust converter. */
+function escapeAlt(text: string): string {
+  return text.replace(/[\\[\]]/g, "\\$&");
 }

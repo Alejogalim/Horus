@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import type { SearchHit } from "../lib/ipc";
+import { PageIcon } from "../features/life/PageIcon";
+import type { SearchHit, SemanticHit } from "../lib/ipc";
+import { shortSnippet } from "../lib/semantic";
 import { Icon } from "./Icon";
 
 export interface PaletteItem {
@@ -9,6 +11,8 @@ export interface PaletteItem {
   label: string;
   /** Shortcut shown on the right, keys separated by spaces. */
   keys?: string;
+  /** A page's icon, shown before its title. */
+  icon?: string | null;
   run: () => void;
 }
 
@@ -20,16 +24,19 @@ interface Props {
   showAll?: boolean;
   /** Searches inside page content; results are listed under "In pages". */
   search?: (query: string) => Promise<SearchHit[]>;
+  /** Searches by meaning; results are listed under "By meaning". */
+  semanticSearch?: (query: string) => Promise<SemanticHit[]>;
   onOpenPage?: (pageId: string) => void;
 }
 
 interface Entry extends PaletteItem {
-  snippet?: SearchHit["snippet"];
+  snippet?: string | SearchHit["snippet"];
 }
 
 const MAX_PAGES_WHEN_EMPTY = 6;
 const MAX_RESULTS = 40;
 const SEARCH_DELAY_MS = 140;
+const SEMANTIC_DELAY_MS = 220;
 
 /** Items whose label contains every word typed. */
 function filter(items: PaletteItem[], query: string, showAll: boolean): PaletteItem[] {
@@ -44,14 +51,27 @@ function filter(items: PaletteItem[], query: string, showAll: boolean): PaletteI
     .slice(0, MAX_RESULTS);
 }
 
-export function CommandPalette({ items, onClose, placeholder, showAll = false, search, onOpenPage }: Props) {
+export function CommandPalette({
+  items,
+  onClose,
+  placeholder,
+  showAll = false,
+  search,
+  semanticSearch,
+  onOpenPage,
+}: Props) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  const [byMeaning, setByMeaning] = useState(false);
   const [found, setFound] = useState<{ query: string; hits: SearchHit[] }>({ query: "", hits: [] });
+  const [semantic, setSemantic] = useState<{ query: string; hits: SemanticHit[] }>({
+    query: "",
+    hits: [],
+  });
 
   const wanted = query.trim();
   useEffect(() => {
-    if (!search || wanted.length < 2) return;
+    if (byMeaning || !search || wanted.length < 2) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       search(wanted).then(
@@ -65,18 +85,51 @@ export function CommandPalette({ items, onClose, placeholder, showAll = false, s
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [search, wanted]);
+  }, [byMeaning, search, wanted]);
+
+  useEffect(() => {
+    if (!byMeaning || !semanticSearch || wanted.length < 2) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      semanticSearch(wanted).then(
+        (hits) => {
+          if (!cancelled) setSemantic({ query: wanted, hits });
+        },
+        () => {
+          // A model that is not set up simply finds nothing here.
+          if (!cancelled) setSemantic({ query: wanted, hits: [] });
+        },
+      );
+    }, SEMANTIC_DELAY_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [byMeaning, semanticSearch, wanted]);
 
   const matched = filter(items, query, showAll);
   const titled = new Set(matched.filter((item) => item.group === "Pages").map((item) => item.id));
   // Content hits, minus pages already listed whose only match is the title.
   const hits: Entry[] =
-    wanted.length >= 2 && found.query === wanted
+    !byMeaning && wanted.length >= 2 && found.query === wanted
       ? found.hits
           .filter((hit) => !titled.has(hit.page.id) || hit.snippet.some((piece) => piece.match))
           .map((hit) => ({
             id: hit.page.id,
             group: "In pages",
+            label: hit.page.title || "Untitled",
+            icon: hit.page.icon,
+            snippet: hit.snippet,
+            run: () => onOpenPage?.(hit.page.id),
+          }))
+      : [];
+  const meaning: Entry[] =
+    byMeaning && wanted.length >= 2 && semantic.query === wanted
+      ? semantic.hits
+          .filter((hit) => !titled.has(hit.page.id))
+          .map((hit) => ({
+            id: hit.page.id,
+            group: "By meaning",
             label: hit.page.title || "Untitled",
             snippet: hit.snippet,
             run: () => onOpenPage?.(hit.page.id),
@@ -85,6 +138,7 @@ export function CommandPalette({ items, onClose, placeholder, showAll = false, s
   const results: Entry[] = [
     ...matched.filter((item) => item.group === "Pages"),
     ...hits,
+    ...meaning,
     ...matched.filter((item) => item.group !== "Pages"),
   ];
   const active = Math.min(index, Math.max(results.length - 1, 0));
@@ -95,7 +149,9 @@ export function CommandPalette({ items, onClose, placeholder, showAll = false, s
     item.run();
   };
 
-  const label = placeholder ?? "Find a page, search inside pages, or run a command";
+  const label = byMeaning
+    ? "Describe what the page is about"
+    : (placeholder ?? "Find a page, search inside pages, or run a command");
 
   return (
     <div className="overlay" onMouseDown={onClose}>
@@ -123,9 +179,27 @@ export function CommandPalette({ items, onClose, placeholder, showAll = false, s
               }
             }}
           />
+          {semanticSearch && (
+            <button
+              type="button"
+              className="palette-mode"
+              aria-pressed={byMeaning}
+              title="Find pages by what they mean, not by the words they contain"
+              onClick={() => {
+                setByMeaning((current) => !current);
+                setIndex(0);
+              }}
+            >
+              By meaning
+            </button>
+          )}
         </label>
         <ul className="palette-list" role="listbox">
-          {results.length === 0 && <li className="palette-empty">Nothing matches “{query}”</li>}
+          {results.length === 0 && (
+            <li className="palette-empty">
+              {byMeaning ? `Nothing means “${query}” yet` : `Nothing matches “${query}”`}
+            </li>
+          )}
           {results.map((item, position) => (
             <li key={`${item.group}-${item.id}`}>
               {(position === 0 || results[position - 1]?.group !== item.group) && (
@@ -140,10 +214,15 @@ export function CommandPalette({ items, onClose, placeholder, showAll = false, s
                 onClick={() => run(item)}
               >
                 <span className="palette-label">
+                  {item.icon && <PageIcon icon={item.icon} className="palette-icon" />}
                   {item.label}
                   {item.snippet && (
                     <span className="palette-snippet">
-                      {item.snippet.map((piece, i) => (piece.match ? <mark key={i}>{piece.text}</mark> : piece.text))}
+                      {typeof item.snippet === "string"
+                        ? shortSnippet(item.snippet)
+                        : item.snippet.map((piece, i) =>
+                            piece.match ? <mark key={i}>{piece.text}</mark> : piece.text,
+                          )}
                     </span>
                   )}
                 </span>

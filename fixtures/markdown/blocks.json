@@ -1,0 +1,79 @@
+{
+  "title": "Blocks",
+  "pages": {},
+  "doc": {
+    "type": "doc",
+    "content": [
+      {
+        "type": "blockquote",
+        "content": [
+          { "type": "paragraph", "content": [{ "type": "text", "text": "quoted line" }] },
+          { "type": "paragraph", "content": [{ "type": "text", "text": "second quoted line" }] }
+        ]
+      },
+      {
+        "type": "callout",
+        "attrs": { "tone": "warning" },
+        "content": [
+          { "type": "paragraph", "content": [{ "type": "text", "text": "Wear goggles, " }, { "type": "text", "text": "always", "marks": [{ "type": "bold" }] }] },
+          {
+            "type": "bulletList",
+            "content": [
+              {
+                "type": "listItem",
+                "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "and gloves" }] }]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "callout",
+        "attrs": { "tone": "note" },
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "A quiet note." }] }]
+      },
+      {
+        "type": "callout",
+        "attrs": { "tone": "idea" },
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "What if it reacted faster?" }] }]
+      },
+      {
+        "type": "codeBlock",
+        "attrs": { "language": "rust" },
+        "content": [{ "type": "text", "text": "let x = *y;\nlet z = x + 1;" }]
+      },
+      {
+        "type": "codeBlock",
+        "attrs": { "language": "" },
+        "content": [{ "type": "text", "text": "no language here" }]
+      },
+      { "type": "horizontalRule" },
+      {
+        "type": "table",
+        "content": [
+          {
+            "type": "tableRow",
+            "content": [
+              { "type": "tableHeader", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Subject" }] }] },
+              { "type": "tableHeader", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Due" }] }] }
+            ]
+          },
+          {
+            "type": "tableRow",
+            "content": [
+              { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "TOK | essay" }] }] },
+              { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "1 " }, { "type": "text", "text": "Dec", "marks": [{ "type": "bold" }] }] }] }
+            ]
+          },
+          {
+            "type": "tableRow",
+            "content": [
+              { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Chemistry" }] }] },
+              { "type": "tableCell", "content": [{ "type": "paragraph", "content": [] }] }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-inbox-discard"
+description = "Enables the inbox_discard command without any pre-configured scope."
+commands.allow = ["inbox_discard"]
+
+[[permission]]
+identifier = "deny-inbox-discard"
+description = "Denies the inbox_discard command without any pre-configured scope."
+commands.deny = ["inbox_discard"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-door-pair-app"
+description = "Enables the door_pair_app command without any pre-configured scope."
+commands.allow = ["door_pair_app"]
+
+[[permission]]
+identifier = "deny-door-pair-app"
+description = "Denies the door_pair_app command without any pre-configured scope."
+commands.deny = ["door_pair_app"]

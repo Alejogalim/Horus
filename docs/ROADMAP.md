@@ -1,206 +1,269 @@
 # Horus roadmap
 
-What is left to build, in the order to build it. Last updated 14 November 2026, after v0.3 (Life, Projects graph, motion pass).
+What is left to build, organised by feature. Last updated 14 November 2026: Milestones 0 and 1 are done; the plan was reworked around the five-feature map and the decision that Horus is the database of my life that other apps read (`docs/decisions/0002-horus-as-life-database.md`).
+
+**The vision:** Horus compiles everything about my life into one local place, and my other projects (apps, agents, a future RAG) read from it through a door I control. It has five features: **Life, Projects, Keys, Calendar, Documents**.
 
 ## How to use this plan
 
-- Work goes **milestone by milestone**. Each milestone is split into **pieces**.
-- **One piece = one small branch or commit you can see working.** Every piece says what you will see when it is done, so you can open the app and check it before moving on.
-- Size: **S** an hour or two, **M** half a day to a day, **L** a few days. Anything bigger than L is split further.
-- A piece is done when the usual checks pass (`cargo fmt`, `clippy`, `cargo test`, `pnpm typecheck`, `lint`, `test`, `build`) and you have looked at it in the app.
-- The rules in `docs/ARCHITECTURE.md` and `docs/plans/v0.3.md` still apply: English only, no inline `<style>`, the webview never sends file paths, every new command gets exactly one permission.
-- Pieces marked **Idea** are suggestions. Keep, change or drop them.
+- Each **feature** is a milestone, split into **parts** (a sub-feature), split into **slices**.
+- **Slices are vertical.** Each one goes through every layer it needs (database migration → Rust domain → Tauri command and its permission → React UI → MCP/HTTP for other apps) and ends in something you can open and check. No slice is "backend only" or "UI only" unless it says why.
+- The **Layers** column shows what a slice touches: **DB** migration or store, **Core** Rust domain in `horus-core`, **Cmd** Tauri command and permission, **UI** React, **Door** MCP tool and HTTP endpoint for other apps, **Conn** a connector in `connectors/`.
+- Size: **S** an hour or two, **M** half a day to a day, **L** a few days. Anything bigger is split.
+- A slice is done when the usual checks pass (`cargo fmt`, `clippy`, `cargo test`, `pnpm typecheck`, `lint`, `test`, `build`) and you have tried it in the app (or, for the door, from Claude Code or `curl`).
+- Rules from `docs/ARCHITECTURE.md` still apply: English only, no inline `<style>`, the webview never sends file paths, every new command gets exactly one permission.
+- **Idea** marks a suggestion. **Check** marks a slice that needs an answer from you before it starts.
+
+## The feature map
+
+| Feature | Encrypted | Other apps | In Horus |
+|---|---|---|---|
+| **Life** (pages and collections) | Yes | Read and search while unlocked. Writes go to an **Inbox** | Shown and edited. Export as Markdown |
+| **Keys** (passwords, API keys) | Yes | **Never** | Shown and edited only here |
+| **Projects** | **No**, so agents can read and write quickly | Read and write, **even while the vault is locked** | Graph, project page and file preview |
+| **Calendar** | Yes | Read while unlocked | One merged view of every source |
+| **Documents** (PDF, Word…) | Yes | Read extracted text while unlocked | Preview only. Edit in an outside app until the Horus suite exists |
 
 ## Decisions already made
 
 | Question | Answer |
 |---|---|
-| Projects main view | Both: a **dashboard with file tree and preview**, and a **more readable graph** |
-| Git in Projects | **Read-only**: branch, recent commits, changed files. Nothing from git is stored in the vault |
-| Organizer first screen | **Today + upcoming list**; week and month one click away |
-| After the Organizer | **Polish and release the desktop app.** Sync and a phone app come later |
+| What Horus is for | **The database of my life**; my other projects read from it (decision 0002) |
+| Name of the secrets section | **Keys**. "Vault" keeps meaning the encrypted database (unlock, recovery key, backups) |
+| How apps get in | **MCP server and local HTTP API**, one core behind both. Paired with a token, scoped, logged |
+| When apps can read | **Only while unlocked**, except **Projects**, which is unencrypted and readable whenever Horus runs |
+| Apps writing | Life: **into an Inbox** I review. Projects: directly (notes, tags, links) |
+| Keys and apps | **No door at all.** A test checks that no route reaches Keys |
+| Data leaving the computer | **Local by default**; a cloud switch per app; **Private** items never leave |
+| Structure of life data | **Collections with typed fields**; each entry is also a page. Events are a collection |
+| Semantic search | **Horus computes embeddings locally**, stored encrypted |
+| Projects | Already built screens stay. New work goes into the **graph and the door**, not more screens |
+| Documents | Originals stored encrypted, previewed, exported as the original file. **No format conversion** |
+| Vklass | Calendar link polled often with **change detection in Horus**. Never log in to Vklass. Email and phone-push routes only after checks with the school (`docs/research/vklass.md`) |
 | Calendar library | **Schedule-X** (MIT, small, no injected styles). Hand-built grid as fallback |
 | Reminders | **Only while Horus is running**. No background service |
+| Audience | **Me first**, maybe public later |
+| Order | **Life with the door → Projects → Keys → Calendar → Documents** |
 
 ## Where things stand
 
 | Area | State |
 |---|---|
 | Vault | Done: encryption, recovery key, passphrase change, auto-lock, daily backups, restore |
-| Life | Done: editor, slash menu, nested pages, page links and backlinks, search, tables, pictures, Markdown export, trash |
-| Projects | Graph of folders, notes, links and tags; open, rename, re-link; live updates. **Hard to read**: being redesigned |
-| Organizer | Not started. Connector contract and fake connector exist in `connectors/` |
-| Today screen | Not started |
+| Life | Done: editor, slash menu, nested pages, links and backlinks, search, tables, pictures, Markdown export, trash |
+| Projects | Done (Feature 2): a plain `projects.db` (notes, tags, links, tours, activity), the door answers `list_projects`, `get_project` and `project_graph` **while locked**, agents write notes, tags, links, tour steps and draft tours, activity marks in the graph, a cross-project map, and tours written by agents |
+| Door for other apps | Not started (Feature 1) |
+| Keys, Documents | Not started |
+| Calendar | Not started. Connector contract and fake connector exist in `connectors/` |
 | Release | Not started. Linux CI only |
-| Sync, phone | Later |
+
+Done before this plan: Milestone 0 (close v0.3: selection box, v0.3 merge, picture drop, calm unlock screen, background indexing) and Milestone 1 (Projects 1.1–1.18). See git history for details.
 
 ---
 
-## Milestone 0: Close v0.3
+## Feature 1: Life, readable by your other apps
 
-Small things to finish before new features.
+Goal: your other apps and agents can search and read Life and drop new notes into an Inbox, while Life stays encrypted and fully editable in Horus.
 
-| # | Piece | You will see | Size |
-|---|---|---|---|
-| 0.1 | **Fix the selection box after switching sections.** When you come back to Life, the red box sits 14 px below the selected page. The rows are still sliding in when the box measures them. Measure the resting position (`offsetTop` up to the list, which ignores the slide), not the drawn one. | Go to Projects and back: the box sits exactly on the selected page | S |
-| 0.2 | **Open and merge the v0.3 pull request** (`feature/links-search-graph` into `main`) with version notes. | v0.3 on `main`; branch deleted | S |
-| 0.3 | **Drag a picture into a page.** Today a drop anywhere is treated as a project folder. Let a picture dropped on the editor go into the page; folders still become projects. | Drop a PNG on a page and it appears where you dropped it | M |
-| 0.4 | **Unlock screen at rest.** The particles animate forever while the unlock screen is open. Slow them to 30 frames per second and pause after 20 seconds without mouse movement. | Unlock screen still moves when you move the mouse, otherwise goes still | S |
-| 0.5 | **Index in the background.** The first search after an update indexes every page at once and can delay saving. Index in batches of 50. | No pause when searching a big vault for the first time | M |
+### 1A. The door, proven on one question
 
----
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 1.1 | **Data contract v1 and design docs.** `docs/API.md` (resources, JSON shapes, errors, versioning, like the connector contract) and the feature map in `docs/ARCHITECTURE.md`. Written for the slices below and grown with them. | docs | A document your other projects can code against | S |
+| 1.2 | **First question from Claude Code.** `apps` table (name, token hash, scopes, cloud switch), a "Connected apps" screen to pair an app (token shown once, with the `claude mcp add` line), a small `horus-mcp` helper binary that MCP clients launch over stdio and that talks to the running Horus over a local socket, and one tool: `search(query)` on the existing index. Locked vault refuses. | DB Core Cmd UI Door | Claude Code answers "what did I write about Chem?" from your vault | L |
+| 1.3 | **Pages as Markdown.** Page-to-Markdown in Rust on the Yjs document (`yrs`), matching `lib/markdown.ts`, with a test comparing the two. Tool `get_page(id)`. | Core Door | Claude quotes a whole page with headings, lists and tables | M |
+| 1.4 | **Browse the tree.** Tools `list_pages(parent?)` and `page_links(id)` (links, backlinks, tags). | Core Door | An agent walks your notes like a folder | S |
+| 1.5 | **Local HTTP API.** `127.0.0.1` only, `/v1/…` endpoints for the same three questions, same tokens and checks, rate-limited, off until an app is paired. | Core Door | `curl` your own notes with a token | M |
+| 1.6 | **Access log and revoke.** Every request recorded in the vault (app, time, resource kind, count). A log per app on the Connected apps screen, a Revoke button, cloud-allowed apps highlighted. | DB Core Cmd UI | You see exactly what Claude read today, and can cut it off | M |
+| 1.7 | **Scopes and Private.** Per app: which sections, tags and page subtrees it may read. A Private mark on any page or subtree (a lock icon) hides it from every app. Checked in Rust for every request. | DB Core Cmd UI Door | Your journal stays invisible to Claude | M |
 
-## Milestone 1: Projects you can actually read
+### 1B. Writes go to the Inbox
 
-Goal: open Projects and immediately see what each project is, what is in it and what changed recently, without hunting through dots.
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 1.8 | **Inbox and `add_to_inbox`.** A pinned Inbox page. Apps with the inbox scope add Markdown notes; each becomes a real page under Inbox, marked with the app's name. | Core Cmd UI Door | Ask Claude to "save a summary to Horus" and it waits in the Inbox | M |
+| 1.9 | **Review the Inbox.** Keep (file it under a page you pick) or Discard; a count next to Inbox in the sidebar. | Cmd UI | A small "3" next to Inbox; one click files a note | S |
+| 1.10 | **Idea: suggested edits.** `suggest_edit(page, markdown)` lands in the Inbox as a difference, applied only if you accept. | Core UI Door | Agents propose changes without touching your pages | M |
 
-### 1A. The dashboard
+### 1C. Markdown out and in
 
-| # | Piece | You will see | Size |
-|---|---|---|---|
-| 1.1 | **Project cards.** The Projects screen opens on a grid of cards, one per project: name, folder, last modified, file count, your notes count. The graph moves to a "Map" tab. | A tidy grid of projects instead of a cloud of dots | M |
-| 1.2 | **Project summary (backend).** One command that walks the folder once (same skip list, capped at 50,000 entries, cached until the folder changes) and returns: README excerpt, languages by size, file and folder count, total size, last modified. | Cards show size and a coloured language bar | M |
-| 1.3 | **Git activity (backend, read-only).** Current branch, last 10 commits (message, author, time), files changed since the last commit. Runs `git` only with read commands, and shows nothing if git is missing. | Cards show the branch and "last commit 2 hours ago" | M |
-| 1.4 | **Project page.** Clicking a card opens a project page: README rendered as text, languages, recent commits, changed files, your notes for this project, and buttons Open folder, New note, Map. | A real home for each project | M |
-| 1.5 | **Idea: pin and sort projects.** Pin favourites to the top; sort by recent activity or name. | Your active projects first | S |
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 1.11 | **Export a page tree or everything** as Markdown files with pictures (and CSV for collections once 1D exists), using the Rust conversion from 1.3. | Core Cmd UI | A readable copy of all of Life in a normal folder | M |
+| 1.12 | **Obsidian / Markdown import.** A folder of `.md` files becomes pages, `[[links]]` become page links. | Core Cmd UI | Your old notes inside Horus | M |
 
-### 1B. Tree and preview
+### 1D. Collections
 
-| # | Piece | You will see | Size |
-|---|---|---|---|
-| 1.6 | **File tree.** A tree on the left of the project page: folders expand with an arrow, with indent guides and file icons by type. Shares its state with the Map. | Familiar, VS Code-like navigation | M |
-| 1.7 | **Text preview (backend).** One command reading a text file inside the project, at most 256 KB, refusing binary files and anything outside the folder. | (nothing yet) | S |
-| 1.8 | **Preview pane.** Clicking a file in the tree shows it on the right with line numbers. Markdown is shown as plain text for now. | Read any file without leaving Horus | M |
-| 1.9 | **Syntax colours.** `highlight.js` core with about 10 languages (TS, JS, Rust, Python, JSON, TOML, CSS, HTML, Markdown, shell), colours from the theme tokens. | Code in colour, in both themes | S |
-| 1.10 | **Picture preview.** Images inside the project show in the preview pane, sized to fit. | Click a PNG and see it | S |
-| 1.11 | **Quick open.** Ctrl+P inside a project: type part of a file name, Enter shows it in the preview. Uses the cached walk from 1.2. | Jump to any file in two keystrokes | M |
-| 1.12 | **Recent files.** A "Recently changed" list on the project page, from file modification times. | See what you were working on yesterday | S |
+Structured life data (tasks, people, books, expenses, journal) that is pleasant in Horus and has a schema other apps can rely on. Each slice ships the UI and the door together.
 
-### 1C. A graph worth looking at
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 1.13 | **A first collection as a table.** `collections`, `fields` (text, number, date, checkbox, select, multi-select, link to entry, URL) and `entry_values`; an entry is a page with fields shown above its text. A table view with + New entry and editable cells. Tool `list_entries(collection)`. | DB Core Cmd UI Door | Your first "Books" table, readable by Claude | L |
+| 1.14 | **Filters, sorting, saved views.** | Core UI Door | "To read" and "Done this year" | M |
+| 1.15 | **Built-in collections.** Tasks, People, Journal, Reading, Expenses, ready to use; Journal, People and Money start Private. | DB Core UI | Useful from the first minute | M |
+| 1.16 | **Relations** (link-to-entry shown both ways) and **board view** grouped by a select field. | Core UI Door | A task board; a person shows their meetings | M |
+| 1.17 | **CSV import** into a new or existing collection, with a preview. | Core Cmd UI | A reading list in seconds | M |
 
-| # | Piece | You will see | Size |
-|---|---|---|---|
-| 1.13 | **Focus mode.** Selecting a node shows it and its neighbours up to N steps away (slider 1 to 3); everything else fades out. Escape shows all again. | The graph stops being a hairball | S |
-| 1.14 | **Colour by type.** Files are coloured by language or extension, with a small legend; toggle "colour by folder" instead. | Find the CSS or the tests at a glance | S |
-| 1.15 | **Levels of detail.** Zoomed out, only projects and folders are drawn; files and labels appear as you zoom in. | Zooming feels like a map, not a mess | S |
-| 1.16 | **Bigger, readable labels.** Labels never overlap: hide the less important ones when crowded, show all on hover. | Text you can read | M |
-| 1.17 | **Idea: size map (treemap).** A second view in the Map tab: rectangles sized by file size, coloured by language. Answers "what is big in here". | Instantly spot the heavy folder | M |
-| 1.18 | **Idea: guided tour.** Write a short tour of a project (a list of nodes with a sentence each); Next/Previous pans the graph. Good for explaining a project to someone else. | A walkthrough of your own code | M |
+### 1E. Search by meaning
 
----
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 1.18 | **Embeddings spike, then build.** Choose a small local model (ONNX inside Horus, or Ollama), embed pages and entries in chunks, store vectors encrypted, refresh like the search index. | Core | (measured: speed and size on your laptop) | L |
+| 1.19 | **Semantic search** in Ctrl+K ("by meaning") and as `semantic_search` through the door. Private content never served to apps that cannot see it. | Core UI Door | Find a note by what it means | M |
+| 1.20 | **Idea: change feed.** "What changed since X" so a RAG updates cheaply. | Core Door | Your apps stay current | M |
 
-## Milestone 2: Organizer
+### 1F. Life polish
 
-Goal: one place for classes, exams, IB deadlines and your own events, fed by Vklass and Google through your friend's connectors.
-
-### 2A. Your own events first
-
-| # | Piece | You will see | Size |
-|---|---|---|---|
-| 2.1 | **Events table (backend).** Migration with `events` (title, start, end, all-day, kind, notes, source, external id), same sync rules as other tables. Commands to list by date range, create, edit, delete. | (nothing yet) | M |
-| 2.2 | **Today screen of the Organizer.** Today's events in time order, then "Coming up": the next 14 days of exams and deadlines with "in 3 days" labels. | Your day at a glance | M |
-| 2.3 | **Add and edit an event.** A quick form (title, date, time or all-day, type) plus natural typing like "Chem test fri 9:00". | Events you type in show up immediately | M |
-| 2.4 | **Week and month views (Schedule-X).** First a spike: mount Schedule-X under WebKitGTK and check it keeps to the CSP. If it fails, build the month grid by hand. | Switch Today, Week, Month | L |
-| 2.5 | **Repeating events.** Weekly classes with an end date, using Schedule-X's recurrence (RFC 5545). | Your timetable fills itself | M |
-| 2.6 | **Link events and pages.** Attach notes to an event; a page can mention an event. "Prepare for Chem test" lives next to the test. | Notes where you need them | M |
-
-### 2B. Connectors
-
-| # | Piece | You will see | Size |
-|---|---|---|---|
-| 2.7 | **Connector runner (backend).** Rust starts a connector over MCP stdio, calls the contract, validates every answer, stores events by source and replaces only the covered window. | (nothing yet; tested against the fake connector) | L |
-| 2.8 | **Sources panel.** Add a source, fill its fields (secrets go to the vault), Sync now, last sync time, error state. | Fake school events appear in your calendar | M |
-| 2.9 | **Calendar-link connector** (your friend's first one). Vklass schedule link and Google Calendar secret link. | Your real Vklass timetable in Horus | M (friend) |
-| 2.10 | **Scheduled sync.** Every 30 minutes and at unlock, while Horus runs. | Stays up to date by itself | S |
-| 2.11 | **Google sign-in.** Horus does the Google login once (system browser, loopback, PKCE), keeps the token in the vault, hands connectors short-lived tokens. | "Connect Google" button that works | L |
-| 2.12 | **Sheets and Classroom connectors** (friend). IB deadlines sheet, Classroom assignments. | IA and TOK deadlines appear automatically | L (friend) |
-
-### 2C. Reminders
-
-| # | Piece | You will see | Size |
-|---|---|---|---|
-| 2.13 | **Reminders while Horus is open.** A Rust timer checks every minute and shows a system notification before an event (default: 15 minutes before classes, 1 day and 1 hour before exams and deadlines). Each reminder fires once. | A notification before your exam | M |
-| 2.14 | **Run in the tray.** Closing the window can keep Horus in the tray (vault stays locked after auto-lock), so reminders still arrive. Off by default. | Reminders without the window open | M |
-
-### 2D. Ideas for a student
-
-| # | Piece | You will see | Size |
-|---|---|---|---|
-| 2.15 | **Idea: IB tracker.** A view of the big IB items: Extended Essay, each IA, TOK essay and exhibition, CAS. Status, next deadline, linked pages. | All of IB on one screen | M |
-| 2.16 | **Idea: study timer.** A focus timer (Pomodoro-style) you can start from an event or a page; logs time per subject. You already have a page about one. | See how long you studied each subject this week | M |
-| 2.17 | **Idea: exam countdown.** A small countdown to your next exam session on the Today screen. | Motivation, or panic | S |
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 1.21 | **Tags view** and **drag to reorder and nest pages**. | Core Cmd UI | Browse by topic, organise by dragging | M |
+| 1.22 | **Daily note** (Ctrl+D, a Private Journal entry) and **quick capture** (Ctrl+Shift+Space, lands in the Inbox). | Core UI | A diary page a day; ideas in two seconds | S |
+| 1.23 | **Idea: math, page icons, templates.** | UI | IB Maths notes that look right | M each |
 
 ---
 
-## Milestone 3: Today, the home screen
+## Feature 2: Projects, a map your agents can read
 
-Goal: open Horus and see your day, your recent work and what needs attention.
+Goal: projects are plain data that agents read and update all the time, and the graph makes a project understandable at a glance, for you and for them.
 
-| # | Piece | You will see | Size |
-|---|---|---|---|
-| 3.1 | **Today screen.** A fourth section and the default after unlock: greeting and date, today's events, next deadlines, pages you edited recently, projects with recent commits. | One screen that answers "what now?" | M |
-| 3.2 | **Daily note.** A button (and Ctrl+D anywhere) opens today's page, created from a template if missing, filed under a "Journal" page. | A diary that writes itself a page each day | S |
-| 3.3 | **Quick capture.** A small box (Ctrl+Shift+Space while Horus is focused) to jot a thought; it lands in an "Inbox" page. | Ideas captured in two seconds | S |
-| 3.4 | **Idea: page templates.** Save any page as a template; "New page from template" in the menu (lab report, essay plan, weekly review). | Consistent notes with no setup | M |
-| 3.5 | **Idea: weekly review.** Every Sunday the Today screen offers a review page prefilled with the week's events, pages and commits. | A habit built into the app | M |
+### 2A. Out of the encrypted vault
 
----
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 2.1 | **Plain project store.** Projects, their links, tags and tours move from the vault into an unencrypted `projects.db` in the data folder (plain SQLite, WAL). A one-time migration at the first unlock after the update removes the old rows. The Projects screens read the new store. Backups include it. | DB Core Cmd UI | Projects look the same; `sqlite3 projects.db` opens without a passphrase | M |
+| 2.2 | **Check: project notes.** Today notes about a project are encrypted Life pages. Decide: (a) they stay in Life, readable only while unlocked, or (b) new project notes are plain Markdown in `projects.db` that agents write freely. The plan assumes (b), with existing notes left in Life. | — | — | — |
 
-## Milestone 4: Life, finished
+### 2B. Projects through the door
 
-| # | Piece | You will see | Size |
-|---|---|---|---|
-| 4.1 | **File attachments.** Drop or pick any file (PDF, document); stored encrypted in the vault, shown as a card, opened with the system app from a temporary decrypted copy that is deleted afterwards. | PDFs inside your notes | L |
-| 4.2 | **Markdown import.** Import a `.md` file or a folder of them (for example from Obsidian) as pages, with `[[links]]` turned into page links. | Bring your old notes in | M |
-| 4.3 | **Export a page tree or everything** as a folder of Markdown files with pictures. | A full, readable backup outside Horus | M |
-| 4.4 | **Tags view.** A list of all #tags; clicking one shows its pages. | Browse by topic | S |
-| 4.5 | **Drag to reorder and nest pages** in the sidebar. | Organise pages by dragging | M |
-| 4.6 | **Idea: page icons and covers.** An emoji or symbol per page, shown in the sidebar and title. | Easier to scan the list | S |
-| 4.7 | **Idea: math.** Inline and block formulas for IB Maths and Physics notes. | Equations that look right | M |
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 2.3 | **Answer while locked.** Horus serves the door whenever it runs; Projects tools answer while locked, everything else still refuses. Tools `list_projects` and `get_project(id)`: README excerpt, languages, size, branch, recent commits (the data the cards already show). | Core Door | With the vault locked, Claude still answers "what are my projects and what are they written in?" | M |
+| 2.4 | **The graph as data.** `project_graph(id, depth?)` returns the nodes and edges the Map draws (folders, files, notes, links, tags, tours). | Core Door | An agent gets a project's structure in one call | S |
+| 2.5 | **Agents write back.** `add_project_note`, `tag`, `link`, `add_tour_step`, with a write scope. Changes appear live in the graph and are logged. | Core Door UI | Ask Claude to note "auth lives in session.rs" and it pops into the graph | M |
 
----
+### 2C. Graph for understanding
 
-## Milestone 5: Vault, hardened
-
-| # | Piece | You will see | Size |
-|---|---|---|---|
-| 5.1 | **Lock on sleep and screen lock.** Rust listens for the system going to sleep or the session locking and locks the vault. | Close the lid and it is locked | M |
-| 5.2 | **Idle lock in Rust.** The auto-lock timer moves from the webview to Rust, which is the trusted side. | Same behaviour, harder to bypass | S |
-| 5.3 | **Backups elsewhere.** Choose a second folder (external drive, synced folder) for a copy of each backup; weekly backups kept for a month. | Survives a dead laptop | M |
-| 5.4 | **Passphrase strength meter** when creating or changing it. | Warned before choosing a weak passphrase | S |
-| 5.5 | **Backup check.** Each backup is opened once after it is made to prove it is readable. | "Last backup verified" in the vault panel | S |
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 2.6 | **Agent activity in the graph.** Nodes touched by an agent in the last day get a subtle mark; the side panel lists what each app added. | Core UI | See what your agents learned about a project | S |
+| 2.7 | **Idea: cross-project map.** One graph of all projects, linked by shared tags, notes and Life pages. | Core UI | How your projects relate | M |
+| 2.8 | **Idea: tours written by agents.** An agent drafts a guided tour of a project into the Inbox; you accept it. | Door UI | A walkthrough you did not have to write | M |
 
 ---
 
-## Milestone 6: Release v1 (desktop)
+## Feature 3: Keys
 
-Goal: someone outside the team can install Horus and keep it updated.
+Goal: a separate section for passwords, API keys and secure notes. Only visible and editable inside Horus; nothing outside can ever read it.
 
-| # | Piece | You will see | Size |
-|---|---|---|---|
-| 6.1 | **Self-contained encryption library.** Switch SQLCipher to the build with its own OpenSSL, so builds work the same on every system. | (nothing; builds get reliable) | S |
-| 6.2 | **Linux packages.** AppImage and .deb from CI, tested on a clean distro in a VM (WebKitGTK bundling is the known risk). | A file a friend can install | M |
-| 6.3 | **Auto-update.** Tauri updater with a signing key; "A new version is ready" in the app. | Updates without reinstalling | M |
-| 6.4 | **Windows build.** Unsigned installer first; apply for free open-source signing (SignPath) if the project is public. | Runs on Windows | M |
-| 6.5 | **macOS build.** Ad-hoc signed for testing; Apple notarisation needs the $99/year developer account. | Runs on a Mac | M |
-| 6.6 | **Settings screen.** Theme, auto-lock, reminders, backups, vault location, about and version. | Everything adjustable in one place | M |
-| 6.7 | **First-run guide.** Three short screens after creating a vault: the recovery key, Life, Projects, Organizer. | New users are not lost | S |
-| 6.8 | **Written threat model and outside review** of the encryption design (`docs/THREAT_MODEL.md`). | Confidence before strangers trust it | L |
-| 6.9 | **Website or download page** with screenshots and the security model in plain words. | Something to send people | M |
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 3.1 | **Add and reveal a password.** `keys` table (name, kind, username, url, secret, notes), commands with one permission each, a Keys section in the sidebar with a list and a detail view, secret hidden until Reveal. A test proves no door route reaches Keys. | DB Core Cmd UI | Save your Wi-Fi password and see it again | M |
+| 3.2 | **Copy and clear.** Copy puts the secret on the clipboard and clears it after 30 seconds and at lock. Secrets never reach logs, search, embeddings or export. | Core Cmd UI | 30 s after pasting, the clipboard is empty | S |
+| 3.3 | **Kinds and search.** Password, API key, secure note, each with its fields. Search by name, username and url only. Reachable from Ctrl+K (opens the item, never shows the secret). | Core Cmd UI | Type "openai" and find the key | S |
+| 3.4 | **Password generator** in the add form. | UI | Strong passwords in one click | S |
+| 3.5 | **Source secrets live here.** Calendar links and the Google token (Feature 4) are Keys entries marked "used by <source>". Built together with 4.6. | Core UI | One list of every secret Horus holds | S |
+| 3.6 | **Idea: breach check** with Have I Been Pwned (only a hash prefix leaves the machine), opt-in. | Core UI | Warned about leaked passwords | M |
 
 ---
 
-## Later: sync and phone
+## Feature 4: Calendar, everything in one place
 
-Kept here so the design stays compatible; not scheduled.
+Goal: your Vklass timetable, the IB deadlines sheet, Google calendars and your own events in one compact view, updated by itself, with a notification when something changes.
 
-- **Sync between two computers.** Iroh 1.0 (stable since June 2026) for direct, encrypted connections, found on the same Wi-Fi with mDNS. Pages sync as Yjs updates written directly on `yrs` (not the old `y-sync` crate). Pairing with a QR or short code that also hands over the vault key. First prototype about a week; full version about a month.
-  - Known traps: page compaction must still answer "everything since this point" to a device that was offline; locking must close sync connections; school Wi-Fi often blocks local discovery, so keep a relay option.
-- **Phone app** (Tauri mobile), once sync works.
-- **Reminders while Horus is closed**: would need an OS scheduler and a small unencrypted cache of event titles. Only as an explicit opt-in.
+### 4A. Your own events, end to end
 
-## Open questions for later
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 4.1 | **Today and upcoming.** A built-in Events collection (start, end, all-day, kind, location, status, source, external id) with range queries, a Calendar section showing today and "Coming up" for 14 days with "in 3 days" labels, a quick-add form, and `list_events(from, to)` through the door. | DB Core Cmd UI Door | Add "Chem test Friday"; Claude can see it too | M |
+| 4.2 | **Edit, delete, Private; natural typing** ("Chem test fri 9:00"). | Core Cmd UI | Two-second entry | S |
+| 4.3 | **Repeating events** with an end date (RFC 5545). | Core UI | Your weekly plans fill themselves | M |
 
-1. Is the repository going to be public? Free Windows signing (SignPath) requires it.
-2. Should project notes sync when a project's folder exists on only one computer? The current plan says yes.
-3. How large may attachments be, and should big files stay on one device?
+### 4B. Sources
+
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 4.4 | **Connector runner on the fake connector.** Rust starts a connector over MCP stdio, validates every answer, writes events by source and replaces only the covered window. A Sync now button for one test source. | Core Cmd UI Conn | Fake school events in Calendar | L |
+| 4.5 | **Check: two-week feed test.** Save the Vklass ICS once a day for two weeks and compare around a known cancelled lesson: does it disappear, stay, or get marked? Are UIDs stable? | — | — | S (you) |
+| 4.6 | **Sources panel.** Add a source, fill its fields (secrets in Keys, 3.5), enable, disable, last sync, errors. | DB Core Cmd UI | Add and remove sources yourself | M |
+| 4.7 | **Vklass live.** The `ical` connector with your Vklass link (`includeLectures=true`), synced every 15 minutes and at unlock, with conditional GET. | Conn Core UI | Your real timetable in Horus | M |
+
+### 4C. Changes and notifications
+
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 4.8 | **Detect changes.** At each sync, compare with stored events by external id: added, removed (inside both windows), moved (time or room). One "Schedule updated" notice for bulk re-imports; never compare against a failed or empty feed. Contract gets optional `status` and `sequence`. A "What changed" list. | DB Core Cmd UI Conn | "Maths moved 10:15 → 13:00, room B204" | M |
+| 4.9 | **Notifications and reminders.** A system notification per change, and reminders (15 min before classes; 1 day and 1 hour before exams and deadlines), each once. On start, one summary of what changed while Horus was closed. | Core Cmd UI | A notification when a lesson moves | M |
+| 4.10 | **Run in the tray** (off by default) so notifications and Projects for agents keep working with the window closed. | Core UI | Alerts without the window | M |
+
+### 4D. Google and the compact view
+
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 4.11 | **Google sign-in.** System browser, loopback, PKCE; token in Keys; short-lived tokens to connectors. | Core Cmd UI | "Connect Google" works | L |
+| 4.12 | **Sheets schedule connector** (friend). Checks the sheet's modified time every 2 minutes and fetches only on change; 4.8 applies. | Conn Core | Edit the IB sheet; Horus updates a minute later | L (friend) + S |
+| 4.13 | **Google Calendar, Classroom and Contacts connectors** (friend). Contacts land in People. | Conn | Every Google calendar and assignment in Horus | L (friend) |
+| 4.14 | **Week and month (Schedule-X).** Spike under WebKitGTK and the CSP first; hand-built grid if it fails. All sources merged, one colour per source, filter by source. | UI | The compact view of all your calendars | L |
+| 4.15 | **Link events and pages.** Notes attached to an event; a page can mention an event. | Core UI | "Prepare for Chem test" next to the test | M |
+
+### 4E. Vklass beyond the timetable (after the school answers)
+
+Vklass has no student API and its login is bot-protected, so Horus never logs in to Vklass. Full research: `docs/research/vklass.md`. Ask the school: which scheduling system feeds Vklass; whether students get Vklass emails (search your mail for `vklassmail.com`); whether the mailbox is Google or Microsoft and if forwarding or third-party apps are allowed.
+
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 4.16 | **Check, then: Vklass emails.** A forwarding rule to a mailbox only Horus reads, or the Gmail API filtered to `from:vklassmail.com`. Contract gets an optional notification `category`. | Conn Core UI | Vklass messages and news in Horus | M |
+| 4.17 | **Idea: phone push mirror.** KDE Connect forwards the Vklass app's notifications (Android only); Horus keeps only Vklass ones. Needs a long-running source in the contract. The only near-instant route for cancelled lessons. | Core UI | "Inställd lektion" seconds after the app shows it | L |
+| 4.18 | **Idea: the school scheduler's own link** (TimeEdit, Untis), often fresher than Vklass. | Conn | Changes earlier in the day | S |
+| 4.19 | **Ideas for a student:** IB tracker (EE, IAs, TOK, CAS), study timer logging to a Study collection, exam countdown, a Today home screen. | — | — | M each |
+
+---
+
+## Feature 5: Documents
+
+Goal: keep your files encrypted in Horus, preview them, export them, and open them in Word to edit, until the Horus suite exists.
+
+| # | Slice | Layers | You will see | Size |
+|---|---|---|---|---|
+| 5.1 | **Import and export a PDF.** Encrypted file store (each file encrypted in chunks with its own key, in a `files/` folder; metadata in a `documents` table), a Documents section listing files, import by drop or picker, Export writes the original bytes back. Included in backups. | DB Core Cmd UI | Drop a PDF, export it, get the identical file | L |
+| 5.2 | **PDF preview** with pdf.js (worker allowed by the CSP, no outside fetches). | UI Cmd | Read the PDF inside Horus | M |
+| 5.3 | **Open in Word and save back.** A temporary decrypted copy opens in the system app; when it changes, Horus encrypts the new version back in; the copy is deleted when closed and always at lock. | Core Cmd UI | Edit in Word, close it, Horus has the new version | M |
+| 5.4 | **DOCX preview** (mammoth to plain HTML, our own styles). | UI | Read a Word file without Word | M |
+| 5.5 | **Search inside documents.** Text extracted in Rust (PDF, DOCX) into the search index and embeddings; hits in Ctrl+K. | Core | Find the essay by a sentence in it | M |
+| 5.6 | **Documents through the door.** `search_documents`, `get_document_text(id)` while unlocked; scopes, Private and the log apply. | Core Door | Claude can read your IA draft | S |
+| 5.7 | **Folders, tags, links from pages** (`[[` can link a document; replaces the old "file attachments" piece). | DB Core UI | Sources next to your essay notes | M |
+| 5.8 | **More previews:** images, XLSX as a table; PPTX opens externally. | UI | Most files readable in place | M |
+| 5.9 | **Idea: version history** for files saved back from Word. | DB Core UI | Undo a bad edit | M |
+
+---
+
+## After the five features
+
+### Vault, hardened
+
+| # | Slice | Size |
+|---|---|---|
+| V.1 | Lock on sleep and screen lock, which also cuts off every paired app (Projects excepted) | M |
+| V.2 | Idle lock in Rust; app requests do not count as activity | S |
+| V.3 | Backups to a second folder, weekly kept for a month, each verified once (vault, `projects.db` and the file store) | M |
+| V.4 | Passphrase strength meter | S |
+| V.5 | `docs/THREAT_MODEL.md`: paired apps, the cloud switch, the unencrypted Projects store, Keys | M |
+
+### A release for me
+
+Self-contained SQLCipher build, a Linux package from CI tested on a clean system, auto-update with a signing key, a Settings screen (theme, auto-lock, reminders, backups, connected apps, vault location, version).
+
+### Later
+
+- **Sync and phone.** Iroh 1.0, mDNS, Yjs updates on `yrs`, pairing that hands over the vault key; the same channel becomes the remote door for apps on a server or phone. Traps: compaction must still answer an offline device; locking closes sync; school Wi-Fi blocks discovery, so keep a relay.
+- **Horus document suite**: editing Documents inside Horus.
+- **Reminders while Horus is closed**: OS scheduler plus a small unencrypted cache of event titles; opt-in only.
+- **Public release**: Windows and macOS builds and signing, first-run guide, website, outside review of the encryption.
+
+## Open questions
+
+1. Project notes: plain or encrypted (2.2)?
+2. Which local embedding model, inside Horus or through Ollama (1.18)?
+3. Do apps need live change notifications, or is "changed since" (1.20) enough?
+4. How large may Documents be, and should big files stay on one device once sync exists?
+5. The school questions in 4E.
+6. Is the repository going to be public? Only matters for the public release.

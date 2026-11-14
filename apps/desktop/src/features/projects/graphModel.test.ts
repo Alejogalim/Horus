@@ -3,16 +3,24 @@ import type { FileEntry, Page, PageGraph, Project } from "../../lib/ipc";
 import {
   buildGraph,
   entryNode,
+  entryParts,
   firstMatch,
+  folderSlot,
   foldersIn,
+  languageLabel,
+  languageOf,
+  languageSlot,
   matchesLabel,
   noteNode,
   pageSignature,
+  PALETTE_SIZE,
   projectNode,
   sameEntries,
   samePageGraph,
   sameProjects,
   tagNode,
+  topFolder,
+  withinHops,
   type Show,
 } from "./graphModel";
 
@@ -26,6 +34,10 @@ const page = (id: string, title: string, projectId: string | null = null): Page 
   projectId,
   deletedAt: null,
   parentId: null,
+  private: false,
+  icon: null,
+  position: id,
+  collectionId: null,
 });
 const project = (id: string, name: string, available = true): Project => ({
   id,
@@ -194,4 +206,154 @@ test("the page signature changes with anything the graph shows", () => {
   expect(pageSignature([page("a", "Renamed"), page("b", "B", "p1")])).not.toBe(first);
   expect(pageSignature([page("a", "A"), page("b", "B")])).not.toBe(first);
   expect(pageSignature([page("a", "A")])).not.toBe(first);
+});
+
+test("a file is coloured by the last extension of its label", () => {
+  expect(languageOf("main.rs")).toBe("rust");
+  expect(languageOf("Component.tsx")).toBe("typescript");
+  expect(languageOf("index.MJS")).toBe("javascript");
+  expect(languageOf("Cargo.toml")).toBe("config");
+  expect(languageOf("notes.md")).toBe("markdown");
+  expect(languageOf("run.sh")).toBe("shell");
+  expect(languageOf("styles.scss")).toBe("css");
+  expect(languageOf("page.svelte")).toBe("markup");
+  expect(languageOf("archive.tar.gz")).toBe("other");
+  expect(languageOf(".gitignore")).toBe("other");
+  expect(languageOf("Makefile")).toBe("other");
+  expect(languageOf("trailing.")).toBe("other");
+});
+
+test("every language keeps one palette slot and a legend label", () => {
+  const keys = [
+    "typescript",
+    "javascript",
+    "rust",
+    "python",
+    "config",
+    "css",
+    "markup",
+    "markdown",
+    "shell",
+    "other",
+  ] as const;
+  const slots = keys.map(languageSlot);
+  expect(new Set(slots).size).toBe(keys.length);
+  for (const slot of slots) expect(slot).toBeGreaterThanOrEqual(0);
+  for (const slot of slots) expect(slot).toBeLessThan(PALETTE_SIZE);
+  expect(languageLabel("typescript")).toBe("TypeScript");
+  expect(languageLabel("other")).toBe("Other");
+});
+
+test("folder colouring uses the top-level folder of the path", () => {
+  expect(entryParts(entryNode("p1", "src/deep/main.rs"))).toEqual({ projectId: "p1", relPath: "src/deep/main.rs" });
+  expect(entryParts(projectNode("p1"))).toBeNull();
+  expect(entryParts("m:p:1")).toBeNull();
+  expect(topFolder("src/deep/main.rs")).toBe("src");
+  expect(topFolder("main.rs")).toBe("");
+  expect(topFolder("/leading")).toBe("");
+  // A name always lands in the same palette slot, and in range.
+  const slot = folderSlot("src");
+  expect(folderSlot("src")).toBe(slot);
+  expect(slot).toBeGreaterThanOrEqual(0);
+  expect(slot).toBeLessThan(PALETTE_SIZE);
+});
+
+test("focus keeps the selected node and its neighbours within N hops", () => {
+  const neighbours = new Map<string, Set<string>>([
+    ["a", new Set(["b", "c"])],
+    ["b", new Set(["a", "d"])],
+    ["c", new Set(["a", "d"])],
+    ["d", new Set(["b", "c", "e"])],
+    ["e", new Set(["d"])],
+  ]);
+  expect(withinHops(null, neighbours, 2)).toBeNull();
+  expect([...withinHops("a", neighbours, 1)!.keys()].sort()).toEqual(["a", "b", "c"]);
+  expect([...withinHops("a", neighbours, 2)!.keys()].sort()).toEqual(["a", "b", "c", "d"]);
+  expect([...withinHops("a", neighbours, 3)!.keys()].sort()).toEqual(["a", "b", "c", "d", "e"]);
+  // A node with no edges still keeps itself visible.
+  expect(withinHops("solo", neighbours, 3)).toEqual(new Map([["solo", 0]]));
+});
+
+test("plain project data uses the same node ids the Rust graph emits", () => {
+  const projects = [project("p1", "Horus")];
+  const open = new Map<string, FileEntry[]>([
+    [projectNode("p1"), [entry("src", "src", true), entry("README.md", "README.md")]],
+    [entryNode("p1", "src"), [entry("main.rs", "src/main.rs")]],
+  ]);
+  const content = {
+    notes: [
+      {
+        id: "note-1",
+        projectId: "p1",
+        title: "Auth lives in session.rs",
+        markdown: "It rotates tokens.",
+        originApp: "Claude Code",
+        createdAt: 1,
+        updatedAt: 2,
+      },
+    ],
+    tags: [{ target: "file:src/main.rs", tag: "auth", originApp: "Claude Code", createdAt: 1 }],
+    links: [
+      { id: "l1", source: "note:note-1", target: "file:src/main.rs", originApp: "Claude Code", createdAt: 1 },
+    ],
+    tours: [
+      {
+        id: "tour-1",
+        projectId: "p1",
+        title: "The walk",
+        originApp: null,
+        createdAt: 1,
+        updatedAt: 1,
+        steps: [{ position: 0, path: "src/main.rs", note: "Start here.", originApp: null, createdAt: 1 }],
+      },
+    ],
+    pendingTours: [
+      {
+        id: "draft-1",
+        projectId: "p1",
+        projectName: "Horus",
+        title: "Drafted",
+        originApp: "Claude Code",
+        createdAt: 1,
+        steps: [],
+      },
+    ],
+    activity: [
+      {
+        id: "a1",
+        projectId: "p1",
+        appId: "app-1",
+        appName: "Claude Code",
+        kind: "note",
+        target: "n:note-1",
+        label: "Auth lives in session.rs",
+        at: 1,
+      },
+    ],
+    apps: [],
+  };
+  const built = buildGraph(
+    projects,
+    [],
+    open,
+    noGraph,
+    ALL,
+    new Map([["p1", content]]),
+    new Set(["n:note-1", "f:p1:src/main.rs"]),
+  );
+  const ids = built.nodes.map((node) => node.id);
+  // The same scheme crates/horus-core/src/projects/graph.rs produces.
+  expect(ids).toContain("p:p1");
+  expect(ids).toContain("n:note-1");
+  expect(ids).toContain("t:auth");
+  expect(ids).toContain("tr:tour-1");
+  expect(ids).toContain("pt:draft-1");
+  expect(ids).toContain("f:p1:src/main.rs");
+  expect(built.edges).toContainEqual(["n:note-1", "f:p1:src/main.rs", "link"]);
+  expect(built.edges).toContainEqual(["f:p1:src/main.rs", "t:auth", "tag"]);
+  expect(built.edges).toContainEqual(["p:p1", "tr:tour-1", "tour"]);
+  const note = built.nodes.find((node) => node.id === "n:note-1");
+  expect(note?.agent).toBe(true);
+  expect(built.targets.get("n:note-1")?.kind).toBe("projectNote");
+  expect(built.targets.get("tr:tour-1")?.kind).toBe("tour");
 });

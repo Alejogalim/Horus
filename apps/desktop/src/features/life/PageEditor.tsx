@@ -20,6 +20,7 @@ import { Placeholder } from "@tiptap/extensions";
 import { Icon } from "../../components/Icon";
 import { ipc, type Page } from "../../lib/ipc";
 import { registerSaver } from "../../lib/saveRegistry";
+import type { SaveState } from "../../lib/saveIndicator";
 import { createUpdateBatcher } from "../../lib/updateBatcher";
 import { toMarkdown, type DocNode } from "../../lib/markdown";
 import { allPageTitles, EXPORT_PAGE, pageTitle, requestOpenPage } from "../../lib/pageTitles";
@@ -28,27 +29,21 @@ import {
   Callout,
   Highlight,
   Image,
+  MathBlock,
+  MathInline,
   normalizeUrl,
   PageLink,
   pageLinkQuery,
   readImage,
   SmartText,
 } from "./extensions";
+import { PageIcon } from "./PageIcon";
 import { filterCommands, slashQuery, type SlashCommand } from "./slashCommands";
+import { SaveIndicator } from "./SaveIndicator";
 
 const SAVE_DELAY_MS = 400;
 /** Transaction origin for state that came from Rust, so it is not echoed back. */
 const FROM_BACKEND = Symbol("backend");
-
-export type SaveState = "idle" | "pending" | "saving" | "saved" | "error";
-
-const SAVE_LABEL: Record<SaveState, string> = {
-  idle: "",
-  pending: "saving",
-  saving: "saving",
-  saved: "saved",
-  error: "not saved",
-};
 
 interface Props {
   page: Page;
@@ -58,6 +53,14 @@ interface Props {
   onReport: (message: string) => void;
   /** Changes when pages are added or removed, so "Linked from" is re-read. */
   pageCount: number;
+  /** The app that wrote this page, shown as "from <app>" while it stays true. */
+  originApp?: string | null;
+  /** Mark this page Private, or clear it, from the page's own menu. */
+  onSetPrivate?: (isPrivate: boolean) => void;
+  /** Opens the icon picker beside the title. */
+  onChooseIcon?: () => void;
+  /** True when a parent page carries the mark, so this page is hidden too. */
+  privateInherited?: boolean;
 }
 
 const TITLE_MAX = 200;
@@ -75,12 +78,25 @@ const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
 });
 
-export const PageEditor = memo(function PageEditor({ page, onRename, onReport, pageCount }: Props) {
+export const PageEditor = memo(function PageEditor({
+  page,
+  onRename,
+  onReport,
+  pageCount,
+  originApp,
+  onSetPrivate,
+  onChooseIcon,
+  privateInherited,
+}: Props) {
   const pageId = page.id;
   const [loaded, setLoaded] = useState<Y.Doc | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Kept here, beside the word count, so typing never re-renders the page list.
-  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [save, setSave] = useState<{ state: SaveState; at: number }>({ state: "idle", at: 0 });
+  // Each update gets its own, strictly later time, so two updates in one clock
+  // tick (the clock can be coarse) are never mistaken for the same one.
+  const setSaveState = (state: SaveState) =>
+    setSave((previous) => ({ state, at: Math.max(performance.now(), previous.at + 0.001) }));
   const [words, setWords] = useState<number | null>(null);
   const [backlinks, setBacklinks] = useState<Page[]>([]);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -224,27 +240,54 @@ export const PageEditor = memo(function PageEditor({ page, onRename, onReport, p
     <article className="doc">
       <header className="doc-head">
         <p className="doc-meta">
+          {originApp && <span className="origin-badge">from {originApp}</span>}
           {page.createdAt > 0 && <span>Created {DATE_FORMAT.format(new Date(page.createdAt))}</span>}
           {words !== null && <span>{readingTime(words)}</span>}
-          <span className="save" data-state={saveState} role="status">
-            {saveState !== "idle" && <span className="save-dot" />}
-            {SAVE_LABEL[saveState]}
-          </span>
+          <SaveIndicator state={save.state} at={save.at} />
+          {onSetPrivate && (
+            <button
+              className="doc-private"
+              aria-pressed={page.private}
+              data-inherited={privateInherited || undefined}
+              title={
+                privateInherited
+                  ? "Private through a parent page. No app can read it."
+                  : page.private
+                    ? "Remove the Private mark"
+                    : "Mark Private: no app can read this page or its subpages"
+              }
+              onClick={() => onSetPrivate(!page.private)}
+            >
+              <Icon name="lock" />
+              {privateInherited ? "Private through a parent" : page.private ? "Private" : "Make Private"}
+            </button>
+          )}
         </p>
-        <h1
-          ref={titleRef}
-          className="doc-title"
-          contentEditable="plaintext-only"
-          suppressContentEditableWarning
-          spellCheck={false}
-          role="textbox"
-          aria-label="Page title"
-          data-placeholder="Untitled"
-          onBlur={commitTitle}
-          onKeyDown={onTitleKey}
-        >
-          {page.title}
-        </h1>
+        <div className="doc-title-row">
+          <button
+            className="doc-icon"
+            data-empty={!page.icon || undefined}
+            onClick={onChooseIcon}
+            title={page.icon ? "Change the page icon" : "Add a page icon"}
+          >
+            {page.icon ? <PageIcon icon={page.icon} /> : <Icon name="plus" />}
+            <span className="sr-only">{page.icon ? "Change the page icon" : "Add a page icon"}</span>
+          </button>
+          <h1
+            ref={titleRef}
+            className="doc-title"
+            contentEditable="plaintext-only"
+            suppressContentEditableWarning
+            spellCheck={false}
+            role="textbox"
+            aria-label="Page title"
+            data-placeholder="Untitled"
+            onBlur={commitTitle}
+            onKeyDown={onTitleKey}
+          >
+            {page.title}
+          </h1>
+        </div>
       </header>
       {error && (
         <p role="alert" className="notice">
@@ -477,6 +520,8 @@ function Surface({
       SmartText,
       PageLink,
       Image,
+      MathInline,
+      MathBlock,
       TableKit.configure({ table: { resizable: false } }),
     ],
     // The production CSP forbids inline styles; editor CSS lives in index.css.
@@ -552,9 +597,11 @@ function Surface({
   }, [editor, editorRef]);
 
   // A picture dropped on the window is read by Rust and handed over as a data
-  // URL; insert it where the drop landed in the page.
+  // URL; insert it where the drop landed in the page. The handler falls back to
+  // the shell's message when no editor is open, so it is restored on unmount.
   useEffect(() => {
     if (!editor) return;
+    const previous = window.__horusDropImage;
     window.__horusDropImage = ({ src, name, x, y }) => {
       const at = editor.view.posAtCoords({ left: x, top: y });
       const chain = editor.chain().focus();
@@ -562,7 +609,8 @@ function Surface({
       chain.insertImage(src, name).run();
     };
     return () => {
-      delete window.__horusDropImage;
+      if (previous) window.__horusDropImage = previous;
+      else delete window.__horusDropImage;
     };
   }, [editor]);
 

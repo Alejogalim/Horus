@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-collection-csv-import"
+description = "Enables the collection_csv_import command without any pre-configured scope."
+commands.allow = ["collection_csv_import"]
+
+[[permission]]
+identifier = "deny-collection-csv-import"
+description = "Denies the collection_csv_import command without any pre-configured scope."
+commands.deny = ["collection_csv_import"]

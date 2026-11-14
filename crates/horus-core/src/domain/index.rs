@@ -249,7 +249,8 @@ impl Workspace {
         let rows = stmt.query_map([fts], |r| {
             Ok(SearchHit {
                 page: super::summary_from_row(r)?,
-                snippet: r.get(8)?,
+                // The snippet follows the page's own columns.
+                snippet: r.get(PAGE_COLUMNS.split(", ").count())?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

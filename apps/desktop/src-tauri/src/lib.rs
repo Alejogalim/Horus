@@ -1,6 +1,15 @@
+mod collection_commands;
 mod commands;
+mod door_backend;
+mod door_commands;
+mod door_server;
 mod error;
+mod inbox_commands;
+mod polish_commands;
+mod project_commands;
+mod semantic_commands;
 mod session;
+mod transfer_commands;
 
 use tauri::Manager;
 use tauri_specta::{collect_commands, Builder};
@@ -28,6 +37,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::project_add,
         commands::project_remove,
         commands::project_entries,
+        commands::project_summary,
+        commands::project_git,
+        commands::project_files,
+        commands::project_read_text,
+        commands::project_read_image,
         commands::vault_location,
         commands::vault_recover,
         commands::vault_change_passphrase,
@@ -45,7 +59,69 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::project_rename,
         commands::project_relink,
         commands::export_markdown,
+        transfer_commands::export_pages_markdown,
+        transfer_commands::import_markdown_folder,
         commands::app_close_ready,
+        commands::page_set_private,
+        door_commands::door_paired_apps,
+        door_commands::door_pair_app,
+        door_commands::door_update_app,
+        door_commands::door_revoke_app,
+        door_commands::door_app_log,
+        door_commands::door_projects_log,
+        door_commands::door_status,
+        polish_commands::page_move_ordered,
+        polish_commands::page_set_icon,
+        polish_commands::tag_list,
+        polish_commands::tag_pages,
+        polish_commands::template_list,
+        polish_commands::template_save,
+        polish_commands::template_create,
+        polish_commands::template_delete,
+        polish_commands::daily_note,
+        polish_commands::quick_capture,
+        inbox_commands::inbox_status,
+        inbox_commands::inbox_list,
+        inbox_commands::inbox_keep,
+        inbox_commands::inbox_discard,
+        inbox_commands::inbox_origins,
+        inbox_commands::inbox_suggestions,
+        inbox_commands::inbox_accept_suggestion,
+        inbox_commands::inbox_reject_suggestion,
+        collection_commands::collection_list,
+        collection_commands::collection_create,
+        collection_commands::collection_update,
+        collection_commands::collection_delete,
+        collection_commands::collection_field_list,
+        collection_commands::collection_field_create,
+        collection_commands::collection_field_update,
+        collection_commands::collection_field_reorder,
+        collection_commands::collection_field_delete,
+        collection_commands::collection_entry_create,
+        collection_commands::collection_entry_list,
+        collection_commands::collection_entry_get,
+        collection_commands::collection_entry_set_value,
+        collection_commands::collection_entry_set_values,
+        collection_commands::collection_entry_delete,
+        collection_commands::collection_relations,
+        collection_commands::collection_view_list,
+        collection_commands::collection_view_create,
+        collection_commands::collection_view_update,
+        collection_commands::collection_view_delete,
+        collection_commands::collection_csv_pick,
+        collection_commands::collection_csv_import,
+        semantic_commands::semantic_status,
+        semantic_commands::semantic_prepare,
+        semantic_commands::semantic_download_model,
+        semantic_commands::semantic_refresh_batch,
+        semantic_commands::semantic_search,
+        semantic_commands::semantic_rebuild,
+        project_commands::project_content,
+        project_commands::project_note_add,
+        project_commands::project_pending_tours,
+        project_commands::project_accept_tour,
+        project_commands::project_reject_tour,
+        project_commands::project_cross_graph,
     ])
 }
 
@@ -60,10 +136,22 @@ pub fn run() {
         .on_window_event(on_window_event)
         .setup(|app| {
             let data_dir = data_dir(app)?;
-            app.manage(AppState::new(data_dir));
+            app.manage(AppState::new(data_dir, Some(app.handle().clone()))?);
+            // Start the door at launch if a mirrored app may use Projects, so
+            // an agent can read them before the vault is ever unlocked.
+            app.state::<AppState>().sync_door_transports();
             Ok(())
         })
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+        .map(|app| {
+            app.run(|handle, event| {
+                // The app is really going away: leave no listening socket or
+                // port file behind. (A window that closes is not the app.)
+                if let tauri::RunEvent::Exit = event {
+                    handle.state::<AppState>().stop_door_transports();
+                }
+            });
+        });
     if let Err(err) = result {
         eprintln!("horus failed to start: {err}");
         std::process::exit(1);

@@ -3,19 +3,25 @@ import { CommandPalette, type PaletteItem } from "../components/CommandPalette";
 import { HorusMark } from "../components/HorusMark";
 import { Icon } from "../components/Icon";
 import { ShortcutSheet } from "../components/ShortcutSheet";
+import { CollectionsScreen } from "../features/collections/CollectionsScreen";
+import { IconPicker } from "../features/life/IconPicker";
 import { LifeScreen } from "../features/life/LifeScreen";
+import { QuickCapture } from "../features/life/QuickCapture";
+import { TemplatesPanel } from "../features/life/TemplatesPanel";
+import { TransferPanel } from "../features/life/TransferPanel";
 import { ProjectsScreen } from "../features/projects/ProjectsScreen";
 import { sameProjects } from "../features/projects/graphModel";
+import { ConnectedAppsPanel } from "../features/apps/ConnectedAppsPanel";
 import { VaultPanel } from "../features/vault/VaultPanel";
 import { autoLockMinutes, shouldLock } from "../lib/autoLock";
 import { ipc, type Page, type Project } from "../lib/ipc";
-import { EXPORT_PAGE, OPEN_PAGE, setPageTitles } from "../lib/pageTitles";
-import { withDescendants } from "../lib/pageTree";
+import { EXPORT_PAGE, OPEN_PAGE, setPageTitles, TEMPLATE_EVENT } from "../lib/pageTitles";
+import { moveChoices, withDescendants } from "../lib/pageTree";
 import { CLOSE_BLOCKED, saveAll } from "../lib/saveRegistry";
 import { currentTheme, setTheme, type Theme } from "../lib/theme";
 import { revealTheme } from "../lib/transition";
 
-export type Section = "life" | "projects";
+export type Section = "life" | "projects" | "collections";
 
 /** What the sections can read and do. Owned here so both share one copy. */
 export interface Workspace {
@@ -27,11 +33,22 @@ export interface Workspace {
   toggleSidebar: () => void;
   /** Opens a page in Life, from anywhere. */
   openPage: (pageId: string) => void;
+  /** Opens the Markdown dialog for this page and its subpages. */
+  exportPage: (pageId: string) => void;
   newPage: (projectId?: string | null, parentId?: string | null) => Promise<void>;
   /** Opens the picker for choosing which page this one goes inside. */
   chooseParent: (pageId: string) => void;
   renamePage: (pageId: string, title: string) => void;
   pinPage: (pageId: string, pinned: boolean) => void;
+  /** Places a page before a sibling, or last, inside a parent. */
+  movePageOrdered: (pageId: string, parentId: string | null, beforeId: string | null) => void;
+  /** Shows the page icon picker for this page. */
+  chooseIcon: (pageId: string) => void;
+  setIcon: (pageId: string, icon: string | null) => void;
+  /** Opens the template picker; the new page goes inside `parentId`. */
+  openTemplates: (parentId: string | null) => void;
+  /** Mark a page Private, or clear it. Its subpages follow. */
+  setPrivate: (pageId: string, isPrivate: boolean) => void;
   trashPage: (pageId: string) => Promise<void>;
   reloadPages: () => Promise<void>;
   addProject: () => Promise<Project | null>;
@@ -40,27 +57,51 @@ export interface Workspace {
   reloadProjects: () => Promise<void>;
   /** Shows a short message at the bottom of the window. */
   report: (message: string) => void;
+  /** Pages that are Private themselves or under a Private page. */
+  privateIds: ReadonlySet<string>;
 }
 
-/** Pinned first, then oldest first: the order the backend lists them in. */
+/** Pinned first, then the fractional order within a level. */
 function sortPages(pages: Page[]): Page[] {
   return [...pages].sort(
-    (a, b) => Number(b.pinned) - Number(a.pinned) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    (a, b) =>
+      Number(b.pinned) - Number(a.pinned) ||
+      (a.position < b.position ? -1 : a.position > b.position ? 1 : 0) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
 }
 
 const TOAST_MS = 6000;
+/** How often to look for newly edited pages while the vault is open. */
+const SEMANTIC_POLL_MS = 30_000;
+
+/** The device's own calendar day, not UTC's. */
+function todayIso(): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
 
 export function Shell() {
   const [section, setSection] = useState<Section>("life");
   const [pages, setPages] = useState<Page[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loaded, setLoaded] = useState(false);
+  /** True once the local embedding model is loaded, so "by meaning" can run. */
+  const [semanticReady, setSemanticReady] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [theme, setThemeState] = useState<Theme>(currentTheme);
   const [locking, setLocking] = useState(false);
-  const [overlay, setOverlay] = useState<"palette" | "shortcuts" | "vault" | "close-blocked" | null>(null);
+  const [overlay, setOverlay] = useState<
+    "palette" | "shortcuts" | "vault" | "apps" | "transfer" | "close-blocked" | "templates" | "capture" | null
+  >(null);
+  /** The parent a page made from a template goes inside (null is top level). */
+  const [templateParent, setTemplateParent] = useState<string | null>(null);
+  /** The page whose icon is being chosen. */
+  const [iconPage, setIconPage] = useState<string | null>(null);
+  /** Pages that are Private themselves or under a Private page, for the sidebar mark. */
+  const [privateIds, setPrivateIds] = useState<ReadonlySet<string>>(new Set());
   const [dragging, setDragging] = useState(false);
   /** The page being moved, while the "move inside" picker is open. */
   const [moving, setMoving] = useState<string | null>(null);
@@ -68,6 +109,8 @@ export function Shell() {
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
 
   const report = useCallback((message: string) => setToast({ message, id: Date.now() }), []);
+  /** Stable so the vault panel does not re-read the model status every render. */
+  const markSemanticReady = useCallback(() => setSemanticReady(true), []);
 
   useEffect(() => {
     if (!toast) return;
@@ -89,9 +132,56 @@ export function Shell() {
       .finally(() => setLoaded(true));
   }, [report]);
 
-  const openPage = useCallback((pageId: string) => {
+  // Semantic search is optional: load a model that is already on disk (never
+  // download here) and catch the index up in the background, one batch per
+  // call so the vault lock is released in between.
+  useEffect(() => {
+    let cancelled = false;
+    const catchUp = async () => {
+      while (!cancelled) {
+        try {
+          let status = await ipc.semanticStatus();
+          if (cancelled) return;
+          if (status.downloaded && !status.ready) status = await ipc.semanticPrepare();
+          if (cancelled) return;
+          setSemanticReady(status.ready);
+          while (status.ready && status.pendingPages > 0) {
+            const batch = await ipc.semanticRefreshBatch();
+            if (cancelled) return;
+            status = batch.status;
+            setSemanticReady(status.ready);
+            if (batch.indexed === 0) break;
+            await new Promise((resolve) => window.setTimeout(resolve, 30));
+          }
+        } catch {
+          // No model, or the vault locked while we worked: semantic search is
+          // simply off, and everything else in Horus keeps working.
+        }
+        // Edits during the session become searchable within this window,
+        // without holding the vault lock between batches.
+        await new Promise((resolve) => window.setTimeout(resolve, SEMANTIC_POLL_MS));
+      }
+    };
+    void catchUp();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const openPage = useCallback(
+    (pageId: string) => {
+      // An entry opens under its collection; everything else is a Life page.
+      const page = pages.find((candidate) => candidate.id === pageId);
+      setSection(page?.collectionId ? "collections" : "life");
+      setSelected(pageId);
+    },
+    [pages],
+  );
+
+  const exportPage = useCallback((pageId: string) => {
     setSection("life");
     setSelected(pageId);
+    setOverlay("transfer");
   }, []);
 
   const newPage = useCallback(
@@ -131,6 +221,19 @@ export function Shell() {
     [reloadPages, report],
   );
 
+  const setPrivate = useCallback(
+    (pageId: string, isPrivate: boolean) => {
+      setPages((current) =>
+        current.map((page) => (page.id === pageId ? { ...page, private: isPrivate } : page)),
+      );
+      ipc.pageSetPrivate(pageId, isPrivate).catch(() => {
+        report(isPrivate ? "The page couldn't be marked Private." : "The Private mark couldn't be removed.");
+        void reloadPages();
+      });
+    },
+    [reloadPages, report],
+  );
+
   const trashPage = useCallback(
     async (pageId: string) => {
       try {
@@ -153,13 +256,59 @@ export function Shell() {
   const movePage = useCallback(
     (pageId: string, parentId: string | null) => {
       setPages((current) => current.map((page) => (page.id === pageId ? { ...page, parentId } : page)));
-      ipc.pageMove(pageId, parentId).catch(() => {
-        report("The page couldn't be moved.");
+      ipc.pageMove(pageId, parentId).then(
+        () => reloadPages(),
+        () => {
+          report("The page couldn't be moved.");
+          void reloadPages();
+        },
+      );
+    },
+    [reloadPages, report],
+  );
+
+  const movePageOrdered = useCallback(
+    (pageId: string, parentId: string | null, beforeId: string | null) => {
+      setPages((current) => current.map((page) => (page.id === pageId ? { ...page, parentId } : page)));
+      ipc.pageMoveOrdered(pageId, parentId, beforeId).then(
+        () => reloadPages(),
+        () => {
+          report("The page couldn't be moved there.");
+          void reloadPages();
+        },
+      );
+    },
+    [reloadPages, report],
+  );
+
+  const setIcon = useCallback(
+    (pageId: string, icon: string | null) => {
+      setPages((current) => current.map((page) => (page.id === pageId ? { ...page, icon } : page)));
+      ipc.pageSetIcon(pageId, icon).catch(() => {
+        report("The page icon couldn't be saved.");
         void reloadPages();
       });
     },
     [reloadPages, report],
   );
+
+  const chooseIcon = useCallback((pageId: string) => setIconPage(pageId), []);
+
+  const openTemplates = useCallback((parentId: string | null) => {
+    setTemplateParent(parentId);
+    setOverlay("templates");
+  }, []);
+
+  /** Ctrl+D: today's Journal entry, created on the first press of the day. */
+  const openDailyNote = useCallback(async () => {
+    try {
+      const page = await ipc.dailyNote(todayIso());
+      await reloadPages();
+      openPage(page.id);
+    } catch {
+      report("Today's Journal entry couldn't be opened.");
+    }
+  }, [openPage, reloadPages, report]);
 
   // Page links inside the editor read titles from here and ask to open pages.
   useEffect(() => setPageTitles(pages), [pages]);
@@ -168,6 +317,16 @@ export function Shell() {
     window.addEventListener(OPEN_PAGE, onOpen);
     return () => window.removeEventListener(OPEN_PAGE, onOpen);
   }, [openPage]);
+
+  // The editor's slash menu asks for the template picker.
+  useEffect(() => {
+    const onTemplate = (event: Event) => {
+      const detail = (event as CustomEvent<string | null>).detail;
+      openTemplates(detail ?? null);
+    };
+    window.addEventListener(TEMPLATE_EVENT, onTemplate);
+    return () => window.removeEventListener(TEMPLATE_EVENT, onTemplate);
+  }, [openTemplates]);
 
   const reloadProjects = useCallback(async () => {
     try {
@@ -258,7 +417,9 @@ export function Shell() {
   }, []);
 
   // Folders dropped on the window are added as projects by the Rust side,
-  // which then calls these.
+  // which then calls these. A picture dropped with no page open has no editor
+  // to go to, so the fallback says where it can go instead of losing it.
+  // (An open editor overrides `__horusDropImage` while it is mounted.)
   useEffect(() => {
     window.__horusDrag = setDragging;
     window.__horusDropped = (added) => {
@@ -270,9 +431,15 @@ export function Shell() {
       setSection("projects");
       ipc.projectList().then(setProjects, () => report("The new project couldn't be shown. Lock and unlock the vault."));
     };
+    // Only the fallback: an editor that is already open keeps its own handler
+    // (its effect runs before this one) and restores this on unmount.
+    if (!window.__horusDropImage) {
+      window.__horusDropImage = () => report("Open a page to drop a picture into it.");
+    }
     return () => {
       delete window.__horusDrag;
       delete window.__horusDropped;
+      delete window.__horusDropImage;
     };
   }, [report]);
 
@@ -295,9 +462,10 @@ export function Shell() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && (overlay || moving)) {
+      if (event.key === "Escape" && (overlay || moving || iconPage)) {
         // Only the top layer closes; the move picker is drawn above the rest.
-        if (moving) setMoving(null);
+        if (iconPage) setIconPage(null);
+        else if (moving) setMoving(null);
         else setOverlay(null);
         return;
       }
@@ -305,16 +473,18 @@ export function Shell() {
       const key = event.key.toLowerCase();
       const actions: Record<string, () => void> = {
         k: () => setOverlay((current) => (current === "palette" ? null : "palette")),
-        p: () => setOverlay((current) => (current === "palette" ? null : "palette")),
         "/": () => setOverlay((current) => (current === "shortcuts" ? null : "shortcuts")),
         n: () => void newPage(),
+        d: () => void openDailyNote(),
         "\\": toggleSidebar,
         "1": () => setSection("life"),
         "2": () => setSection("projects"),
+        "3": () => setSection("collections"),
       };
       const shifted: Record<string, () => void> = {
         l: () => void lock(),
         e: () => window.dispatchEvent(new Event(EXPORT_PAGE)),
+        " ": () => setOverlay("capture"),
       };
       const action = event.shiftKey ? shifted[key] : actions[key];
       if (!action) return;
@@ -323,11 +493,11 @@ export function Shell() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [lock, moving, newPage, overlay, toggleSidebar]);
+  }, [iconPage, lock, moving, newPage, openDailyNote, overlay, toggleSidebar]);
 
   // Every overlay is a dialog. While one is open, Tab stays inside the topmost
   // one, and closing it puts focus back on whatever opened it.
-  const layer = overlay ?? (moving ? "move" : null);
+  const layer = overlay ?? (iconPage ? "icon" : moving ? "move" : null);
   /** The last thing focused outside a dialog: where closing one goes back to. */
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -386,6 +556,20 @@ export function Shell() {
     const centre = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
     const actions: PaletteItem[] = [
       { id: "new", group: "Actions", label: "New page", keys: "Ctrl N", run: () => void newPage() },
+      {
+        id: "daily-note",
+        group: "Actions",
+        label: "Today's Journal entry",
+        keys: "Ctrl D",
+        run: () => void openDailyNote(),
+      },
+      {
+        id: "quick-capture",
+        group: "Actions",
+        label: "Quick capture into the Inbox",
+        keys: "Ctrl Shift Space",
+        run: () => setOverlay("capture"),
+      },
       { id: "life", group: "Actions", label: "Go to Life", keys: "Ctrl 1", run: () => setSection("life") },
       {
         id: "projects",
@@ -393,6 +577,31 @@ export function Shell() {
         label: "Go to Projects",
         keys: "Ctrl 2",
         run: () => setSection("projects"),
+      },
+      {
+        id: "collections",
+        group: "Actions",
+        label: "Go to Collections",
+        keys: "Ctrl 3",
+        run: () => setSection("collections"),
+      },
+      {
+        id: "new-from-template",
+        group: "Actions",
+        label: "New page from template",
+        run: () => openTemplates(null),
+      },
+      {
+        id: "export-all",
+        group: "Actions",
+        label: "Export everything as Markdown",
+        run: () => setOverlay("transfer"),
+      },
+      {
+        id: "import-markdown",
+        group: "Actions",
+        label: "Import a folder of Markdown",
+        run: () => setOverlay("transfer"),
       },
       {
         id: "add-project",
@@ -410,22 +619,63 @@ export function Shell() {
         run: () => applyTheme(centre),
       },
       ...(section === "life" && selected
-        ? [
-            {
-              id: "export",
-              group: "Actions",
-              label: "Export this page as Markdown",
-              keys: "Ctrl Shift E",
-              run: () => window.dispatchEvent(new Event(EXPORT_PAGE)),
-            },
-            {
-              id: "subpage",
-              group: "Actions",
-              label: "New page inside this one",
-              run: () => void newPage(null, selected),
-            },
-            { id: "move", group: "Actions", label: "Move this page inside another", run: () => setMoving(selected) },
-          ]
+        ? (() => {
+            const moves = moveChoices(pages, selected);
+            const moveActions: PaletteItem[] = (
+              [
+                ["up", "Move this page up", moves.up],
+                ["down", "Move this page down", moves.down],
+                ["indent", "Nest this page under the one above", moves.indent],
+                ["outdent", "Move this page out of its parent", moves.outdent],
+              ] as const
+            ).flatMap(([id, label, plan]) =>
+              plan
+                ? [
+                    {
+                      id: `move-${id}`,
+                      group: "Arrange",
+                      label,
+                      run: () => movePageOrdered(selected, plan.parentId, plan.beforeId),
+                    },
+                  ]
+                : [],
+            );
+            return [
+              {
+                id: "export",
+                group: "Actions",
+                label: "Export this page as Markdown",
+                keys: "Ctrl Shift E",
+                run: () => window.dispatchEvent(new Event(EXPORT_PAGE)),
+              },
+              {
+                id: "export-page-tree",
+                group: "Actions",
+                label: "Export this page and its subpages as Markdown",
+                run: () => setOverlay("transfer"),
+              },
+              {
+                id: "subpage",
+                group: "Actions",
+                label: "New page inside this one",
+                run: () => void newPage(null, selected),
+              },
+              { id: "move", group: "Actions", label: "Move this page inside another", run: () => setMoving(selected) },
+              {
+                id: "icon",
+                group: "Arrange",
+                label: "Choose a page icon",
+                run: () => chooseIcon(selected),
+              },
+              {
+                id: "save-template",
+                group: "Arrange",
+                label: "Save this page as a template",
+                run: () => openTemplates(selected),
+              },
+              ...moveActions,
+            ];
+          })()
         : []),
       { id: "sidebar", group: "Actions", label: "Show or hide the side panel", keys: "Ctrl \\", run: toggleSidebar },
       {
@@ -441,6 +691,12 @@ export function Shell() {
         label: "Vault: passphrase, recovery key, auto-lock, backups",
         run: () => setOverlay("vault"),
       },
+      {
+        id: "apps",
+        group: "Actions",
+        label: "Connected apps: what other apps may read",
+        run: () => setOverlay("apps"),
+      },
       { id: "lock", group: "Actions", label: "Lock vault", keys: "Ctrl Shift L", run: () => void lock() },
     ];
     const recent = [...pages]
@@ -449,15 +705,52 @@ export function Shell() {
         id: page.id,
         group: "Pages",
         label: page.title || "Untitled",
+        icon: page.icon,
         run: () => openPage(page.id),
       }));
     return [...recent, ...actions];
-  }, [addProject, applyTheme, lock, newPage, openPage, pages, section, selected, theme, toggleSidebar]);
+  }, [
+    addProject,
+    applyTheme,
+    chooseIcon,
+    lock,
+    movePageOrdered,
+    newPage,
+    openDailyNote,
+    openPage,
+    openTemplates,
+    pages,
+    section,
+    selected,
+    theme,
+    toggleSidebar,
+  ]);
 
   const moveItems = useMemo<PaletteItem[]>(() => {
     if (!moving) return [];
     const blocked = withDescendants(pages, moving);
+    const choices = moveChoices(pages, moving);
+    const arrange: PaletteItem[] = (
+      [
+        ["up", "Move up one place", choices.up],
+        ["down", "Move down one place", choices.down],
+        ["indent", "Nest under the page above", choices.indent],
+        ["outdent", "Move out of its parent", choices.outdent],
+      ] as const
+    ).flatMap(([id, label, plan]) =>
+      plan
+        ? [
+            {
+              id: `arrange-${id}`,
+              group: "Arrange",
+              label,
+              run: () => movePageOrdered(moving, plan.parentId, plan.beforeId),
+            },
+          ]
+        : [],
+    );
     return [
+      ...arrange,
       { id: "top", group: "Move to", label: "Top level (not inside any page)", run: () => movePage(moving, null) },
       ...pages
         .filter((page) => !blocked.has(page.id))
@@ -468,7 +761,7 @@ export function Shell() {
           run: () => movePage(moving, page.id),
         })),
     ];
-  }, [movePage, moving, pages]);
+  }, [movePage, movePageOrdered, moving, pages]);
 
   // One object for both screens; it only changes when something in it does, so
   // a toast or an overlay does not re-render them.
@@ -481,31 +774,45 @@ export function Shell() {
       sidebarOpen,
       toggleSidebar,
       openPage,
+      exportPage,
       newPage,
       chooseParent: setMoving,
       renamePage,
       pinPage,
+      movePageOrdered,
+      chooseIcon,
+      setIcon,
+      openTemplates,
+      setPrivate,
       trashPage,
       reloadPages,
       addProject,
       removeProject,
       reloadProjects,
       report,
+      privateIds,
     }),
     [
       addProject,
+      chooseIcon,
+      exportPage,
       loaded,
+      movePageOrdered,
       newPage,
       openPage,
+      openTemplates,
       pages,
+      setIcon,
       pinPage,
       projects,
       reloadPages,
       reloadProjects,
+      privateIds,
       removeProject,
       renamePage,
       report,
       selected,
+      setPrivate,
       sidebarOpen,
       toggleSidebar,
       trashPage,
@@ -538,9 +845,14 @@ export function Shell() {
           <Icon name="projects" />
           <span className="sr-only">Projects</span>
         </button>
-        <button className="ribbon-btn" disabled title="Organizer (not built yet)">
-          <Icon name="organizer" />
-          <span className="sr-only">Organizer, not built yet</span>
+        <button
+          className="ribbon-btn"
+          aria-current={section === "collections" ? "true" : undefined}
+          onClick={() => setSection("collections")}
+          title="Collections (Ctrl+3)"
+        >
+          <Icon name="collections" />
+          <span className="sr-only">Collections</span>
         </button>
         <div className="ribbon-spacer" />
         <button className="ribbon-btn" onClick={() => setOverlay("palette")} title="Search and commands (Ctrl+K)">
@@ -550,6 +862,10 @@ export function Shell() {
         <button className="ribbon-btn" onClick={() => setOverlay("shortcuts")} title="Keyboard shortcuts (Ctrl+/)">
           <Icon name="keyboard" />
           <span className="sr-only">Keyboard shortcuts</span>
+        </button>
+        <button className="ribbon-btn" onClick={() => setOverlay("apps")} title="Connected apps: what other apps may read">
+          <Icon name="apps" />
+          <span className="sr-only">Connected apps</span>
         </button>
         <button className="ribbon-btn" onClick={() => setOverlay("vault")} title="Vault: passphrase, recovery key, backups">
           <Icon name="shield" />
@@ -570,13 +886,20 @@ export function Shell() {
         </button>
       </nav>
 
-      {section === "life" ? <LifeScreen workspace={workspace} /> : <ProjectsScreen workspace={workspace} />}
+      {section === "life" ? (
+        <LifeScreen workspace={workspace} />
+      ) : section === "projects" ? (
+        <ProjectsScreen workspace={workspace} />
+      ) : (
+        <CollectionsScreen workspace={workspace} />
+      )}
 
       {overlay === "palette" && (
         <CommandPalette
           items={paletteItems}
           onClose={() => setOverlay(null)}
           search={ipc.search}
+          semanticSearch={semanticReady ? ipc.semanticSearch : undefined}
           onOpenPage={openPage}
         />
       )}
@@ -589,7 +912,51 @@ export function Shell() {
         />
       )}
       {overlay === "shortcuts" && <ShortcutSheet onClose={() => setOverlay(null)} />}
-      {overlay === "vault" && <VaultPanel onClose={() => setOverlay(null)} onAutoLockChange={setLockAfter} />}
+      {overlay === "transfer" && (
+        <TransferPanel
+          page={pages.find((page) => page.id === selected) ?? null}
+          onClose={() => setOverlay(null)}
+          onReport={report}
+          onImported={openPage}
+        />
+      )}
+      {overlay === "capture" && (
+        <QuickCapture onClose={() => setOverlay(null)} onSaved={() => void reloadPages()} />
+      )}
+      {overlay === "templates" && (
+        <TemplatesPanel
+          parentId={templateParent}
+          selected={pages.find((page) => page.id === selected) ?? null}
+          onClose={() => setOverlay(null)}
+          onReport={report}
+          onCreated={(created) => {
+            setPages((current) => sortPages([...current, created]));
+            void reloadPages().then(() => openPage(created.id));
+          }}
+        />
+      )}
+      {iconPage && (
+        <IconPicker
+          value={pages.find((page) => page.id === iconPage)?.icon ?? null}
+          onPick={(icon) => setIcon(iconPage, icon)}
+          onClose={() => setIconPage(null)}
+        />
+      )}
+      {overlay === "vault" && (
+        <VaultPanel
+          onClose={() => setOverlay(null)}
+          onAutoLockChange={setLockAfter}
+          onSemanticReady={markSemanticReady}
+        />
+      )}
+      {overlay === "apps" && (
+        <ConnectedAppsPanel
+          onClose={() => setOverlay(null)}
+          pages={pages}
+          onReport={report}
+          onPrivateChange={setPrivateIds}
+        />
+      )}
       {overlay === "close-blocked" && (
         <div className="overlay">
           <div className="sheet confirm" role="alertdialog" aria-label="Unsaved changes">

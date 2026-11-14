@@ -3,9 +3,21 @@
  * blocks, moving and duplicating blocks from the keyboard, and a few typing
  * shortcuts. Nothing here writes inline styles (the CSP forbids them).
  */
-import { Extension, Mark, Node, markInputRule, mergeAttributes, textInputRule } from "@tiptap/core";
+import {
+  Extension,
+  InputRule,
+  Mark,
+  Node,
+  markInputRule,
+  mergeAttributes,
+  nodeInputRule,
+  textInputRule,
+  type NodeViewRendererProps,
+} from "@tiptap/core";
 import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
-import { onPageTitles, pageTitle, requestOpenPage } from "../../lib/pageTitles";
+import katex from "katex";
+import { onPageTitles, pageIcon, pageTitle, requestOpenPage } from "../../lib/pageTitles";
+import { pageIconGlyph } from "./PageIcon";
 
 export type CalloutTone = "note" | "idea" | "warning";
 
@@ -99,7 +111,9 @@ export const BlockKeys = Extension.create({
     return {
       "Alt-ArrowUp": run((state) => moveBlock(state, -1)),
       "Alt-ArrowDown": run((state) => moveBlock(state, 1)),
-      "Mod-d": run(duplicateBlock),
+      // Ctrl+D belongs to the daily note; duplicating a block keeps a shifted
+      // variant so both remain reachable.
+      "Mod-Shift-d": run(duplicateBlock),
     };
   },
 });
@@ -156,7 +170,8 @@ export const PageLink = Node.create({
       dom.className = "page-link";
       const paint = () => {
         const title = pageTitle(pageId);
-        dom.textContent = title ?? (String(node.attrs.label) || "Untitled");
+        const icon = pageIconGlyph(pageIcon(pageId));
+        dom.textContent = `${icon ? `${icon} ` : ""}${title ?? (String(node.attrs.label) || "Untitled")}`;
         dom.toggleAttribute("data-missing", title === undefined);
         dom.title = title === undefined ? "This page no longer exists" : "Open page";
       };
@@ -168,6 +183,198 @@ export const PageLink = Node.create({
       });
       return { dom, destroy: stop };
     };
+  },
+});
+
+/**
+ * Math, rendered by KaTeX with its MathML output. MathML uses no inline
+ * styles, so the app's strict `style-src 'self'` policy stays as it is and no
+ * stylesheet has to be relaxed for equations.
+ */
+function renderMath(latex: string, display: boolean): HTMLElement {
+  const holder = document.createElement("span");
+  holder.className = "math-render";
+  try {
+    // KaTeX builds this string itself from `latex`; `trust: false` keeps
+    // commands such as \href out of the result.
+    holder.innerHTML = katex.renderToString(latex || "\\square", {
+      displayMode: display,
+      output: "mathml",
+      throwOnError: false,
+      strict: "ignore",
+      trust: false,
+    });
+  } catch {
+    holder.textContent = latex;
+  }
+  return holder;
+}
+
+/** A math node that shows the equation and becomes an input when clicked. */
+function mathNodeView(display: boolean) {
+  return ({ node, editor, getPos }: NodeViewRendererProps) => {
+    const dom = document.createElement(display ? "div" : "span");
+    dom.className = display ? "math math-block" : "math math-inline";
+    dom.contentEditable = "false";
+    dom.setAttribute("role", "button");
+    let latex = String(node.attrs.latex ?? "");
+
+    const paint = () => {
+      dom.replaceChildren(renderMath(latex, display));
+      dom.title = latex ? "Click to edit the equation" : "Click to write an equation";
+      dom.setAttribute("aria-label", latex ? `Equation: ${latex}` : "Equation");
+    };
+    const commit = (value: string) => {
+      latex = value;
+      const at = typeof getPos === "function" ? getPos() : undefined;
+      if (typeof at === "number") {
+        editor.view.dispatch(editor.state.tr.setNodeMarkup(at, undefined, { latex }));
+      }
+      paint();
+    };
+    const edit = () => {
+      const input = document.createElement(display ? "textarea" : "input");
+      input.className = "math-input";
+      input.value = latex;
+      input.spellcheck = false;
+      input.setAttribute("aria-label", "Equation");
+      if (display) (input as HTMLTextAreaElement).rows = 2;
+      let finished = false;
+      const done = (save: boolean) => {
+        if (finished) return;
+        finished = true;
+        input.blur();
+        if (save) commit(input.value.trim());
+        else paint();
+      };
+      input.addEventListener("keydown", (event: Event) => {
+        const key = (event as KeyboardEvent).key;
+        if (key === "Enter" && !(event as KeyboardEvent).shiftKey) {
+          event.preventDefault();
+          done(true);
+        } else if (key === "Escape") {
+          event.preventDefault();
+          done(false);
+        }
+      });
+      input.addEventListener("blur", () => {
+        // Leaving the field keeps what was typed, like any other edit.
+        if (dom.contains(input)) done(true);
+      });
+      dom.replaceChildren(input);
+      input.focus();
+      input.select();
+    };
+    dom.addEventListener("click", (event) => {
+      if (dom.querySelector(".math-input")) return;
+      event.preventDefault();
+      edit();
+    });
+    paint();
+
+    return {
+      dom,
+      // Swapping the equation for an input is our own change, not a document
+      // edit ProseMirror should redraw.
+      ignoreMutation: () => true,
+      // The editing field keeps its keys: Enter saves, Escape cancels.
+      stopEvent: (event: Event) =>
+        event.target instanceof HTMLElement && !!event.target.closest(".math-input"),
+      update: (updated: NodeViewRendererProps["node"]) => {
+        if (updated.type.name !== node.type.name) return false;
+        latex = String(updated.attrs.latex ?? "");
+        paint();
+        return true;
+      },
+    };
+  };
+}
+
+function mathAttributes() {
+  return {
+    latex: {
+      default: "",
+      parseHTML: (element: HTMLElement) => element.getAttribute("data-latex") ?? "",
+      renderHTML: (attributes: Record<string, unknown>) => ({ "data-latex": String(attributes.latex ?? "") }),
+    },
+  };
+}
+
+/** `$x$`, typed or inserted from the slash menu. */
+export const MathInline = Node.create({
+  name: "mathInline",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes: mathAttributes,
+  parseHTML: () => [{ tag: "span[data-math='inline']" }],
+  renderHTML: ({ node }) => [
+    "span",
+    { "data-math": "inline", "data-latex": String(node.attrs.latex ?? "") },
+    `$${String(node.attrs.latex ?? "")}$`,
+  ],
+  renderText: ({ node }) => `$${String(node.attrs.latex ?? "")}$`,
+  addInputRules() {
+    return [
+      nodeInputRule({
+        // The character before the opening dollar keeps ordinary text intact.
+        find: /(?<=[^$])\$([^$\n]+)\$$/,
+        type: this.type,
+        getAttributes: (match) => ({ latex: match[1] ?? "" }),
+      }),
+      nodeInputRule({
+        // The same at the very start of a line, where there is no character
+        // before the dollar.
+        find: /^\$([^$\n]+)\$$/,
+        type: this.type,
+        getAttributes: (match) => ({ latex: match[1] ?? "" }),
+      }),
+    ];
+  },
+  addNodeView() {
+    return mathNodeView(false);
+  },
+});
+
+/** `$$…$$`, a displayed equation on its own block. */
+export const MathBlock = Node.create({
+  name: "mathBlock",
+  group: "block",
+  atom: true,
+  selectable: true,
+  addAttributes: mathAttributes,
+  parseHTML: () => [{ tag: "div[data-math='block']" }],
+  renderHTML: ({ node }) => [
+    "div",
+    { "data-math": "block", "data-latex": String(node.attrs.latex ?? "") },
+    `$$${String(node.attrs.latex ?? "")}$$`,
+  ],
+  renderText: ({ node }) => `$$${String(node.attrs.latex ?? "")}$$`,
+  addInputRules() {
+    const type = this.type;
+    return [
+      new InputRule({
+        // A paragraph that is only `$$…$$` becomes a displayed equation.
+        find: /^\$\$([^$]+)\$\$$/,
+        handler: ({ state, range, match }) => {
+          const latex = match[1] ?? "";
+          const { tr } = state;
+          const $from = state.selection.$from;
+          // Replace the whole paragraph, so the block lands where it belongs.
+          if ($from.depth > 0) {
+            const start = $from.before($from.depth);
+            const end = $from.after($from.depth);
+            tr.replaceWith(start, end, type.create({ latex }));
+          } else {
+            tr.replaceWith(range.from, range.to, type.create({ latex }));
+          }
+        },
+      }),
+    ];
+  },
+  addNodeView() {
+    return mathNodeView(true);
   },
 });
 

@@ -15,6 +15,8 @@ pub enum ErrorCode {
     InvalidInput,
     NotFound,
     Unavailable,
+    /// No application is set to open the file; its folder was opened instead.
+    NoApp,
     RecoveryKeyInvalid,
     NoRecoveryKey,
     Corrupt,
@@ -53,13 +55,15 @@ impl From<CoreError> for IpcError {
             CoreError::PassphraseTooShort { .. } => ErrorCode::PassphraseTooShort,
             CoreError::VaultExists => ErrorCode::VaultExists,
             CoreError::VaultNotFound => ErrorCode::VaultNotFound,
-            CoreError::InvalidInput(_) => ErrorCode::InvalidInput,
+            CoreError::InvalidInput(_) | CoreError::InboxFull(_) | CoreError::ProjectFull(_) => {
+                ErrorCode::InvalidInput
+            }
             CoreError::PageNotFound(_)
             | CoreError::ProjectNotFound(_)
             | CoreError::BackupNotFound(_) => ErrorCode::NotFound,
             CoreError::RecoveryKeyInvalid => ErrorCode::RecoveryKeyInvalid,
             CoreError::NoRecoveryKey => ErrorCode::NoRecoveryKey,
-            CoreError::FolderUnavailable => ErrorCode::Unavailable,
+            CoreError::FolderUnavailable | CoreError::Embedding(_) => ErrorCode::Unavailable,
             CoreError::HeaderInvalid(_)
             | CoreError::UnsupportedVersion(_)
             | CoreError::DatabaseUnreadable => ErrorCode::Corrupt,

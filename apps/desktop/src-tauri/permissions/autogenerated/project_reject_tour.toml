@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-project-reject-tour"
+description = "Enables the project_reject_tour command without any pre-configured scope."
+commands.allow = ["project_reject_tour"]
+
+[[permission]]
+identifier = "deny-project-reject-tour"
+description = "Denies the project_reject_tour command without any pre-configured scope."
+commands.deny = ["project_reject_tour"]

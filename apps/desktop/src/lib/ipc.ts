@@ -8,9 +8,38 @@ import {
   type ErrorCode,
   type IpcError,
   type PageDto_Serialize,
+  type AppDto_Serialize,
+  type ProjectSummaryDto_Serialize,
+  type GitInfoDto_Serialize,
+  type ProjectFileDto_Serialize,
+  type TextPreviewDto,
+  type InboxNoteDto_Serialize,
   type VaultStatus,
+  type ScopeInput,
+  type ExportSummaryDto,
+  type ImportSummaryDto,
+  type CollectionDto_Serialize,
+  type FieldDto_Serialize,
+  type EntryDto,
+  type CollectionViewDto,
+  type RelationDto,
+  type CsvPreviewDto,
+  type CsvImportSummaryDto,
+  type FieldOptionsDto_Serialize,
+  type SemanticHitDto_Serialize,
+  type SemanticStatusDto,
+  type ProjectNoteDto_Serialize,
+  type TourStepDto_Serialize,
+  type TourDto_Serialize,
+  type PendingTourDto_Serialize,
+  type ProjectContentDto_Serialize,
+  type ActivityDto,
+  type AppSummaryDto,
 } from "./bindings";
+import { listen } from "@tauri-apps/api/event";
 import { base64ToBytes, bytesToBase64 } from "./base64";
+
+export type { ScopeInput };
 
 export type { ErrorCode, VaultStatus };
 
@@ -26,12 +55,229 @@ export interface Page {
   deletedAt: number | null;
   /** The page this one sits inside, if any. */
   parentId: string | null;
+  /** Whether this page itself carries the Private mark. */
+  private: boolean;
+  /** An emoji, or `icon:<name>` for one of the app's icons. */
+  icon: string | null;
+  /** Fractional index among the page's siblings. */
+  position: string;
+  /** Set when the page is an entry of a collection. */
+  collectionId: string | null;
+}
+
+/** One `#tag` and how many pages carry it. */
+export interface TagSummary {
+  tag: string;
+  pages: number;
+}
+
+/** A built-in template or one saved in this vault. */
+export interface TemplateSummary {
+  id: string;
+  name: string;
+  builtin: boolean;
+  /** How many pages one copy makes. */
+  pages: number;
+}
+
+/** The types a collection field can hold. */
+export type FieldType =
+  | "text"
+  | "number"
+  | "date"
+  | "checkbox"
+  | "select"
+  | "multi_select"
+  | "link"
+  | "url";
+
+export interface Choice {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface FieldOptions {
+  choices: Choice[];
+  include_time: boolean;
+}
+
+export interface Collection {
+  id: string;
+  name: string;
+  icon: string | null;
+  description: string | null;
+  builtIn: string | null;
+  private: boolean;
+  createdAt: number;
+  updatedAt: number;
+  fieldCount: number;
+  entryCount: number;
+}
+
+export interface CollectionField {
+  id: string;
+  collectionId: string;
+  name: string;
+  type: FieldType;
+  position: number;
+  options: FieldOptions;
+  linkCollectionId: string | null;
+}
+
+export interface Relation {
+  fieldId: string;
+  fieldName: string;
+  collectionId: string;
+  entryId: string;
+  title: string;
+}
+
+export interface CollectionEntry {
+  id: string;
+  collectionId: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  /** Typed values keyed by field id. */
+  values: Record<string, unknown>;
+  linkedFrom: Relation[];
+}
+
+/** A filter condition, in the same JSON shape the door documents. */
+export interface FilterCondition {
+  field_id?: string | null;
+  op: string;
+  value?: unknown;
+}
+
+export interface Filter {
+  match: "and" | "or";
+  conditions: FilterCondition[];
+}
+
+export interface SortKey {
+  field_id?: string | null;
+  direction: "asc" | "desc";
+}
+
+export interface ViewOptions {
+  filter?: Filter | null;
+  sort: SortKey[];
+  kind: "table" | "board";
+  group_field_id?: string | null;
+}
+
+export interface CollectionView {
+  id: string;
+  collectionId: string;
+  name: string;
+  position: number;
+  options: ViewOptions;
+}
+
+export interface CsvPreview {
+  token: string;
+  fileName: string;
+  delimiter: string;
+  hasHeader: boolean;
+  headers: string[];
+  rows: string[][];
+  totalRows: number;
+  errors: string[];
+  suggestedName: string;
+}
+
+/** One CSV column's destination. `new` creates a field with a guessed type. */
+export interface CsvColumnMapping {
+  column: number;
+  target: "skip" | "title" | "existing" | "new";
+  field_id?: string;
+  name?: string;
+  field_type?: string;
+}
+
+export interface CsvImportSummary {
+  collectionId: string;
+  collectionName: string;
+  entriesCreated: number;
+  fieldsCreated: number;
+  skippedCells: number;
+}
+
+/** A paired app, as the Connected apps screen shows it. */
+export interface ConnectedApp {
+  id: string;
+  name: string;
+  /** The first characters of the token, so two apps can be told apart. */
+  tokenHint: string;
+  scopes: { sections: string[]; tags: string[]; subtrees: string[]; collections: string[] };
+  cloudAllowed: boolean;
+  createdAt: number;
+  lastUsedAt: number | null;
+  revoked: boolean;
+}
+
+/** A newly paired app: the token comes back once and cannot be shown again. */
+export interface PairedApp {
+  app: ConnectedApp;
+  token: string;
+  mcpCommand: string;
+}
+
+/** One recorded request. Never holds page content. */
+export interface AccessLogEntry {
+  id: string;
+  appName: string;
+  at: number;
+  kind: string;
+  name: string;
+  itemCount: number;
+  resultCode: string;
+}
+
+/** Whether the door is listening, and where. */
+export interface DoorStatus {
+  listening: boolean;
+  socketPath: string | null;
+  httpPort: number | null;
 }
 
 export interface SearchHit {
   page: Page;
   /** Text around the match, split into plain and matched pieces. */
   snippet: { text: string; match: boolean }[];
+}
+
+/** A page found by meaning, with its closest chunk and similarity. */
+export interface SemanticHit {
+  page: Page;
+  snippet: string;
+  /** Cosine similarity, best first. */
+  score: number;
+}
+
+/** The local model and how much of the vault is embedded. */
+export interface SemanticStatus {
+  model: string;
+  /** Size of the download, shown before it is fetched. */
+  modelBytes: number;
+  downloaded: boolean;
+  ready: boolean;
+  /** Bytes the model has on disk right now; rises while it downloads. */
+  diskBytes: number;
+  totalPages: number;
+  indexedPages: number;
+  pendingPages: number;
+  chunks: number;
+  /** Bytes the vectors take inside the encrypted vault. */
+  vectorBytes: number;
+}
+
+export interface SemanticBatch {
+  /** Pages embedded by this call; zero means the index is up to date. */
+  indexed: number;
+  status: SemanticStatus;
 }
 
 export interface PageGraph {
@@ -48,6 +294,104 @@ export interface Project {
   available: boolean;
 }
 
+/** A plain project note, written by the owner or an agent. */
+export interface ProjectNote {
+  id: string;
+  projectId: string;
+  title: string;
+  markdown: string;
+  /** The app that wrote it, when an agent did. */
+  originApp: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** A tag on a project node: project, folder, file, note or tour. */
+export interface ProjectTag {
+  target: string;
+  tag: string;
+  originApp: string | null;
+  createdAt: number;
+}
+
+/** A hand-made link between two project nodes. */
+export interface ProjectLink {
+  id: string;
+  source: string;
+  target: string;
+  originApp: string | null;
+  createdAt: number;
+}
+
+export interface ProjectTourStep {
+  position: number;
+  path: string;
+  note: string;
+  originApp: string | null;
+  createdAt: number;
+}
+
+/** A guided tour stored as data. */
+export interface ProjectTour {
+  id: string;
+  projectId: string;
+  title: string;
+  originApp: string | null;
+  createdAt: number;
+  updatedAt: number;
+  steps: ProjectTourStep[];
+}
+
+/** A tour an agent drafted, waiting for review. */
+export interface PendingTour {
+  id: string;
+  projectId: string;
+  projectName: string;
+  title: string;
+  originApp: string;
+  createdAt: number;
+  steps: ProjectTourStep[];
+}
+
+/** What an app added or changed in a project. */
+export interface ProjectActivity {
+  id: string;
+  projectId: string;
+  appId: string;
+  appName: string;
+  kind: string;
+  /** The graph node the app touched. */
+  target: string;
+  /** A short readable label: a note title, "#rust", a path. */
+  label: string;
+  at: number;
+}
+
+export interface ProjectAppSummary {
+  appName: string;
+  notes: number;
+  tags: number;
+  links: number;
+  tourSteps: number;
+}
+
+/** Everything the Projects screens show about one project's plain data. */
+export interface ProjectContent {
+  notes: ProjectNote[];
+  tags: ProjectTag[];
+  links: ProjectLink[];
+  tours: ProjectTour[];
+  pendingTours: PendingTour[];
+  activity: ProjectActivity[];
+  apps: ProjectAppSummary[];
+}
+
+/** One graph of every project, joined by shared tags and Life mentions. */
+export interface CrossGraph {
+  nodes: { id: string; label: string; kind: string; open: boolean; faded: boolean; agent: boolean }[];
+  edges: { source: string; target: string; kind: string }[];
+}
+
 export interface Backup {
   /** Identifies the backup when restoring it. */
   name: string;
@@ -62,10 +406,54 @@ export interface FileEntry {
   isDir: boolean;
 }
 
+export interface ExportSummary {
+  pages: number;
+  pictures: number;
+  collections: number;
+  skipped: number;
+}
+
+export interface ImportSummary {
+  rootPageId: string;
+  pages: number;
+  linksResolved: number;
+  linksUnresolved: number;
+  pictures: number;
+  skipped: number;
+}
+
 export interface PageState {
   page: Page;
   /** Full Yjs state as a v1 update. */
   state: Uint8Array;
+}
+
+export interface InboxStatus {
+  /** The pinned Inbox page, created on first use. */
+  pageId: string;
+  /** Notes plus suggested edits waiting for review. */
+  count: number;
+}
+
+export interface InboxNote {
+  page: Page;
+  /** The app that wrote the note, e.g. "Claude Code". */
+  originApp: string;
+}
+
+export interface InboxSuggestion {
+  id: string;
+  targetPageId: string;
+  targetTitle: string;
+  /** The app that proposed the edit. */
+  originApp: string;
+  /** The Markdown the page would become. */
+  proposal: string;
+  /** The page's Markdown right now. */
+  base: string;
+  createdAt: number;
+  /** True when the target changed since the suggestion was made. */
+  pageChanged: boolean;
 }
 
 export class IpcCallError extends Error {
@@ -105,6 +493,135 @@ function toPage(dto: PageDto_Serialize): Page {
     projectId: dto.project_id,
     deletedAt: dto.deleted_at,
     parentId: dto.parent_id,
+    private: dto.private,
+    icon: dto.icon ?? null,
+    position: dto.position,
+    collectionId: dto.collection_id,
+  };
+}
+
+function toApp(dto: AppDto_Serialize): ConnectedApp {
+  return {
+    id: dto.id,
+    name: dto.name,
+    tokenHint: dto.token_hint,
+    scopes: dto.scopes,
+    cloudAllowed: dto.cloud_allowed,
+    createdAt: dto.created_at ?? 0,
+    lastUsedAt: dto.last_used_at ?? null,
+    revoked: dto.revoked,
+  };
+}
+
+function toLogEntry(dto: {
+  id: string;
+  app_name: string;
+  at: number | null;
+  kind: string;
+  name: string;
+  item_count: number | null;
+  result_code: string;
+}): AccessLogEntry {
+  return {
+    id: dto.id,
+    appName: dto.app_name,
+    at: dto.at ?? 0,
+    kind: dto.kind,
+    name: dto.name,
+    itemCount: dto.item_count ?? 0,
+    resultCode: dto.result_code,
+  };
+}
+
+function toProjectNote(dto: ProjectNoteDto_Serialize): ProjectNote {
+  return {
+    id: dto.id,
+    projectId: dto.project_id,
+    title: dto.title,
+    markdown: dto.markdown,
+    originApp: dto.origin_app,
+    createdAt: dto.created_at ?? 0,
+    updatedAt: dto.updated_at ?? 0,
+  };
+}
+
+function toTourStep(dto: TourStepDto_Serialize): ProjectTourStep {
+  return {
+    position: dto.position ?? 0,
+    path: dto.path,
+    note: dto.note,
+    originApp: dto.origin_app,
+    createdAt: dto.created_at ?? 0,
+  };
+}
+
+function toTour(dto: TourDto_Serialize): ProjectTour {
+  return {
+    id: dto.id,
+    projectId: dto.project_id,
+    title: dto.title,
+    originApp: dto.origin_app,
+    createdAt: dto.created_at ?? 0,
+    updatedAt: dto.updated_at ?? 0,
+    steps: dto.steps.map(toTourStep),
+  };
+}
+
+function toPendingTour(dto: PendingTourDto_Serialize): PendingTour {
+  return {
+    id: dto.id,
+    projectId: dto.project_id,
+    projectName: dto.project_name,
+    title: dto.title,
+    originApp: dto.origin_app,
+    createdAt: dto.created_at ?? 0,
+    steps: dto.steps.map(toTourStep),
+  };
+}
+
+function toActivity(dto: ActivityDto): ProjectActivity {
+  return {
+    id: dto.id,
+    projectId: dto.project_id,
+    appId: dto.app_id,
+    appName: dto.app_name,
+    kind: dto.kind,
+    target: dto.target,
+    label: dto.label,
+    at: dto.at ?? 0,
+  };
+}
+
+function toAppSummary(dto: AppSummaryDto): ProjectAppSummary {
+  return {
+    appName: dto.app_name,
+    notes: dto.notes ?? 0,
+    tags: dto.tags ?? 0,
+    links: dto.links ?? 0,
+    tourSteps: dto.tour_steps ?? 0,
+  };
+}
+
+function toProjectContent(dto: ProjectContentDto_Serialize): ProjectContent {
+  return {
+    notes: dto.notes.map(toProjectNote),
+    tags: dto.tags.map((tag) => ({
+      target: tag.target,
+      tag: tag.tag,
+      originApp: tag.origin_app,
+      createdAt: tag.created_at ?? 0,
+    })),
+    links: dto.links.map((link) => ({
+      id: link.id,
+      source: link.source,
+      target: link.target,
+      originApp: link.origin_app,
+      createdAt: link.created_at ?? 0,
+    })),
+    tours: dto.tours.map(toTour),
+    pendingTours: dto.pending_tours.map(toPendingTour),
+    activity: dto.activity.map(toActivity),
+    apps: dto.apps.map(toAppSummary),
   };
 }
 
@@ -129,7 +646,182 @@ function toSnippet(raw: string): SearchHit["snippet"] {
   return pieces;
 }
 
+function toExportSummary(dto: ExportSummaryDto): ExportSummary {
+  return {
+    pages: dto.pages,
+    pictures: dto.pictures,
+    collections: dto.collections,
+    skipped: dto.skipped,
+  };
+}
+
+function toCollection(dto: CollectionDto_Serialize): Collection {
+  return {
+    id: dto.id,
+    name: dto.name,
+    icon: dto.icon,
+    description: dto.description,
+    builtIn: dto.built_in,
+    private: dto.private,
+    createdAt: dto.created_at ?? 0,
+    updatedAt: dto.updated_at ?? 0,
+    fieldCount: dto.field_count ?? 0,
+    entryCount: dto.entry_count ?? 0,
+  };
+}
+
+function toField(dto: FieldDto_Serialize): CollectionField {
+  return {
+    id: dto.id,
+    collectionId: dto.collection_id,
+    name: dto.name,
+    type: dto.type as FieldType,
+    position: dto.position ?? 0,
+    options: {
+      choices: dto.options.choices.map((choice) => ({
+        id: choice.id,
+        name: choice.name,
+        color: choice.color,
+      })),
+      include_time: dto.options.include_time,
+    },
+    linkCollectionId: dto.link_collection_id,
+  };
+}
+
+function toRelation(dto: RelationDto): Relation {
+  return {
+    fieldId: dto.field_id,
+    fieldName: dto.field_name,
+    collectionId: dto.collection_id,
+    entryId: dto.entry_id,
+    title: dto.title,
+  };
+}
+
+function toEntry(dto: EntryDto): CollectionEntry {
+  const values: Record<string, unknown> = (() => {
+    try {
+      return JSON.parse(dto.values_json) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  })();
+  return {
+    id: dto.id,
+    collectionId: dto.collection_id,
+    title: dto.title,
+    createdAt: dto.created_at ?? 0,
+    updatedAt: dto.updated_at ?? 0,
+    values,
+    linkedFrom: dto.linked_from.map(toRelation),
+  };
+}
+
+function toView(dto: CollectionViewDto): CollectionView {
+  let options: ViewOptions = { sort: [], kind: "table", group_field_id: null };
+  try {
+    options = JSON.parse(dto.options_json) as ViewOptions;
+  } catch {
+    // A malformed saved view falls back to a plain table.
+  }
+  return {
+    id: dto.id,
+    collectionId: dto.collection_id,
+    name: dto.name,
+    position: dto.position ?? 0,
+    options: {
+      filter: options.filter ?? null,
+      sort: options.sort ?? [],
+      kind: options.kind ?? "table",
+      group_field_id: options.group_field_id ?? null,
+    },
+  };
+}
+
+function toFieldOptions(options: FieldOptions): FieldOptionsDto_Serialize {
+  return {
+    choices: options.choices.map((choice) => ({
+      id: choice.id,
+      name: choice.name,
+      color: choice.color,
+    })),
+    include_time: options.include_time,
+  };
+}
+
+function toCsvPreview(dto: CsvPreviewDto): CsvPreview {
+  return {
+    token: dto.token,
+    fileName: dto.file_name,
+    delimiter: dto.delimiter,
+    hasHeader: dto.has_header,
+    headers: dto.headers,
+    rows: dto.rows,
+    totalRows: dto.total_rows ?? 0,
+    errors: dto.errors,
+    suggestedName: dto.suggested_name,
+  };
+}
+
+function toCsvImportSummary(dto: CsvImportSummaryDto): CsvImportSummary {
+  return {
+    collectionId: dto.collection_id,
+    collectionName: dto.collection_name,
+    entriesCreated: dto.entries_created ?? 0,
+    fieldsCreated: dto.fields_created ?? 0,
+    skippedCells: dto.skipped_cells ?? 0,
+  };
+}
+
+function toSemanticStatus(dto: SemanticStatusDto): SemanticStatus {
+  return {
+    model: dto.model,
+    modelBytes: dto.model_bytes ?? 0,
+    downloaded: dto.downloaded,
+    ready: dto.ready,
+    diskBytes: dto.disk_bytes ?? 0,
+    totalPages: dto.total_pages ?? 0,
+    indexedPages: dto.indexed_pages ?? 0,
+    pendingPages: dto.pending_pages ?? 0,
+    chunks: dto.chunks ?? 0,
+    vectorBytes: dto.vector_bytes ?? 0,
+  };
+}
+
+function toSemanticHit(dto: SemanticHitDto_Serialize): SemanticHit {
+  return { page: toPage(dto.page), snippet: dto.snippet, score: dto.score ?? 0 };
+}
+
+function toImportSummary(dto: ImportSummaryDto): ImportSummary {
+  return {
+    rootPageId: dto.root_page_id,
+    pages: dto.pages,
+    linksResolved: dto.links_resolved,
+    linksUnresolved: dto.links_unresolved,
+    pictures: dto.pictures,
+    skipped: dto.skipped,
+  };
+}
+
 const done = (): undefined => undefined;
+
+/**
+ * Run `listener` whenever the door writes to a project, so an open Projects
+ * screen redraws without a reload. Returns an unsubscribe function.
+ */
+export function onProjectsChanged(listener: () => void): () => void {
+  let stop: (() => void) | null = null;
+  let cancelled = false;
+  void listen("horus-projects-changed", () => listener()).then((unlisten) => {
+    if (cancelled) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
+}
 
 export const ipc = {
   vaultStatus: (): Promise<VaultStatus> => call(commands.vaultStatus()),
@@ -159,11 +851,61 @@ export const ipc = {
   /** Puts a page inside another one, or at the top level with null. */
   pageMove: (pageId: string, parentId: string | null): Promise<void> =>
     call(commands.pageMove(pageId, parentId)).then(done),
+  /** Places a page before `beforeId` (or last) inside `parentId`. */
+  pageMoveOrdered: (
+    pageId: string,
+    parentId: string | null,
+    beforeId: string | null,
+  ): Promise<void> =>
+    call(commands.pageMoveOrdered(pageId, parentId, beforeId)).then(done),
+  /** Sets a page's emoji or `icon:<name>`, or clears it with null. */
+  pageSetIcon: (pageId: string, icon: string | null): Promise<void> =>
+    call(commands.pageSetIcon(pageId, icon)).then(done),
+  /** Today's Journal entry, created the first time. `date` is `YYYY-MM-DD`. */
+  dailyNote: async (date: string): Promise<Page> =>
+    toPage(await call(commands.dailyNote(date))),
+  /** A note into the Inbox with the origin "Quick capture". */
+  quickCapture: async (text: string): Promise<Page> =>
+    toPage(await call(commands.quickCapture(text))),
+  /** Every tag in the vault, with its page count. */
+  tagList: (): Promise<TagSummary[]> => call(commands.tagList()),
+  /** The pages that carry one tag. */
+  tagPages: async (tag: string): Promise<Page[]> =>
+    (await call(commands.tagPages(tag))).map(toPage),
+  templateList: (): Promise<TemplateSummary[]> => call(commands.templateList()),
+  templateSave: (pageId: string, name: string): Promise<TemplateSummary> =>
+    call(commands.templateSave(pageId, name)),
+  templateCreate: async (
+    templateId: string,
+    parentId: string | null = null,
+  ): Promise<Page> => toPage(await call(commands.templateCreate(templateId, parentId))),
+  templateDelete: (templateId: string): Promise<void> =>
+    call(commands.templateDelete(templateId)).then(done),
   search: async (query: string): Promise<SearchHit[]> =>
     (await call(commands.search(query))).map((hit) => ({
       page: toPage(hit.page),
       snippet: toSnippet(hit.snippet),
     })),
+  /** The local model and index status; safe before the model is downloaded. */
+  semanticStatus: async (): Promise<SemanticStatus> =>
+    toSemanticStatus(await call(commands.semanticStatus())),
+  /** Loads a model that is already on disk. Never downloads. */
+  semanticPrepare: async (): Promise<SemanticStatus> =>
+    toSemanticStatus(await call(commands.semanticPrepare())),
+  /** Downloads and loads the model. Only from an explicit click. */
+  semanticDownloadModel: async (): Promise<SemanticStatus> =>
+    toSemanticStatus(await call(commands.semanticDownloadModel())),
+  /** Embeds the next batch of stale pages; repeat while `pendingPages` > 0. */
+  semanticRefreshBatch: async (): Promise<SemanticBatch> => {
+    const batch = await call(commands.semanticRefreshBatch());
+    return { indexed: batch.indexed ?? 0, status: toSemanticStatus(batch.status) };
+  },
+  /** Pages closest in meaning. Empty while the model is not set up. */
+  semanticSearch: async (query: string, limit = 10): Promise<SemanticHit[]> =>
+    (await call(commands.semanticSearch(query, limit))).map(toSemanticHit),
+  /** Forgets the vectors; the next refresh rebuilds them. */
+  semanticRebuild: async (): Promise<SemanticStatus> =>
+    toSemanticStatus(await call(commands.semanticRebuild())),
   pageBacklinks: async (pageId: string): Promise<Page[]> =>
     (await call(commands.pageBacklinks(pageId))).map(toPage),
   pageGraph: async (): Promise<PageGraph> => {
@@ -175,8 +917,9 @@ export const ipc = {
   },
   /** Opens a web or mail link in the system browser. */
   openExternal: (url: string): Promise<void> => call(commands.openExternal(url)).then(done),
-  projectOpen: (projectId: string, relPath: string): Promise<void> =>
-    call(commands.projectOpen(projectId, relPath)).then(done),
+  /** Resolves to "opened_folder" when no program could open the file itself. */
+  projectOpen: (projectId: string, relPath: string): Promise<"opened" | "opened_folder"> =>
+    call(commands.projectOpen(projectId, relPath)),
   projectRename: (projectId: string, name: string): Promise<void> =>
     call(commands.projectRename(projectId, name)).then(done),
   /** Opens the system folder dialog. Resolves to false if it was cancelled. */
@@ -184,10 +927,182 @@ export const ipc = {
   /** Opens the system save dialog. Resolves to false if it was cancelled. */
   exportMarkdown: (suggestedName: string, markdown: string): Promise<boolean> =>
     call(commands.exportMarkdown(suggestedName, markdown)),
+  /**
+   * Writes a page tree (with `pageId`) or every page (with null) as a folder
+   * of Markdown files. Resolves to null if the folder dialog was cancelled.
+   */
+  exportPagesMarkdown: async (
+    pageId: string | null,
+    folderName: string,
+  ): Promise<ExportSummary | null> => {
+    const summary = await call(commands.exportPagesMarkdown(pageId, folderName));
+    return summary && toExportSummary(summary);
+  },
+  /** Imports a folder of Markdown. Resolves to null if the dialog was cancelled. */
+  importMarkdownFolder: async (): Promise<ImportSummary | null> => {
+    const summary = await call(commands.importMarkdownFolder());
+    return summary && toImportSummary(summary);
+  },
+  collectionList: async (): Promise<Collection[]> =>
+    (await call(commands.collectionList())).map(toCollection),
+  collectionCreate: async (
+    name: string,
+    icon: string | null,
+    description: string | null,
+    isPrivate: boolean,
+  ): Promise<Collection> =>
+    toCollection(await call(commands.collectionCreate(name, icon, description, isPrivate))),
+  collectionUpdate: async (
+    collectionId: string,
+    name: string,
+    icon: string | null,
+    description: string | null,
+    isPrivate: boolean,
+  ): Promise<Collection> =>
+    toCollection(
+      await call(commands.collectionUpdate(collectionId, name, icon, description, isPrivate)),
+    ),
+  collectionDelete: (collectionId: string, confirmed: boolean): Promise<void> =>
+    call(commands.collectionDelete(collectionId, confirmed)).then(done),
+  collectionFieldList: async (collectionId: string): Promise<CollectionField[]> =>
+    (await call(commands.collectionFieldList(collectionId))).map(toField),
+  collectionFieldCreate: async (
+    collectionId: string,
+    name: string,
+    fieldType: FieldType,
+    options: FieldOptions,
+    linkCollectionId: string | null,
+  ): Promise<CollectionField> =>
+    toField(
+      await call(
+        commands.collectionFieldCreate(
+          collectionId,
+          name,
+          fieldType,
+          toFieldOptions(options),
+          linkCollectionId,
+        ),
+      ),
+    ),
+  collectionFieldUpdate: async (
+    fieldId: string,
+    name: string,
+    options: FieldOptions,
+    linkCollectionId: string | null,
+  ): Promise<CollectionField> =>
+    toField(
+      await call(
+        commands.collectionFieldUpdate(fieldId, name, toFieldOptions(options), linkCollectionId),
+      ),
+    ),
+  collectionFieldReorder: (collectionId: string, fieldIds: string[]): Promise<void> =>
+    call(commands.collectionFieldReorder(collectionId, fieldIds)).then(done),
+  collectionFieldDelete: (fieldId: string): Promise<void> =>
+    call(commands.collectionFieldDelete(fieldId)).then(done),
+  collectionEntryCreate: async (collectionId: string, title: string): Promise<CollectionEntry> =>
+    toEntry(await call(commands.collectionEntryCreate(collectionId, title))),
+  collectionEntryList: async (
+    collectionId: string,
+    viewId: string | null,
+    filter: Filter | null,
+    sort: SortKey[],
+  ): Promise<CollectionEntry[]> =>
+    (
+      await call(
+        commands.collectionEntryList(
+          collectionId,
+          viewId,
+          filter ? JSON.stringify(filter) : null,
+          sort.length > 0 ? JSON.stringify(sort) : null,
+        ),
+      )
+    ).map(toEntry),
+  collectionEntryGet: async (entryId: string): Promise<CollectionEntry> =>
+    toEntry(await call(commands.collectionEntryGet(entryId))),
+  collectionEntrySetValue: (entryId: string, fieldId: string, value: unknown): Promise<void> =>
+    call(commands.collectionEntrySetValue(entryId, fieldId, JSON.stringify(value))).then(done),
+  collectionEntrySetValues: (
+    entryId: string,
+    values: Record<string, unknown>,
+  ): Promise<void> =>
+    call(commands.collectionEntrySetValues(entryId, JSON.stringify(values))).then(done),
+  collectionEntryDelete: (entryId: string): Promise<void> =>
+    call(commands.collectionEntryDelete(entryId)).then(done),
+  collectionRelations: async (entryId: string): Promise<Relation[]> =>
+    (await call(commands.collectionRelations(entryId))).map(toRelation),
+  collectionViewList: async (collectionId: string): Promise<CollectionView[]> =>
+    (await call(commands.collectionViewList(collectionId))).map(toView),
+  collectionViewCreate: async (
+    collectionId: string,
+    name: string,
+    options: ViewOptions,
+  ): Promise<CollectionView> =>
+    toView(
+      await call(commands.collectionViewCreate(collectionId, name, JSON.stringify(options))),
+    ),
+  collectionViewUpdate: async (
+    viewId: string,
+    name: string,
+    options: ViewOptions,
+  ): Promise<CollectionView> =>
+    toView(await call(commands.collectionViewUpdate(viewId, name, JSON.stringify(options)))),
+  collectionViewDelete: (viewId: string): Promise<void> =>
+    call(commands.collectionViewDelete(viewId)).then(done),
+  collectionCsvPick: async (): Promise<CsvPreview | null> => {
+    const preview = await call(commands.collectionCsvPick());
+    return preview && toCsvPreview(preview);
+  },
+  collectionCsvImport: async (
+    token: string,
+    collectionId: string | null,
+    mapping: CsvColumnMapping[],
+  ): Promise<CsvImportSummary> =>
+    toCsvImportSummary(
+      await call(
+        commands.collectionCsvImport(token, collectionId, JSON.stringify(mapping)),
+      ),
+    ),
   pageRename: (pageId: string, title: string): Promise<void> =>
     call(commands.pageRename(pageId, title)).then(done),
   pageSetPinned: (pageId: string, pinned: boolean): Promise<void> =>
     call(commands.pageSetPinned(pageId, pinned)).then(done),
+  /** Mark a page, or clear the mark, as Private. */
+  pageSetPrivate: (pageId: string, isPrivate: boolean): Promise<void> =>
+    call(commands.pageSetPrivate(pageId, isPrivate)).then(done),
+  /** The apps paired with this vault, revoked ones included. */
+  doorPairedApps: async (): Promise<ConnectedApp[]> =>
+    (await call(commands.doorPairedApps())).map(toApp),
+  /** Pair a new app. The token is shown once and kept nowhere. */
+  doorPairApp: async (
+    name: string,
+    scopes: ScopeInput,
+    cloudAllowed: boolean,
+  ): Promise<PairedApp> => {
+    const paired = await call(commands.doorPairApp(name, scopes, cloudAllowed));
+    return { app: toApp(paired.app), token: paired.token, mcpCommand: paired.mcp_command };
+  },
+  doorUpdateApp: async (
+    appId: string,
+    name: string,
+    scopes: ScopeInput,
+    cloudAllowed: boolean,
+  ): Promise<ConnectedApp> =>
+    toApp(await call(commands.doorUpdateApp(appId, name, scopes, cloudAllowed))),
+  doorRevokeApp: (appId: string): Promise<void> =>
+    call(commands.doorRevokeApp(appId)).then(done),
+  doorAppLog: async (appId: string): Promise<AccessLogEntry[]> =>
+    (await call(commands.doorAppLog(appId))).map(toLogEntry),
+  /** The same app's Projects requests, from the plain store. */
+  doorProjectsLog: async (appId: string): Promise<AccessLogEntry[]> =>
+    (await call(commands.doorProjectsLog(appId))).map(toLogEntry),
+  doorStatus: async (): Promise<DoorStatus> => {
+    const status = await call(commands.doorStatus());
+    return {
+      listening: status.listening,
+      socketPath: status.socket_path,
+      httpPort: status.http_port,
+    };
+  },
   pageTrash: (pageId: string): Promise<void> => call(commands.pageTrash(pageId)).then(done),
   pageRestore: (pageId: string): Promise<void> => call(commands.pageRestore(pageId)).then(done),
   pagePurge: (pageId: string): Promise<void> => call(commands.pagePurge(pageId)).then(done),
@@ -197,12 +1112,47 @@ export const ipc = {
   projectAdd: (): Promise<Project | null> => call(commands.projectAdd()),
   projectRemove: (projectId: string): Promise<void> =>
     call(commands.projectRemove(projectId)).then(done),
+  /** The plain project data: notes, tags, links, tours and agent activity. */
+  projectContent: async (projectId: string): Promise<ProjectContent> =>
+    toProjectContent(await call(commands.projectContent(projectId))),
+  /** Write a plain Markdown note into a project as its owner. */
+  projectNoteAdd: async (
+    projectId: string,
+    markdown: string,
+    about: string | null = null,
+  ): Promise<ProjectNote> =>
+    toProjectNote(await call(commands.projectNoteAdd(projectId, markdown, about))),
+  /** Draft tours waiting for review, for one project or every project. */
+  projectPendingTours: async (projectId: string | null = null): Promise<PendingTour[]> =>
+    (await call(commands.projectPendingTours(projectId))).map(toPendingTour),
+  /** Turn a draft into a real tour. */
+  projectAcceptTour: async (id: string): Promise<ProjectTour> =>
+    toTour(await call(commands.projectAcceptTour(id))),
+  projectRejectTour: (id: string): Promise<void> =>
+    call(commands.projectRejectTour(id)).then(done),
+  /** One graph of every project, joined by shared tags and Life mentions. */
+  projectCrossGraph: (): Promise<CrossGraph> => call(commands.projectCrossGraph()),
   projectEntries: async (projectId: string, relDir: string): Promise<FileEntry[]> =>
     (await call(commands.projectEntries(projectId, relDir))).map((entry) => ({
       name: entry.name,
       relPath: entry.rel_path,
       isDir: entry.is_dir,
     })),
+  /** One walk of the project folder; snake_case fields, mapped by `projectInfo`. */
+  projectSummary: (projectId: string): Promise<ProjectSummaryDto_Serialize> =>
+    call(commands.projectSummary(projectId)),
+  /** Read-only git facts; null when the folder is not a repository. */
+  projectGit: (projectId: string): Promise<GitInfoDto_Serialize | null> =>
+    call(commands.projectGit(projectId)),
+  /** Every file of the project, from the same walk as the summary. */
+  projectFiles: (projectId: string): Promise<ProjectFileDto_Serialize[]> =>
+    call(commands.projectFiles(projectId)),
+  /** A text file of the project for the preview pane, at most 256 KB. */
+  projectReadText: (projectId: string, relPath: string): Promise<TextPreviewDto> =>
+    call(commands.projectReadText(projectId, relPath)),
+  /** A picture of the project as a `data:` URL. */
+  projectReadImage: (projectId: string, relPath: string): Promise<string> =>
+    call(commands.projectReadImage(projectId, relPath)),
   pageLoad: async (pageId: string): Promise<PageState> => {
     const loaded = await call(commands.pageLoad(pageId));
     return { page: toPage(loaded.page), state: base64ToBytes(loaded.state) };
@@ -213,4 +1163,49 @@ export const ipc = {
     call(commands.appCloseReady(saved)).then(() => undefined),
   pageAppendUpdate: (pageId: string, update: Uint8Array): Promise<void> =>
     call(commands.pageAppendUpdate(pageId, bytesToBase64(update))).then(() => undefined),
+  /** The Inbox page, created on first use, and its waiting count. */
+  inboxStatus: async (): Promise<InboxStatus> => {
+    const status = await call(commands.inboxStatus());
+    return { pageId: status.page_id, count: status.count ?? 0 };
+  },
+  /** Notes waiting in the Inbox, oldest first. */
+  inboxList: async (): Promise<InboxNote[]> =>
+    (await call(commands.inboxList())).map((note: InboxNoteDto_Serialize) => ({
+      page: toPage(note.page),
+      originApp: note.origin_app,
+    })),
+  /** File a note under a page, or at the top level with null. */
+  inboxKeep: (pageId: string, parentId: string | null): Promise<void> =>
+    call(commands.inboxKeep(pageId, parentId)).then(done),
+  /** Send a waiting note to the trash. */
+  inboxDiscard: (pageId: string): Promise<void> =>
+    call(commands.inboxDiscard(pageId)).then(done),
+  /** Pages written by an app, keyed by page id, for the "from <app>" badge. */
+  inboxOrigins: async (): Promise<Record<string, string>> => {
+    const origins = await call(commands.inboxOrigins());
+    return Object.fromEntries(origins.map((origin) => [origin.page_id, origin.app]));
+  },
+  /** Suggested edits waiting for review, with the page's current Markdown. */
+  inboxSuggestions: async (): Promise<InboxSuggestion[]> =>
+    (await call(commands.inboxSuggestions())).map((suggestion) => ({
+      id: suggestion.id,
+      targetPageId: suggestion.target_page_id,
+      targetTitle: suggestion.target_title,
+      originApp: suggestion.origin_app,
+      proposal: suggestion.proposal,
+      base: suggestion.base,
+      createdAt: suggestion.created_at ?? 0,
+      pageChanged: suggestion.page_changed,
+    })),
+  /** Apply a proposal; with `force` it wins over a page that changed. */
+  inboxAcceptSuggestion: async (
+    suggestionId: string,
+    force: boolean,
+  ): Promise<{ applied: boolean; pageChanged: boolean }> => {
+    const outcome = await call(commands.inboxAcceptSuggestion(suggestionId, force));
+    return { applied: outcome.applied, pageChanged: outcome.page_changed };
+  },
+  /** Drop a proposal without touching the page. */
+  inboxRejectSuggestion: (suggestionId: string): Promise<void> =>
+    call(commands.inboxRejectSuggestion(suggestionId)).then(done),
 };

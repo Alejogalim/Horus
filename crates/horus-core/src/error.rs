@@ -24,6 +24,14 @@ pub enum Error {
     DatabaseUnreadable,
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    /// The Inbox is holding as much as it will take until the owner reviews
+    /// it. The message says which limit was reached.
+    #[error("{0}")]
+    InboxFull(String),
+    /// A project is holding as much of one thing as it will take until the
+    /// owner cleans up. The message says which cap was reached.
+    #[error("{0}")]
+    ProjectFull(String),
     #[error("page {0} not found")]
     PageNotFound(Uuid),
     #[error("that is not a valid recovery key: check it for typos")]
@@ -40,6 +48,10 @@ pub enum Error {
     Crypto(&'static str),
     #[error("document error: {0}")]
     Document(String),
+    /// The local embedding model is missing, could not be loaded, or could not
+    /// run. Never carries page text.
+    #[error("embedding error: {0}")]
+    Embedding(String),
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
     #[error("i/o error: {0}")]

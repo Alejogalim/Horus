@@ -1,4 +1,5 @@
 import type { Editor } from "@tiptap/core";
+import { TEMPLATE_EVENT } from "../../lib/pageTitles";
 
 export interface SlashCommand {
   id: string;
@@ -124,6 +125,32 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     keywords: "reference mention backlink",
     shortcut: "[[",
     run: (editor) => editor.chain().focus().insertContent("[[").run(),
+  },
+  {
+    id: "template",
+    label: "New page from template",
+    hint: "Meeting notes, a lesson, a review, or your own",
+    keywords: "template new page create",
+    // The shell owns the picker and the page list.
+    run: () => window.dispatchEvent(new Event(TEMPLATE_EVENT)),
+  },
+  {
+    id: "math",
+    label: "Equation",
+    hint: "Inline math, written in LaTeX",
+    keywords: "math formula latex katex",
+    shortcut: "$",
+    run: (editor) =>
+      editor.chain().focus().insertContent({ type: "mathInline", attrs: { latex: "x^2" } }).run(),
+  },
+  {
+    id: "math-block",
+    label: "Display equation",
+    hint: "Math on a line of its own",
+    keywords: "math formula latex block katex",
+    shortcut: "$$",
+    run: (editor) =>
+      editor.chain().focus().insertContent({ type: "mathBlock", attrs: { latex: "x^2" } }).run(),
   },
   {
     id: "table",
