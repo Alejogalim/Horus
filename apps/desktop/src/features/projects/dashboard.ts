@@ -118,6 +118,16 @@ export function shortenPath(path: string): string {
   return `…/${parts.slice(-2).join("/")}`;
 }
 
+/**
+ * A file path with its folders shortened before it, so the file name always
+ * reads: `graphify-out/cache/ast/6d3db9.json` becomes `…/cache/ast/6d3db9.json`.
+ */
+export function shortenFilePath(path: string): string {
+  const parts = path.split("/").filter(Boolean);
+  if (parts.length <= 3) return path;
+  return `…/${parts.slice(-3).join("/")}`;
+}
+
 export function percentOf(bytes: number, total: number): number {
   if (total <= 0) return 0;
   return Math.round((bytes / total) * 100);

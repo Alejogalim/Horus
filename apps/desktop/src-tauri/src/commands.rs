@@ -728,8 +728,14 @@ pub async fn page_graph(state: State<'_, AppState>) -> IpcResult<PageGraphDto> {
 const MAX_URL_CHARS: usize = 2048;
 const MAX_EXPORT_BYTES: usize = 20 * 1024 * 1024;
 
-/// Hand a path or URL to the system's default program for it.
-fn open_with_system(target: &std::ffi::OsStr) -> IpcResult<()> {
+/// How long an opener gets to exit before it is left to finish on its own.
+const OPEN_WAIT: Duration = Duration::from_secs(5);
+
+/// How much of the start is checked for a NUL byte, as in the preview.
+const TEXT_SNIFF_BYTES: usize = 8 * 1024;
+
+/// The system's default program for a path or URL.
+fn system_command(target: &std::ffi::OsStr) -> std::process::Command {
     #[cfg(target_os = "linux")]
     let mut command = std::process::Command::new("xdg-open");
     #[cfg(target_os = "macos")]
@@ -741,8 +747,13 @@ fn open_with_system(target: &std::ffi::OsStr) -> IpcResult<()> {
         c.arg("url.dll,FileProtocolHandler");
         c
     };
-    let mut child = command
-        .arg(target)
+    command.arg(target);
+    command
+}
+
+/// Hand a path or URL to the system's default program for it.
+fn open_with_system(target: &std::ffi::OsStr) -> IpcResult<()> {
+    let mut child = system_command(target)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -753,6 +764,127 @@ fn open_with_system(target: &std::ffi::OsStr) -> IpcResult<()> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+/// What opening a project path may try, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenStep {
+    /// The desktop's default program for this file.
+    System,
+    /// The default program for plain text (`xdg-mime` plus `gtk-launch`).
+    TextDefault,
+    /// The folder that holds the file.
+    Folder,
+}
+
+const OPEN_DIR: &[OpenStep] = &[OpenStep::System];
+const OPEN_TEXT: &[OpenStep] = &[OpenStep::System, OpenStep::TextDefault, OpenStep::Folder];
+const OPEN_OTHER: &[OpenStep] = &[OpenStep::System, OpenStep::Folder];
+
+/// The steps for a path. A folder is already the last resort; a text file may
+/// open in the default text app before its folder is shown.
+fn open_steps(is_dir: bool, is_text: bool) -> &'static [OpenStep] {
+    if is_dir {
+        OPEN_DIR
+    } else if is_text {
+        OPEN_TEXT
+    } else {
+        OPEN_OTHER
+    }
+}
+
+/// The preview's rule: text when the first 8 KB hold no NUL byte.
+fn is_text_file(path: &std::path::Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = Vec::with_capacity(TEXT_SNIFF_BYTES);
+    if file
+        .take(TEXT_SNIFF_BYTES as u64)
+        .read_to_end(&mut head)
+        .is_err()
+    {
+        return false;
+    }
+    !head.contains(&0)
+}
+
+/// Run an opener and wait for its exit status, at most [`OPEN_WAIT`]. An
+/// opener still running by then has started its program, so that counts as
+/// success; opening a second program would be worse than waiting.
+fn run_opener(mut command: std::process::Command) -> bool {
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let deadline = Instant::now() + OPEN_WAIT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {}
+            Err(_) => return false,
+        }
+        if Instant::now() >= deadline {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// The default program for plain text, as `gtk-launch` wants it. `xdg-mime`
+/// prints the `.desktop` id; without one there is nothing to try.
+#[cfg(target_os = "linux")]
+fn text_default_command(target: &std::ffi::OsStr) -> Option<std::process::Command> {
+    let output = std::process::Command::new("xdg-mime")
+        .args(["query", "default", "text/plain"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let id = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if !output.status.success() || id.is_empty() {
+        return None;
+    }
+    let mut command = std::process::Command::new("gtk-launch");
+    command.arg(id).arg(target);
+    Some(command)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn text_default_command(_target: &std::ffi::OsStr) -> Option<std::process::Command> {
+    None
+}
+
+/// Open `file` with the best program available, trying the steps in order.
+/// `target` is the path handed to the opener, which is the file or a folder.
+fn open_project_path(file: &std::path::Path, target: &std::path::Path) -> IpcResult<()> {
+    let is_dir = target.is_dir();
+    let is_text = !is_dir && is_text_file(file);
+    for step in open_steps(is_dir, is_text) {
+        let opened = match step {
+            OpenStep::System => run_opener(system_command(target.as_os_str())),
+            OpenStep::TextDefault => {
+                text_default_command(target.as_os_str()).is_some_and(run_opener)
+            }
+            OpenStep::Folder => {
+                let folder = target.parent().unwrap_or(target);
+                folder != target && run_opener(system_command(folder.as_os_str()))
+            }
+        };
+        if opened {
+            return Ok(());
+        }
+    }
+    Err(IpcError::new(
+        ErrorCode::NoApp,
+        "no app is set to open that file",
+    ))
 }
 
 /// Whether `url` is a web or mail address that is safe to pass to the system.
@@ -791,13 +923,21 @@ pub async fn project_open(
     let id = parse_project_id(&project_id)?;
     let path = state.with_workspace(|ws| ws.project_path(id, &rel_path))?;
     // A program or launcher in a downloaded project could run if handed to
-    // the system opener. Show its folder instead.
-    let target = if runs_when_opened(&path) {
-        path.parent().map(PathBuf::from).unwrap_or(path)
+    // the system opener. Show its folder instead. No app for a file, or a
+    // folder that cannot be opened, is reported once every step has failed.
+    let (file, target) = if runs_when_opened(&path) {
+        let folder = path
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| path.clone());
+        (folder.clone(), folder)
     } else {
-        path
+        (path.clone(), path)
     };
-    open_with_system(target.as_os_str())
+    // Waiting for the opener takes seconds: never on the async threads.
+    tauri::async_runtime::spawn_blocking(move || open_project_path(&file, &target))
+        .await
+        .map_err(|_| IpcError::internal())?
 }
 
 /// Files the system opener might execute rather than display.
@@ -1396,6 +1536,37 @@ mod tests {
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert!(runs_when_opened(&script));
         }
+    }
+
+    #[test]
+    fn opening_a_file_tries_the_text_app_before_its_folder() {
+        assert_eq!(
+            open_steps(false, true),
+            [OpenStep::System, OpenStep::TextDefault, OpenStep::Folder],
+            "a text file may open in the default text app first"
+        );
+        assert_eq!(
+            open_steps(false, false),
+            [OpenStep::System, OpenStep::Folder],
+            "a binary file skips the text app"
+        );
+        assert_eq!(
+            open_steps(true, false),
+            [OpenStep::System],
+            "a folder has no fallback but itself"
+        );
+    }
+
+    #[test]
+    fn text_is_judged_by_a_nul_byte_in_the_first_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().join("main.rs");
+        std::fs::write(&text, "fn main() {}\n").unwrap();
+        assert!(is_text_file(&text));
+        let binary = dir.path().join("blob.bin");
+        std::fs::write(&binary, [b'a', 0, b'b']).unwrap();
+        assert!(!is_text_file(&binary));
+        assert!(!is_text_file(&dir.path().join("missing")));
     }
 
     #[test]

@@ -2248,11 +2248,15 @@ button.twisty:hover {
 }
 .project-cards > li {
   display: flex;
+  min-width: 0;
 }
 .project-card {
   position: relative;
   display: flex;
   flex: 1;
+  /* A shortened path is still one unbreakable line: let the card shrink to
+     its column and cut the path, instead of pushing into the next card. */
+  min-width: 0;
   flex-direction: column;
   gap: 0.5rem;
   min-height: 10.5rem;
@@ -2364,7 +2368,9 @@ button.twisty:hover {
   color: var(--faint);
 }
 .card-branch {
+  min-width: 0;
   color: var(--red);
+  overflow-wrap: anywhere;
 }
 .card-badge {
   padding: 0.05rem 0.35rem;
@@ -2510,14 +2516,24 @@ button.twisty:hover {
   gap: 0.9rem;
   align-items: start;
 }
+/* Grid children must be allowed to shrink, or a long path inside one pushes
+   the panel past its column and over its neighbours. */
+.project-grid > * {
+  min-width: 0;
+}
 .project-panel {
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
+  min-width: 0;
   padding: 0.95rem 1rem 1.05rem;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: color-mix(in srgb, var(--panel) 55%, transparent);
+}
+.project-panel > *,
+.project-panel ul > li {
+  min-width: 0;
 }
 .project-panel-wide {
   grid-column: 1 / -1;
@@ -2689,6 +2705,7 @@ button.twisty:hover {
 .preview {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -2930,18 +2947,24 @@ button.twisty:hover {
   color: var(--text);
 }
 .recent-name {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: 0.74rem;
   text-overflow: ellipsis;
+  text-align: left;
   white-space: nowrap;
+}
+.recent-folder {
+  color: var(--faint);
 }
 .recent-when {
   flex: none;
   font-family: var(--font-mono);
   font-size: 0.7rem;
   color: var(--faint);
+  white-space: nowrap;
 }
 
 /* highlight.js classes, mapped to theme tokens so both themes read well. */

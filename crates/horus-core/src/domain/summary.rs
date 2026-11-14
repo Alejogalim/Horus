@@ -8,6 +8,8 @@ use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
+use ignore::{DirEntry, WalkBuilder};
+
 use super::projects::SKIPPED_DIRS;
 
 /// A walk stops after this many entries (files and folders together).
@@ -123,86 +125,97 @@ pub fn folder_modified_ms(root: &Path) -> Option<i64> {
     Some(modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64)
 }
 
-/// Walk `root` once. Hidden entries, dependency folders and symlinks are
-/// skipped; unreadable entries are left out instead of failing the walk.
+/// Walk `root` once. Hidden entries, dependency folders, symlinks, and
+/// everything the project's `.gitignore` files ignore are skipped; unreadable
+/// entries are left out instead of failing the walk.
 pub fn folder_summary(root: &Path) -> FolderSummary {
     let mut summary = FolderSummary {
         modified_at: folder_modified_ms(root),
         ..FolderSummary::default()
     };
     let mut counts: HashMap<&'static str, (u64, u64)> = HashMap::new();
-    let mut stack = vec![root.to_path_buf()];
     let mut seen = 0usize;
+    // The `ignore` walker applies git's own rules: the root's `.gitignore` and
+    // every nested one. Parents are not read, so a folder above the project
+    // cannot decide what the project shows.
+    let mut builder = WalkBuilder::new(root);
+    builder
+        .hidden(true)
+        .parents(false)
+        .ignore(false)
+        .git_ignore(true)
+        .git_global(false)
+        .git_exclude(false)
+        .require_git(false)
+        .follow_links(false)
+        .filter_entry(|entry| entry.depth() == 0 || !is_skipped_dir(entry));
 
-    'walk: while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+    for entry in builder.build() {
+        let Ok(entry) = entry else { continue };
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Some(kind) = entry.file_type() else {
             continue;
         };
-        for entry in entries {
-            if seen >= MAX_WALK_ENTRIES {
-                summary.truncated = true;
-                break 'walk;
-            }
-            let Ok(entry) = entry else { continue };
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            if name.starts_with('.') {
-                continue;
-            }
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_symlink() {
-                continue;
-            }
-            seen += 1;
-            if kind.is_dir() {
-                if SKIPPED_DIRS.contains(&name.as_str()) {
-                    continue;
-                }
-                summary.dirs += 1;
-                stack.push(entry.path());
-                continue;
-            }
-            summary.files += 1;
-            let Ok(meta) = entry.metadata() else { continue };
-            summary.bytes += meta.len();
-            let modified_at = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_millis() as i64);
-            if let Some(ms) = modified_at {
-                summary.modified_at = Some(summary.modified_at.map_or(ms, |seen| seen.max(ms)));
-            }
-            if let Ok(rel) = entry.path().strip_prefix(root) {
-                let path = rel
-                    .components()
-                    .filter_map(|c| c.as_os_str().to_str())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                summary.file_list.push(FileInfo {
-                    path,
-                    size: meta.len(),
-                    modified_at,
-                });
-            }
-            // Like GitHub's bar: only code and markup count. Data files
-            // (JSON, lock files, generated output) and unknown types are left
-            // out, or a single big data file decides the picture.
-            let language = language_of(&name);
-            if language != "Other" && !DATA_LANGUAGES.contains(&language) {
-                let count = counts.entry(language).or_default();
-                count.0 += meta.len();
-                count.1 += 1;
-            }
+        if kind.is_symlink() {
+            continue;
+        }
+        if seen >= MAX_WALK_ENTRIES {
+            summary.truncated = true;
+            break;
+        }
+        seen += 1;
+        if kind.is_dir() {
+            summary.dirs += 1;
+            continue;
+        }
+        summary.files += 1;
+        let Ok(meta) = entry.metadata() else { continue };
+        summary.bytes += meta.len();
+        let modified_at = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64);
+        if let Some(ms) = modified_at {
+            summary.modified_at = Some(summary.modified_at.map_or(ms, |seen| seen.max(ms)));
+        }
+        if let Ok(rel) = entry.path().strip_prefix(root) {
+            let path = rel
+                .components()
+                .filter_map(|c| c.as_os_str().to_str())
+                .collect::<Vec<_>>()
+                .join("/");
+            summary.file_list.push(FileInfo {
+                path,
+                size: meta.len(),
+                modified_at,
+            });
+        }
+        // Like GitHub's bar: only code and markup count. Data files
+        // (JSON, lock files, generated output) and unknown types are left
+        // out, or a single big data file decides the picture.
+        let language = entry.file_name().to_str().map_or("Other", language_of);
+        if language != "Other" && !DATA_LANGUAGES.contains(&language) {
+            let count = counts.entry(language).or_default();
+            count.0 += meta.len();
+            count.1 += 1;
         }
     }
 
     summary.languages = top_languages(counts);
     summary.readme = readme_excerpt(root);
     summary
+}
+
+/// Folders that are never worth walking: dependencies and build output.
+fn is_skipped_dir(entry: &DirEntry) -> bool {
+    entry.file_type().is_some_and(|kind| kind.is_dir())
+        && entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| SKIPPED_DIRS.contains(&name))
 }
 
 fn language_of(file_name: &str) -> &'static str {
@@ -365,6 +378,53 @@ mod tests {
         let readme = summary.readme.unwrap();
         assert_eq!(readme.name, "README.md");
         assert_eq!(readme.excerpt, "x".repeat(20));
+    }
+
+    #[test]
+    fn leaves_out_what_gitignore_ignores() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join(".gitignore"), "generated/\n*.log\n").unwrap();
+        write(&root.join("src/main.rs"), 10);
+        write(&root.join("generated/cache.rs"), 1000);
+        write(&root.join("trace.log"), 40);
+
+        let summary = folder_summary(root);
+        let paths: Vec<&str> = summary.file_list.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["src/main.rs"]);
+        assert_eq!(summary.files, 1);
+        assert_eq!(summary.bytes, 10);
+        assert_eq!(summary.dirs, 1, "the ignored folder is not counted");
+        assert_eq!(
+            summary.languages,
+            [LanguageInfo {
+                name: "Rust".into(),
+                bytes: 10,
+                files: 1
+            }],
+            "an ignored source file does not reach the language bar"
+        );
+    }
+
+    #[test]
+    fn a_nested_gitignore_applies_to_its_own_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join(".gitignore"), "*.tmp\n").unwrap();
+        write(&root.join("a/keep.rs"), 10);
+        write(&root.join("a/drop.tmp"), 20);
+        fs::create_dir_all(root.join("b")).unwrap();
+        fs::write(root.join("b/.gitignore"), "*.rs\n").unwrap();
+        write(&root.join("b/drop.rs"), 30);
+        write(&root.join("b/keep.md"), 40);
+
+        let mut paths: Vec<String> = folder_summary(root)
+            .file_list
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
+        paths.sort_unstable();
+        assert_eq!(paths, ["a/keep.rs", "b/keep.md"]);
     }
 
     #[test]

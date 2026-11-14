@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../components/Icon";
 import type { FileEntry, Page, Project } from "../../lib/ipc";
 import type { ProjectFile } from "../../lib/projectInfo";
-import { countLabel, formatBytes, percentOf, relativeTime } from "./dashboard";
+import { countLabel, formatBytes, percentOf, relativeTime, shortenFilePath } from "./dashboard";
 import { recentFiles } from "./files";
 import { FileTree } from "./FileTree";
 import { languageClass, LanguageBar } from "./LanguageBar";
@@ -227,19 +227,28 @@ export function ProjectPage({
             <p className="project-none">{noDisk ?? "No files yet."}</p>
           ) : (
             <ul className="recent-list">
-              {recent.map((file) => (
-                <li key={file.path}>
-                  <button
-                    className="recent-row"
-                    aria-current={preview === file.path ? "true" : undefined}
-                    onClick={() => onRevealFile(file.path)}
-                    title={file.path}
-                  >
-                    <span className="recent-name">{file.path}</span>
-                    <span className="recent-when">{relativeTime(file.modifiedAt)}</span>
-                  </button>
-                </li>
-              ))}
+              {recent.map((file) => {
+                // The file name always reads in full; the folder before it is
+                // shortened, and the whole path stays in the tooltip.
+                const short = shortenFilePath(file.path);
+                const cut = short.lastIndexOf("/");
+                return (
+                  <li key={file.path}>
+                    <button
+                      className="recent-row"
+                      aria-current={preview === file.path ? "true" : undefined}
+                      onClick={() => onRevealFile(file.path)}
+                      title={file.path}
+                    >
+                      <span className="recent-name">
+                        {cut >= 0 && <span className="recent-folder">{short.slice(0, cut + 1)}</span>}
+                        {cut >= 0 ? short.slice(cut + 1) : short}
+                      </span>
+                      <span className="recent-when">{relativeTime(file.modifiedAt)}</span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </Panel>

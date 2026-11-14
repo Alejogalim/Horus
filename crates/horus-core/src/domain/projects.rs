@@ -231,6 +231,36 @@ impl Workspace {
     }
 }
 
+/// The git ignore rules that apply inside `root`: its own `.gitignore` and
+/// every nested one on the way down to `dir`, deeper files winning, as git
+/// does. Nothing above the project is read.
+fn gitignore_rules(root: &Path, dir: &Path) -> ignore::gitignore::Gitignore {
+    let mut builder = ignore::gitignore::GitignoreBuilder::new(root);
+    let mut folders: Vec<&Path> = dir
+        .ancestors()
+        .take_while(|folder| folder.starts_with(root))
+        .collect();
+    folders.reverse();
+    for folder in folders {
+        let file = folder.join(".gitignore");
+        if file.is_file() {
+            // A bad pattern in one file is not a reason to hide the rest.
+            let _ = builder.add(file);
+        }
+    }
+    builder
+        .build()
+        .unwrap_or_else(|_| ignore::gitignore::Gitignore::empty())
+}
+
+/// Whether the project's `.gitignore` files ignore this path.
+pub(super) fn is_gitignored(root: &Path, path: &Path) -> bool {
+    let dir = path.parent().unwrap_or(root);
+    gitignore_rules(root, dir)
+        .matched_path_or_any_parents(path, path.is_dir())
+        .is_ignore()
+}
+
 fn list_dir(root: &Path, rel_dir: &str) -> Result<Vec<FileEntry>> {
     // Resolving symlinks and `..` first, then checking the prefix, is what
     // keeps a request from reading outside the project folder.
@@ -240,7 +270,13 @@ fn list_dir(root: &Path, rel_dir: &str) -> Result<Vec<FileEntry>> {
         .ok()
         .filter(|d| d.starts_with(root) && d.is_dir())
         .ok_or_else(|| Error::InvalidInput("no such folder in this project".into()))?;
+    // A folder the project ignores is not shown by the walk, so it cannot be
+    // opened from the tree either.
+    if dir != root && is_gitignored(root, &dir) {
+        return Err(Error::InvalidInput("no such folder in this project".into()));
+    }
 
+    let rules = gitignore_rules(root, &dir);
     let mut entries = Vec::new();
     for entry in std::fs::read_dir(&dir)? {
         let Ok(entry) = entry else { continue };
@@ -256,6 +292,12 @@ fn list_dir(root: &Path, rel_dir: &str) -> Result<Vec<FileEntry>> {
         }
         let is_dir = kind.is_dir();
         if is_dir && SKIPPED_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        if rules
+            .matched_path_or_any_parents(entry.path(), is_dir)
+            .is_ignore()
+        {
             continue;
         }
         let Ok(rel) = entry.path().strip_prefix(root).map(Path::to_path_buf) else {
@@ -323,6 +365,40 @@ mod tests {
         // Adding the same folder again does not create a second project.
         assert_eq!(ws.add_project(code.path()).unwrap().id, project.id);
         assert_eq!(ws.list_projects().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_gitignored_entry_is_not_listed() {
+        let vault = tempfile::tempdir().unwrap();
+        let code = tempfile::tempdir().unwrap();
+        let root = code.path();
+        fs::write(root.join(".gitignore"), "*.log\nbuild-out/\n").unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/.gitignore"), "*.snap\n").unwrap();
+        fs::write(root.join("src/keep.rs"), "").unwrap();
+        fs::write(root.join("src/old.snap"), "").unwrap();
+        fs::write(root.join("trace.log"), "").unwrap();
+        fs::write(root.join("readme.md"), "").unwrap();
+        fs::create_dir_all(root.join("build-out")).unwrap();
+        fs::write(root.join("build-out/out.rs"), "").unwrap();
+
+        let mut ws = workspace(vault.path());
+        let project = ws.add_project(root).unwrap();
+
+        assert_eq!(
+            names(&ws.project_entries(project.id, "").unwrap()),
+            ["src", "readme.md"]
+        );
+        assert_eq!(
+            names(&ws.project_entries(project.id, "src").unwrap()),
+            ["keep.rs"],
+            "a nested .gitignore applies to its own folder"
+        );
+        // The ignored folder cannot be listed either.
+        assert!(matches!(
+            ws.project_entries(project.id, "build-out"),
+            Err(Error::InvalidInput(_))
+        ));
     }
 
     #[test]

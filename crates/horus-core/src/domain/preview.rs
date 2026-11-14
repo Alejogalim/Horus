@@ -75,7 +75,7 @@ fn resolve_file(root: &Path, rel_path: &str) -> Result<PathBuf> {
         .filter(|path| path.starts_with(&root) && path.is_file())
         .ok_or_else(invalid)?;
     let rel = path.strip_prefix(&root).map_err(|_| invalid())?;
-    if !is_visible(rel) {
+    if !is_visible(rel) || super::projects::is_gitignored(&root, &path) {
         return Err(invalid());
     }
     Ok(path)
@@ -224,6 +224,21 @@ mod tests {
                 read_text(&root, "docs.txt").is_err(),
                 "a symlink into a skipped folder"
             );
+        }
+    }
+
+    #[test]
+    fn refuses_what_the_project_gitignores() {
+        let (_dir, root) = project();
+        fs::write(root.join(".gitignore"), "out/\n*.log\n").unwrap();
+        fs::create_dir_all(root.join("out")).unwrap();
+        fs::write(root.join("out/generated.rs"), "x").unwrap();
+        fs::write(root.join("trace.log"), "x").unwrap();
+        fs::write(root.join("src.rs"), "ok").unwrap();
+
+        assert!(read_text(&root, "src.rs").is_ok());
+        for bad in ["out/generated.rs", "trace.log"] {
+            assert!(read_text(&root, bad).is_err(), "{bad} should be refused");
         }
     }
 

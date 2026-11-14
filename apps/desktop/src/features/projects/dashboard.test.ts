@@ -7,6 +7,7 @@ import {
   orderProjects,
   percentOf,
   relativeTime,
+  shortenFilePath,
   shortenPath,
   togglePinned,
   type ProjectPrefs,
@@ -38,6 +39,15 @@ test("a long path keeps its last two folders", () => {
   expect(shortenPath("/home/me/code/thesis")).toBe("…/code/thesis");
   expect(shortenPath("/home/me")).toBe("/home/me");
   expect(shortenPath("/code")).toBe("/code");
+});
+
+test("a recent file keeps its name and the last two folders", () => {
+  expect(shortenFilePath("graphify-out/cache/ast/6d3db9.json")).toBe("…/cache/ast/6d3db9.json");
+  expect(shortenFilePath("src/features/projects/ProjectsScreen.tsx")).toBe(
+    "…/features/projects/ProjectsScreen.tsx",
+  );
+  expect(shortenFilePath("src/main.rs")).toBe("src/main.rs");
+  expect(shortenFilePath("README.md")).toBe("README.md");
 });
 
 test("pinning toggles one id and leaves the rest", () => {

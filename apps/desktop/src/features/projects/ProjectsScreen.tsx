@@ -5,6 +5,7 @@ import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
 import { IpcCallError, ipc, type FileEntry, type PageGraph, type Project } from "../../lib/ipc";
 import { projectInfo, type ProjectFile } from "../../lib/projectInfo";
+import { extensionOf } from "./files";
 import { Graph, type FocusTarget } from "./Graph";
 import { ProjectCards } from "./ProjectCards";
 import { ProjectPage } from "./ProjectPage";
@@ -43,10 +44,17 @@ interface TourSession {
   index: number;
 }
 
-const failOpen = (error: unknown, name?: string) =>
-  error instanceof IpcCallError && error.code === "unavailable"
+const failOpen = (error: unknown, relPath: string, name?: string) => {
+  if (error instanceof IpcCallError && error.code === "no_app") {
+    const extension = extensionOf(relPath);
+    return extension
+      ? `No app is set to open .${extension} files, so its folder was opened instead.`
+      : "That folder couldn't be opened.";
+  }
+  return error instanceof IpcCallError && error.code === "unavailable"
     ? `The folder${name ? ` of ${name}` : ""} isn't on this device right now.`
     : "That couldn't be opened with another program.";
+};
 
 export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { workspace: Workspace }) {
   const { projects, pages, loaded, sidebarOpen, report } = workspace;
@@ -498,7 +506,7 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
     try {
       await ipc.projectOpen(project.id, relPath);
     } catch (error) {
-      report(failOpen(error, project.name));
+      report(failOpen(error, relPath, project.name));
     }
   };
 

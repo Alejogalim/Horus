@@ -155,7 +155,9 @@ export type CommitDto = {
  *  Stable, machine-readable error codes. The UI branches on these strings;
  *  never rename one.
  */
-export type ErrorCode = "locked" | "wrong_passphrase" | "passphrase_too_short" | "vault_exists" | "vault_not_found" | "invalid_input" | "not_found" | "unavailable" | "recovery_key_invalid" | "no_recovery_key" | "corrupt" | "busy" | "internal";
+export type ErrorCode = "locked" | "wrong_passphrase" | "passphrase_too_short" | "vault_exists" | "vault_not_found" | "invalid_input" | "not_found" | "unavailable" | 
+/**  No application is set to open the file; its folder was opened instead. */
+"no_app" | "recovery_key_invalid" | "no_recovery_key" | "corrupt" | "busy" | "internal";
 
 export type FileEntryDto = {
 	name: string,

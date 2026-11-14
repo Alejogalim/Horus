@@ -15,6 +15,8 @@ pub enum ErrorCode {
     InvalidInput,
     NotFound,
     Unavailable,
+    /// No application is set to open the file; its folder was opened instead.
+    NoApp,
     RecoveryKeyInvalid,
     NoRecoveryKey,
     Corrupt,
