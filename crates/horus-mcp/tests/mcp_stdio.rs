@@ -283,6 +283,7 @@ fn claude_answers_a_question_from_the_vault() {
     assert!(names.contains(&"search"), "{names:?}");
     assert!(names.contains(&"list_pages"), "{names:?}");
     assert!(names.contains(&"page_links"), "{names:?}");
+    assert!(names.contains(&"get_page"), "{names:?}");
     let search = tools.iter().find(|t| t["name"] == "search").unwrap();
     assert_eq!(search["inputSchema"]["type"], "object");
 
@@ -302,6 +303,19 @@ fn claude_answers_a_question_from_the_vault() {
     // The content block carries the same JSON as text.
     let text = result["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("Chemistry IA"), "{text}");
+    // 4. tools/call get_page: the whole page as Markdown.
+    let page_id = structured[0]["id"].as_str().unwrap();
+    let page = mcp.request(
+        "tools/call",
+        serde_json::json!({ "name": "get_page", "arguments": { "id": page_id } }),
+    );
+    assert!(page.get("error").is_none(), "{page}");
+    let page = &page["result"];
+    assert_eq!(page["isError"], false, "{page}");
+    let markdown = page["structuredContent"]["markdown"].as_str().unwrap();
+    assert!(markdown.starts_with("# Chemistry IA"), "{markdown}");
+    assert!(markdown.contains("colorimeter"), "{markdown}");
+
     eprintln!("{INITIALIZE_TOOLS}: answered {:?}", structured[0]["title"]);
 }
 

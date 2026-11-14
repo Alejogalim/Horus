@@ -172,6 +172,58 @@ fn page_links(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
     })))
 }
 
+fn get_page_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "id": {
+                "type": "string",
+                "description": "The page's id, as `search` and `list_pages` return it."
+            }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+    })
+}
+
+/// One page as Markdown and as plain text, with where it sits and when it
+/// changed. Links render as `[[Title]]`, exactly as a Markdown export does, so a
+/// client reads the same doc it would get from Horus itself.
+fn get_page(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
+    let id = page_argument(&input, "id")?;
+    // A trashed, purged or unknown page is not_found, before any content reads.
+    ctx.require_page(id)?;
+    let (page, markdown, text) = {
+        let ws = ctx.workspace();
+        let loaded = ws.load_page(id).map_err(DoorError::from)?;
+        let page = loaded.page.clone();
+        // Resolve `[[links]]` to their titles, but only to pages this app may
+        // see: a link to a Private page keeps its stored label instead of
+        // leaking that page's title.
+        let titles = ws.list_pages().map_err(DoorError::from)?;
+        let lookup = |target: Uuid| -> Option<String> {
+            if !ctx.can_read_page(target) {
+                return None;
+            }
+            titles
+                .iter()
+                .find(|candidate| candidate.id == target)
+                .map(|candidate| candidate.title.clone())
+        };
+        let markdown = ws.page_markdown(id, &lookup).map_err(DoorError::from)?;
+        let text = ws.page_plain_text(id).map_err(DoorError::from)?;
+        (page, markdown, text)
+    };
+    Ok(ToolOutput::empty(json!({
+        "id": page.id.to_string(),
+        "title": page.title,
+        "parent_id": page.parent_id.map(|parent| parent.to_string()),
+        "updated_at": page.updated_at,
+        "markdown": markdown,
+        "text": text,
+    })))
+}
+
 /// The Life tools. One entry per question; the registry lists them all.
 pub fn tools() -> Vec<Tool> {
     vec![
@@ -202,6 +254,15 @@ pub fn tools() -> Vec<Tool> {
             writes: false,
             handler: page_links,
         },
+        Tool {
+            name: "get_page",
+            description: "One page as Markdown and plain text, with its title, parent and updated time.",
+            input_schema: get_page_schema,
+            scope: LIFE_READ,
+            section: Section::Life,
+            writes: false,
+            handler: get_page,
+        },
     ]
 }
 
@@ -225,6 +286,12 @@ pub fn routes() -> Vec<HttpRoute> {
             method: HttpMethod::Get,
             path: "/pages/{id}/links",
             tool: "page_links",
+            query_aliases: &[],
+        },
+        HttpRoute {
+            method: HttpMethod::Get,
+            path: "/pages/{id}",
+            tool: "get_page",
             query_aliases: &[],
         },
     ]
@@ -459,6 +526,71 @@ mod tests {
             .map(|p| p["id"].as_str().unwrap())
             .collect();
         assert_eq!(ids, [tagged.id.to_string()]);
+    }
+
+    #[test]
+    fn get_page_returns_markdown_and_plain_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let page = ws.create_page("Chemistry IA", None, None).unwrap();
+        insert_paragraphs(
+            &mut ws,
+            page.id,
+            &[("The colorimeter measured absorbance", &[])],
+        );
+        let app = app_with(AppScopes::life_read());
+
+        let out = call(&mut ws, &app, "get_page", json!({ "id": page.id })).unwrap();
+        let value = &out.value;
+        assert_eq!(value["id"], page.id.to_string());
+        assert_eq!(value["title"], "Chemistry IA");
+        assert_eq!(value["parent_id"], Value::Null);
+        assert!(value["updated_at"].as_i64().unwrap_or(0) > 0);
+        let markdown = value["markdown"].as_str().unwrap();
+        assert!(markdown.starts_with("# Chemistry IA"), "{markdown}");
+        assert!(
+            markdown.contains("The colorimeter measured absorbance"),
+            "{markdown}"
+        );
+        let text = value["text"].as_str().unwrap();
+        assert!(
+            text.contains("The colorimeter measured absorbance"),
+            "{text}"
+        );
+        assert!(!text.contains('#'), "plain text has no Markdown: {text}");
+    }
+
+    #[test]
+    fn get_page_refuses_private_out_of_scope_and_trashed_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let school = ws.create_page("School", None, None).unwrap();
+        let journal = ws.create_page("Journal", None, None).unwrap();
+        insert_paragraphs(&mut ws, journal.id, &[("secret words", &[])]);
+        ws.set_page_private(journal.id, true).unwrap();
+        let outside = ws.create_page("Outside", None, None).unwrap();
+        insert_paragraphs(&mut ws, outside.id, &[("outside words", &[])]);
+        let trashed = ws.create_page("Trashed", None, None).unwrap();
+        ws.trash_page(trashed.id).unwrap();
+
+        // A plain Life app may not read a Private page, whatever its body says.
+        let plain = app_with(AppScopes::life_read());
+        let error = call(&mut ws, &plain, "get_page", json!({ "id": journal.id })).unwrap_err();
+        assert_eq!(error.code, crate::door::DoorErrorCode::NotFound);
+
+        // Out of its subtree scope: refused, even without a Private mark.
+        let scoped = app_with(AppScopes {
+            subtrees: BTreeSet::from([school.id]),
+            ..Default::default()
+        });
+        let error = call(&mut ws, &scoped, "get_page", json!({ "id": outside.id })).unwrap_err();
+        assert_eq!(error.code, crate::door::DoorErrorCode::NotFound);
+
+        // Trashed and unknown ids: refused.
+        let error = call(&mut ws, &plain, "get_page", json!({ "id": trashed.id })).unwrap_err();
+        assert_eq!(error.code, crate::door::DoorErrorCode::NotFound);
+        let error = call(&mut ws, &plain, "get_page", json!({ "id": Uuid::now_v7() })).unwrap_err();
+        assert_eq!(error.code, crate::door::DoorErrorCode::NotFound);
     }
 
     #[test]

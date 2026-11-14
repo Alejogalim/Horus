@@ -200,6 +200,33 @@ see appear on either side.
 
 `GET /v1/pages/{id}/links`.
 
+### `get_page`
+
+One page as Markdown and as plain text, with where it sits and when it last
+changed. Links come out as `[[Title]]`, exactly as a Markdown export writes them;
+a link to a page this app may not see keeps its stored label instead of that
+page's title.
+
+```json
+{"id": "0192…"}
+```
+
+```json
+{
+  "id": "0192…",
+  "title": "Chemistry IA",
+  "parent_id": "0190…",
+  "updated_at": 1731580000000,
+  "markdown": "# Chemistry IA\n\nThe colorimeter measured absorbance.\n",
+  "text": "The colorimeter measured absorbance."
+}
+```
+
+A trashed page, a purged page and an id that never existed all answer
+`not_found`, so a tool can never return the content of a page you threw away.
+
+`GET /v1/pages/{id}`.
+
 ## HTTP routes
 
 Everything is under `/v1`. `Authorization: Bearer <token>` on every request
@@ -213,6 +240,7 @@ except `GET /v1/health` and `GET /v1/tools`, which carry no vault data.
 | `GET` | `/v1/search?q=` | `search` |
 | `GET` | `/v1/pages?parent=` | `list_pages` |
 | `GET` | `/v1/pages/{id}/links` | `page_links` |
+| `GET` | `/v1/pages/{id}` | `get_page` |
 
 Example:
 

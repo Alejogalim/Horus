@@ -462,6 +462,21 @@ fn curl_can_read_the_tree_with_a_token() {
         Some("{}"),
     );
     assert_eq!(called.status, 200, "{}", called.body);
+
+    // GET /v1/pages/{id} returns the page as Markdown.
+    let page = call(
+        server.port,
+        "GET",
+        &format!("/v1/pages/{}", vault.page_id),
+        Some(&vault.token),
+        None,
+    );
+    assert_eq!(page.status, 200, "{}", page.body);
+    let page: Value = serde_json::from_str(&page.body).unwrap();
+    assert_eq!(page["title"], "Chemistry IA");
+    let markdown = page["markdown"].as_str().unwrap();
+    assert!(markdown.starts_with("# Chemistry IA"), "{markdown}");
+    assert!(markdown.contains("colorimeter"), "{markdown}");
 }
 
 #[test]
