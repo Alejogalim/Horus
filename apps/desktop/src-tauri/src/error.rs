@@ -78,9 +78,22 @@ impl From<CoreError> for IpcError {
         // Internal failures get a fixed message so details such as paths or
         // SQL text never reach the webview.
         if code == ErrorCode::Internal {
-            Self::internal()
+            internal_for(&err)
         } else {
             Self::new(code, err.to_string())
         }
     }
+}
+
+/// The webview's view of an internal failure. Debug builds (`pnpm dev`) say
+/// what failed, so a bug can be found; a release build never does.
+#[cfg(debug_assertions)]
+fn internal_for(err: &CoreError) -> IpcError {
+    eprintln!("horus: internal error: {err}");
+    IpcError::new(ErrorCode::Internal, format!("internal error: {err}"))
+}
+
+#[cfg(not(debug_assertions))]
+fn internal_for(_err: &CoreError) -> IpcError {
+    IpcError::internal()
 }

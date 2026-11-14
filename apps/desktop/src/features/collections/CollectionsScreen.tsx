@@ -184,7 +184,7 @@ export const CollectionsScreen = memo(function CollectionsScreen({
     setEntryId(loaded.id);
     setEntry(loaded);
     setCollectionId(loaded.collectionId);
-    workspace.openPage(loaded.id);
+    workspace.openEntryPage(loaded.id);
   };
 
   const openEntryById = async (id: string) => {

@@ -52,9 +52,10 @@ What is left to build, organised by feature. Last updated 14 November 2026: Mile
 | Vault | Done: encryption, recovery key, passphrase change, auto-lock, daily backups, restore |
 | Life | Done: editor, slash menu, nested pages, links and backlinks, search, tables, pictures, Markdown export, trash |
 | Projects | Done (Feature 2): a plain `projects.db` (notes, tags, links, tours, activity), the door answers `list_projects`, `get_project` and `project_graph` **while locked**, agents write notes, tags, links, tour steps and draft tours, activity marks in the graph, a cross-project map, and tours written by agents |
-| Door for other apps | Not started (Feature 1) |
-| Keys, Documents | Not started |
-| Calendar | Not started. Connector contract and fake connector exist in `connectors/` |
+| Life and the door | Done (Feature 1): MCP and HTTP door with pairing, scopes, Private and a log; Inbox; Markdown export and import; collections; search by meaning; tags, drag to reorder, daily note, quick capture, math, icons, templates |
+| Keys | Done (Feature 3): reveal, copy and clear, generator, label search, opt-in leak check, no door |
+| Documents | Not started |
+| Calendar | Being built separately by a collaborator. Connector contract and fake connector exist in `connectors/` |
 | Release | Not started. Linux CI only |
 
 Done before this plan: Milestone 0 (close v0.3: selection box, v0.3 merge, picture drop, calm unlock screen, background indexing) and Milestone 1 (Projects 1.1–1.18). See git history for details.
@@ -261,8 +262,8 @@ Self-contained SQLCipher build, a Linux package from CI tested on a clean system
 
 ## Open questions
 
-1. Project notes: plain or encrypted (2.2)?
-2. Which local embedding model, inside Horus or through Ollama (1.18)?
+1. ~~Project notes: plain or encrypted~~ Decided: plain (decision 0004).
+2. ~~Which local embedding model~~ Decided: ONNX inside Horus (decision 0003).
 3. Do apps need live change notifications, or is "changed since" (1.20) enough?
 4. How large may Documents be, and should big files stay on one device once sync exists?
 5. The school questions in 4E.

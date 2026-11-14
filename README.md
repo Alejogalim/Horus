@@ -1,5 +1,32 @@
 # Horus
-Self-Managed Memory
+
+Self-Managed Memory: a local, encrypted desktop app that keeps your notes, projects, collections and secrets in one place, and lets your other apps and AI agents read them through a door you control.
+
+## What Horus does today
+
+**Life** (encrypted)
+- Block editor with slash commands, nested pages, drag to reorder and nest, links and backlinks, tags, tables, pictures, callouts, math (KaTeX), page icons, templates, trash with 30-day restore, and a Private mark that hides a page from every app.
+- Full-text search and search by meaning: a small embedding model runs on your computer and the vectors stay in the encrypted vault.
+- Daily note (Ctrl+D, a Private Journal entry) and quick capture (Ctrl+Shift+Space) into the Inbox.
+- Markdown export of one page tree or everything, and import from a folder or an Obsidian vault.
+- Collections: typed databases (text, number, date, checkbox, select, multi-select, link to entry, URL) with table and board views, filters, sorting, saved views, relations shown both ways, CSV import and export, and built-in Tasks, People, Journal, Reading and Expenses (Journal, People and Expenses start Private). Every entry is also a page.
+- Inbox: apps drop notes and suggested edits there; you keep, discard, accept or reject.
+
+**Projects** (plain `projects.db`, the one part that is not encrypted, so agents can use it freely)
+- Project cards with README, languages, git activity and a file tree with preview; an interactive graph, a size map, guided tours and a map of all projects.
+- Notes on a project, a folder or a file; tags and links; marks showing what agents changed in the last day.
+
+**Keys** (encrypted, no door at all)
+- Passwords, API keys and secure notes; secrets hidden until Reveal; copy that clears the clipboard after 30 seconds and at lock; password and passphrase generator; opt-in leak check that sends only a 5-character hash prefix; search by label, never by secret.
+
+**The door for other apps**
+- An MCP server (the `horus-mcp` helper) and a local HTTP API on `127.0.0.1`, both generated from one tool list. Apps are paired with a token shown once, scoped per section, tag, page subtree and collection, rate-limited, logged and revocable, with a per-app cloud switch.
+- Tools: search, semantic search, pages as Markdown, page tree and links, collections and entries, add to Inbox, suggest an edit, changes since a cursor, and the Projects tools (list, graph, notes, tags, links, tours), which also answer while the vault is locked. Keys are never reachable. See [`docs/API.md`](docs/API.md).
+
+**Vault**
+- Passphrase with Argon2id, SQLCipher database, recovery key, passphrase change, auto-lock, daily backups with restore, and a data folder you can point somewhere else in debug builds.
+
+**Planned:** Calendar (Vklass, Google and your own events, built separately), Documents (encrypted PDF and Word files), then release work. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Development
 

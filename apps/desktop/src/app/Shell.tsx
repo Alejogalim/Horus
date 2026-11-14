@@ -34,6 +34,8 @@ export interface Workspace {
   toggleSidebar: () => void;
   /** Opens a page in Life, from anywhere. */
   openPage: (pageId: string) => void;
+  /** Selects a collection entry and stays in Collections, even if it is brand new. */
+  openEntryPage: (pageId: string) => void;
   /** Opens the Markdown dialog for this page and its subpages. */
   exportPage: (pageId: string) => void;
   newPage: (projectId?: string | null, parentId?: string | null) => Promise<void>;
@@ -181,6 +183,13 @@ export function Shell() {
     [pages],
   );
 
+  // A collection entry that was created a moment ago is not in `pages` yet, so
+  // `openPage` would send it to Life. The Collections screen knows better.
+  const openEntryPage = useCallback((pageId: string) => {
+    setSection("collections");
+    setSelected(pageId);
+  }, []);
+
   const exportPage = useCallback((pageId: string) => {
     setSection("life");
     setSelected(pageId);
@@ -255,8 +264,9 @@ export function Shell() {
         }
         await ipc.pageTrash(pageId);
         setPages((current) => current.filter((page) => !gone.has(page.id)));
-      } catch {
-        report("The page couldn't be moved to the trash.");
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : (error as { message?: string })?.message;
+        report(`The page couldn't be moved to the trash.${reason ? ` ${reason}` : ""}`);
       }
     },
     [pages, report, selected],
@@ -791,6 +801,7 @@ export function Shell() {
       sidebarOpen,
       toggleSidebar,
       openPage,
+      openEntryPage,
       exportPage,
       newPage,
       chooseParent: setMoving,
@@ -817,6 +828,7 @@ export function Shell() {
       movePageOrdered,
       newPage,
       openPage,
+      openEntryPage,
       openTemplates,
       pages,
       setIcon,
