@@ -3,6 +3,7 @@ mod door_backend;
 mod door_commands;
 mod door_server;
 mod error;
+mod inbox_commands;
 mod session;
 mod transfer_commands;
 
@@ -64,6 +65,14 @@ fn specta_builder() -> Builder<tauri::Wry> {
         door_commands::door_revoke_app,
         door_commands::door_app_log,
         door_commands::door_status,
+        inbox_commands::inbox_status,
+        inbox_commands::inbox_list,
+        inbox_commands::inbox_keep,
+        inbox_commands::inbox_discard,
+        inbox_commands::inbox_origins,
+        inbox_commands::inbox_suggestions,
+        inbox_commands::inbox_accept_suggestion,
+        inbox_commands::inbox_reject_suggestion,
     ])
 }
 

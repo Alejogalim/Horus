@@ -105,7 +105,7 @@ One shape on both doors:
 | `locked` | 423 | The vault is locked. Unlock Horus and try again. |
 | `not_found` | 404 | No such tool, route, page — or the app may not see it. |
 | `invalid_input` | 400 | The request is malformed. |
-| `rate_limited` | 429 | Too many requests; see `Retry-After`. |
+| `rate_limited` | 429 | Too many requests, or the Inbox is holding its fill; the message says which. |
 | `internal` | 500 | Something failed inside Horus. |
 
 `not_found` is used for a page the app may not read, on purpose: an app cannot
@@ -118,7 +118,8 @@ with no token, or a token that names no app, is charged against a single shared
 "unauthenticated" bucket rather than a bucket of its own, so guessing tokens is
 limited as a whole and cannot grow Horus's memory. A limited HTTP request answers
 `429` with `Retry-After: <seconds>`; a limited socket request answers
-`rate_limited` with the same wait.
+`rate_limited` with the same wait. A full Inbox answers `rate_limited` too, but
+with a message instead of a wait: only the owner's review clears it.
 
 ## Scopes
 
@@ -128,7 +129,7 @@ add their own scope; the model does not change.
 | Scope | What it opens |
 |---|---|
 | `life:read` | Search pages, read their text (as Markdown), walk the tree, read links and tags. |
-| `life:inbox` | Add notes to the Inbox. Arrives with the Inbox. |
+| `life:inbox` | Add notes and proposed edits to the Inbox you review. Never changes a page on its own. |
 | `collections:read` | Read collections and their entries. Arrives with collections. |
 | `semantic:read` | Search by meaning. Arrives with semantic search. |
 
@@ -234,6 +235,56 @@ A trashed page, a purged page and an id that never existed all answer
 
 `GET /v1/pages/{id}`.
 
+### `add_to_inbox`
+
+Write a Markdown note into the owner's Inbox. It becomes a real page under the
+pinned Inbox, marked with the app's name, and waits for the owner to **Keep** or
+**Discard** it. The app cannot edit it afterwards.
+
+```json
+{"title": "Chem summary", "markdown": "## Facts\n\n- one\n- two"}
+```
+
+`title` is at most 200 characters; `markdown` is at most 256 KB. A `[[Link]]`
+in the note points at the first page with that title, as the editor's own links
+do. The Inbox holds at most **500** waiting items in total and at most **200**
+from any one app, counting notes and proposed edits together. When either limit
+is reached, `add_to_inbox` and `suggest_edit` answer `rate_limited` with a
+message saying the owner must review the Inbox first; keeping, discarding,
+accepting or rejecting an item frees its slot. Returns the new page:
+
+```json
+{
+  "id": "0192…",
+  "title": "Chem summary",
+  "parent_id": "0190…",
+  "origin_app": "Claude Code",
+  "created_at": 1731580000000,
+  "updated_at": 1731580000000
+}
+```
+
+`POST /v1/inbox` is the friendly route, with the same JSON body.
+
+### `suggest_edit`
+
+Propose a new body for an existing page. The proposal waits in the Inbox as a
+line difference between the page's current Markdown and the proposal; the page
+changes only if the owner clicks **Accept**. The target must be a page this app
+may read: a Private page, an out-of-scope subtree, a trashed page and an id that
+never existed all answer `not_found`.
+
+```json
+{"page_id": "0192…", "markdown": "The colorimeter measured absorbance at 540 nm."}
+```
+
+```json
+{"id": "0195…", "page_id": "0192…", "origin_app": "Claude Code", "status": "waiting"}
+```
+
+If the owner changes the page after the suggestion was made, accepting it warns
+first and only overwrites the body when the owner confirms.
+
 ## HTTP routes
 
 Everything is under `/v1`. `Authorization: Bearer <token>` on every request
@@ -248,6 +299,7 @@ except `GET /v1/health` and `GET /v1/tools`, which carry no vault data.
 | `GET` | `/v1/pages?parent=` | `list_pages` |
 | `GET` | `/v1/pages/{id}/links` | `page_links` |
 | `GET` | `/v1/pages/{id}` | `get_page` |
+| `POST` | `/v1/inbox` | `add_to_inbox` |
 
 Example:
 
@@ -280,8 +332,10 @@ readable sentence, not a protocol error.
 
 ## Rules
 
-- Read-only for now. Writes arrive with the Inbox, through the same scopes and
-  the same log.
+- Apps never edit or delete an existing page. `life:inbox` lets them add notes
+  and propose edits; both land in an Inbox the owner reviews, and `suggest_edit`
+  changes a page only after the owner accepts it. Every write goes through the
+  same scopes, Private rule and access log as a read.
 - Nothing in Horus can be reached through the door except Life (and, later, the
   sections listed above). **Keys have no door at all**, and a test checks that no
   route reaches them.

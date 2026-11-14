@@ -54,6 +54,14 @@
     "allow-door-update-app",
     "allow-door-revoke-app",
     "allow-door-app-log",
-    "allow-door-status"
+    "allow-door-status",
+    "allow-inbox-status",
+    "allow-inbox-list",
+    "allow-inbox-keep",
+    "allow-inbox-discard",
+    "allow-inbox-origins",
+    "allow-inbox-suggestions",
+    "allow-inbox-accept-suggestion",
+    "allow-inbox-reject-suggestion"
   ]
 }

@@ -51,6 +51,14 @@ const COMMANDS: &[&str] = &[
     "door_revoke_app",
     "door_app_log",
     "door_status",
+    "inbox_status",
+    "inbox_list",
+    "inbox_keep",
+    "inbox_discard",
+    "inbox_origins",
+    "inbox_suggestions",
+    "inbox_accept_suggestion",
+    "inbox_reject_suggestion",
 ];
 
 fn main() {

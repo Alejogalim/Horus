@@ -152,6 +152,25 @@ export const commands = {
 	/**  One app's requests, newest first, at most 200. */
 	doorAppLog: (appId: string) => __TAURI_INVOKE<LogEntryDto[]>("door_app_log", { appId }),
 	doorStatus: () => __TAURI_INVOKE<DoorStatusDto_Serialize>("door_status"),
+	/**  The Inbox page and how many items wait in it. Creates the page on first use. */
+	inboxStatus: () => __TAURI_INVOKE<InboxStatusDto>("inbox_status"),
+	/**  Notes waiting in the Inbox, oldest first. */
+	inboxList: () => __TAURI_INVOKE<InboxNoteDto_Serialize[]>("inbox_list"),
+	/**  File a waiting note under a page (or at the top level with null). */
+	inboxKeep: (pageId: string, parentId: string | null) => __TAURI_INVOKE<null>("inbox_keep", { pageId, parentId }),
+	/**  Send a waiting note to the trash. */
+	inboxDiscard: (pageId: string) => __TAURI_INVOKE<null>("inbox_discard", { pageId }),
+	/**  Which app wrote each page, for the "from <app>" badge after it is kept. */
+	inboxOrigins: () => __TAURI_INVOKE<PageOriginDto[]>("inbox_origins"),
+	/**  Suggested edits waiting for review, with their page's current Markdown. */
+	inboxSuggestions: () => __TAURI_INVOKE<InboxSuggestionDto[]>("inbox_suggestions"),
+	/**
+	 *  Apply a suggestion to its page. `force` accepts a page that changed since
+	 *  the suggestion was made.
+	 */
+	inboxAcceptSuggestion: (suggestionId: string, force: boolean) => __TAURI_INVOKE<SuggestionAcceptDto>("inbox_accept_suggestion", { suggestionId, force }),
+	/**  Drop a suggested edit without touching the page. */
+	inboxRejectSuggestion: (suggestionId: string) => __TAURI_INVOKE<null>("inbox_reject_suggestion", { suggestionId }),
 };
 
 /* Types */
@@ -284,6 +303,42 @@ export type ImportSummaryDto = {
 	skipped: number,
 };
 
+export type InboxNoteDto = InboxNoteDto_Serialize | InboxNoteDto_Deserialize;
+
+export type InboxNoteDto_Deserialize = {
+	page: PageDto_Deserialize,
+	/**  The app that wrote the note, e.g. "Claude Code". */
+	origin_app: string,
+};
+
+export type InboxNoteDto_Serialize = {
+	page: PageDto_Serialize,
+	/**  The app that wrote the note, e.g. "Claude Code". */
+	origin_app: string,
+};
+
+export type InboxStatusDto = {
+	/**  The pinned Inbox page, created on first use. */
+	page_id: string,
+	/**  How many things wait: notes plus suggested edits. */
+	count: number | null,
+};
+
+export type InboxSuggestionDto = {
+	id: string,
+	target_page_id: string,
+	target_title: string,
+	origin_app: string,
+	/**  The Markdown the page would become. */
+	proposal: string,
+	/**  The page's Markdown right now, to build the difference. */
+	base: string,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	/**  True when the target changed since the suggestion was made. */
+	page_changed: boolean,
+};
+
 /**  The single error type that crosses the IPC boundary. */
 export type IpcError = {
 	code: ErrorCode,
@@ -359,6 +414,11 @@ export type PageGraphDto = {
 export type PageLinkDto = {
 	source: string,
 	target: string,
+};
+
+export type PageOriginDto = {
+	page_id: string,
+	app: string,
 };
 
 export type PageStateDto = PageStateDto_Serialize | PageStateDto_Deserialize;
@@ -501,6 +561,11 @@ export type SearchHitDto_Serialize = {
 	page: PageDto_Serialize,
 	/**  Text around the match. Matched words sit between U+0002 and U+0003. */
 	snippet: string,
+};
+
+export type SuggestionAcceptDto = {
+	applied: boolean,
+	page_changed: boolean,
 };
 
 export type TextPreviewDto = {

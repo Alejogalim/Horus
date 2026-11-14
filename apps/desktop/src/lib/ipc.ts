@@ -13,6 +13,7 @@ import {
   type GitInfoDto_Serialize,
   type ProjectFileDto_Serialize,
   type TextPreviewDto,
+  type InboxNoteDto_Serialize,
   type VaultStatus,
   type ScopeInput,
   type ExportSummaryDto,
@@ -131,6 +132,34 @@ export interface PageState {
   page: Page;
   /** Full Yjs state as a v1 update. */
   state: Uint8Array;
+}
+
+export interface InboxStatus {
+  /** The pinned Inbox page, created on first use. */
+  pageId: string;
+  /** Notes plus suggested edits waiting for review. */
+  count: number;
+}
+
+export interface InboxNote {
+  page: Page;
+  /** The app that wrote the note, e.g. "Claude Code". */
+  originApp: string;
+}
+
+export interface InboxSuggestion {
+  id: string;
+  targetPageId: string;
+  targetTitle: string;
+  /** The app that proposed the edit. */
+  originApp: string;
+  /** The Markdown the page would become. */
+  proposal: string;
+  /** The page's Markdown right now. */
+  base: string;
+  createdAt: number;
+  /** True when the target changed since the suggestion was made. */
+  pageChanged: boolean;
 }
 
 export class IpcCallError extends Error {
@@ -393,4 +422,49 @@ export const ipc = {
     call(commands.appCloseReady(saved)).then(() => undefined),
   pageAppendUpdate: (pageId: string, update: Uint8Array): Promise<void> =>
     call(commands.pageAppendUpdate(pageId, bytesToBase64(update))).then(() => undefined),
+  /** The Inbox page, created on first use, and its waiting count. */
+  inboxStatus: async (): Promise<InboxStatus> => {
+    const status = await call(commands.inboxStatus());
+    return { pageId: status.page_id, count: status.count ?? 0 };
+  },
+  /** Notes waiting in the Inbox, oldest first. */
+  inboxList: async (): Promise<InboxNote[]> =>
+    (await call(commands.inboxList())).map((note: InboxNoteDto_Serialize) => ({
+      page: toPage(note.page),
+      originApp: note.origin_app,
+    })),
+  /** File a note under a page, or at the top level with null. */
+  inboxKeep: (pageId: string, parentId: string | null): Promise<void> =>
+    call(commands.inboxKeep(pageId, parentId)).then(done),
+  /** Send a waiting note to the trash. */
+  inboxDiscard: (pageId: string): Promise<void> =>
+    call(commands.inboxDiscard(pageId)).then(done),
+  /** Pages written by an app, keyed by page id, for the "from <app>" badge. */
+  inboxOrigins: async (): Promise<Record<string, string>> => {
+    const origins = await call(commands.inboxOrigins());
+    return Object.fromEntries(origins.map((origin) => [origin.page_id, origin.app]));
+  },
+  /** Suggested edits waiting for review, with the page's current Markdown. */
+  inboxSuggestions: async (): Promise<InboxSuggestion[]> =>
+    (await call(commands.inboxSuggestions())).map((suggestion) => ({
+      id: suggestion.id,
+      targetPageId: suggestion.target_page_id,
+      targetTitle: suggestion.target_title,
+      originApp: suggestion.origin_app,
+      proposal: suggestion.proposal,
+      base: suggestion.base,
+      createdAt: suggestion.created_at ?? 0,
+      pageChanged: suggestion.page_changed,
+    })),
+  /** Apply a proposal; with `force` it wins over a page that changed. */
+  inboxAcceptSuggestion: async (
+    suggestionId: string,
+    force: boolean,
+  ): Promise<{ applied: boolean; pageChanged: boolean }> => {
+    const outcome = await call(commands.inboxAcceptSuggestion(suggestionId, force));
+    return { applied: outcome.applied, pageChanged: outcome.page_changed };
+  },
+  /** Drop a proposal without touching the page. */
+  inboxRejectSuggestion: (suggestionId: string): Promise<void> =>
+    call(commands.inboxRejectSuggestion(suggestionId)).then(done),
 };

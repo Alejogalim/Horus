@@ -3313,6 +3313,188 @@ button.twisty:hover {
   font-size: 0.78rem;
 }
 
+/* ---------- Inbox ---------- */
+
+/* The Inbox sits above the page tree: a fixed entry with a waiting count. */
+.sidebar-inbox {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  margin-top: 0.55rem;
+  padding: 0.45rem 0.5rem;
+  border-radius: 4px;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.sidebar-inbox:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.sidebar-inbox[aria-current="page"] {
+  color: var(--text);
+  background: var(--raised);
+  box-shadow: inset 2px 0 0 var(--red);
+}
+.sidebar-inbox .icon {
+  color: var(--faint);
+}
+.sidebar-inbox[aria-current="page"] .icon {
+  color: var(--red);
+}
+.inbox-count {
+  flex: none;
+  min-width: 1.35rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--red) 18%, transparent);
+  color: var(--red);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  text-align: center;
+}
+
+/* "from <app>": quiet, so it never competes with the page's own text. */
+.origin-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.4rem;
+  border: 1px solid color-mix(in srgb, var(--red) 35%, var(--line));
+  border-radius: 3px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+.inbox-lead {
+  margin-top: 0.8rem;
+  max-width: 34rem;
+  color: var(--muted);
+}
+.inbox-empty {
+  padding: 2.5rem 0;
+  color: var(--faint);
+}
+.inbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-top: 2rem;
+}
+.inbox-item {
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+  animation: settle 0.22s var(--ease) both;
+}
+.inbox-item-title {
+  color: var(--text);
+  font-size: 1.15rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.inbox-item-title:hover {
+  color: var(--red);
+}
+.inbox-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin-top: 0.45rem;
+}
+.inbox-date {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--faint);
+}
+.inbox-item-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+.inbox-item-actions .btn {
+  padding: 0.4rem 0.8rem;
+}
+
+/* Suggested edits: the proposal as a line difference. */
+.inbox-section {
+  margin-top: 2rem;
+}
+.inbox-section-title {
+  padding: 0 0.2rem 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.diff {
+  margin-top: 0.8rem;
+  max-height: 22rem;
+  overflow: auto;
+  padding: 0.35rem 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--base) 70%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.diff-line {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0 0.6rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.diff-sign {
+  flex: none;
+  width: 1ch;
+  color: var(--faint);
+  user-select: none;
+}
+.diff-text {
+  min-width: 0;
+}
+.diff-removed {
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+}
+.diff-removed .diff-sign,
+.diff-removed .diff-text {
+  color: color-mix(in srgb, var(--red) 80%, var(--text));
+}
+.diff-added {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.diff-added .diff-sign {
+  color: var(--text);
+}
+.diff-same .diff-text {
+  color: var(--muted);
+}
+.inbox-warning {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.8rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  font-size: 0.85rem;
+}
+.inbox-warning .icon {
+  margin-top: 0.15em;
+  color: var(--red);
+}
 /* ---------- Private pages ---------- */
 
 /* A Private page and its subpages are read by nobody but their owner. The mark

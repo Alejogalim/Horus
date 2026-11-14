@@ -480,13 +480,54 @@ fn handle_http(request: Request, backend: &dyn Backend, limiter: &Mutex<RateLimi
                 );
                 return;
             };
-            let input = match route_input(&route, &params, &query) {
+            let mut input = match route_input(&route, &params, &query) {
                 Ok(input) => input,
                 Err(error) => {
                     respond_error(request, &error);
                     return;
                 }
             };
+            // A friendly POST route takes its arguments as a JSON body, the
+            // same shape `POST /v1/tools/<name>` accepts. Only keys the tool
+            // declares are kept, so a route cannot smuggle an argument.
+            if method == "POST" {
+                match read_body(&mut request) {
+                    Ok(bytes) if bytes.is_empty() => {}
+                    Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                        Ok(serde_json::Value::Object(values)) => {
+                            let declared = registry::find(route.tool)
+                                .and_then(|tool| tool.input().get("properties").cloned())
+                                .and_then(|properties| properties.as_object().cloned())
+                                .unwrap_or_default();
+                            if let serde_json::Value::Object(current) = &mut input {
+                                for (key, value) in values {
+                                    if declared.contains_key(&key) {
+                                        current.insert(key, value);
+                                    }
+                                }
+                            }
+                        }
+                        Ok(_) => {
+                            respond_error(
+                                request,
+                                &DoorError::invalid_input("the body must be a JSON object"),
+                            );
+                            return;
+                        }
+                        Err(_) => {
+                            respond_error(
+                                request,
+                                &DoorError::invalid_input("the body is not JSON"),
+                            );
+                            return;
+                        }
+                    },
+                    Err(error) => {
+                        respond_error(request, &error);
+                        return;
+                    }
+                }
+            }
             match service::handle_resource(backend, &token, route.tool, input) {
                 Ok(output) => respond_json(request, 200, output.value),
                 Err(error) => respond_error(request, &error),

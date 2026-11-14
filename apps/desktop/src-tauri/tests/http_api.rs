@@ -277,6 +277,12 @@ fn route(
                 .unwrap_or(key.as_str());
             input.insert(target.to_owned(), Value::String(value));
         }
+        // A friendly POST route takes a JSON body, as the app's transport does.
+        if method == "POST" && !body.is_empty() {
+            if let Ok(Value::Object(values)) = serde_json::from_slice::<Value>(body) {
+                input.extend(values);
+            }
+        }
         return match service::handle_resource(vault, token, route.tool, Value::Object(input)) {
             Ok(output) => ok_reply(output.value),
             Err(error) => error_reply(&error),
@@ -433,7 +439,13 @@ fn vault_and_server() -> (HttpServer, Arc<Vault>) {
         let (_, token) = apps::create(
             workspace.store().conn(),
             "curl",
-            AppScopes::life_read(),
+            AppScopes {
+                sections: std::collections::BTreeSet::from([
+                    horus_core::door::scopes::LIFE_READ.to_owned(),
+                    horus_core::door::scopes::LIFE_INBOX.to_owned(),
+                ]),
+                ..Default::default()
+            },
             false,
             1,
         )
@@ -531,6 +543,64 @@ fn curl_can_read_the_tree_with_a_token() {
         reader_markdown.contains("[[Private page]]"),
         "{reader_markdown}"
     );
+}
+
+#[test]
+fn curl_can_write_a_note_to_the_inbox_but_not_a_private_page() {
+    let (server, vault) = vault_and_server();
+
+    // POST /v1/inbox is the friendly route for add_to_inbox.
+    let note_body = json!({
+        "title": "Saved summary",
+        "markdown": "## Facts\n\n- one",
+    })
+    .to_string();
+    let reply = call(
+        server.port,
+        "POST",
+        "/v1/inbox",
+        Some(&vault.token),
+        Some(&note_body),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let note: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(note["title"], "Saved summary");
+    assert_eq!(note["origin_app"], "curl");
+    let note_id = note["id"].as_str().unwrap().to_owned();
+
+    // The note is a real page under the Inbox, readable through the read door.
+    let page = call(
+        server.port,
+        "GET",
+        &format!("/v1/pages/{note_id}"),
+        Some(&vault.token),
+        None,
+    );
+    assert_eq!(page.status, 200, "{}", page.body);
+    let page: Value = serde_json::from_str(&page.body).unwrap();
+    assert!(
+        page["markdown"].as_str().unwrap().contains("Facts"),
+        "{page}"
+    );
+
+    // suggest_edit on a Private page answers not_found, like a read would.
+    let private_id = {
+        let mut guard = vault.workspace.lock().unwrap();
+        let ws = guard.as_mut().unwrap();
+        let page = ws.create_page("Private notes", None, None).unwrap();
+        ws.set_page_private(page.id, true).unwrap();
+        page.id
+    };
+    let reply = call(
+        server.port,
+        "POST",
+        "/v1/tools/suggest_edit",
+        Some(&vault.token),
+        Some(&json!({ "page_id": private_id.to_string(), "markdown": "x" }).to_string()),
+    );
+    assert_eq!(reply.status, 404, "{}", reply.body);
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(body["error"]["code"], "not_found");
 }
 
 #[test]

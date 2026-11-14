@@ -20,6 +20,7 @@
 //! | [`context`] | What a tool handler receives |
 //! | [`log`] | The access log |
 //! | [`life`] | The Life tools |
+//! | [`inbox`] | The Inbox write tools |
 //!
 //! # Adding a tool from another part of Horus
 //!
@@ -31,6 +32,7 @@
 pub mod apps;
 pub mod context;
 pub mod error;
+pub mod inbox;
 pub mod life;
 pub mod log;
 pub mod ratelimit;

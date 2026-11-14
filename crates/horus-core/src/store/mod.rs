@@ -13,6 +13,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (2, include_str!("migrations/0002_organise.sql")),
     (3, include_str!("migrations/0003_index.sql")),
     (4, include_str!("migrations/0004_door.sql")),
+    (5, include_str!("migrations/0005_inbox.sql")),
 ];
 
 /// One open, keyed connection. M0 uses a single connection; the writer
@@ -116,13 +117,11 @@ mod tests {
         let path = dir.path().join("v.db");
         {
             let store = Store::open(&path, &key(1)).unwrap();
-            let v: u32 = store
+            let applied: i64 = store
                 .conn()
-                .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
-                    r.get(0)
-                })
+                .query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(v, MIGRATIONS.len() as u32);
+            assert_eq!(applied, MIGRATIONS.len() as i64);
             let fk: i64 = store
                 .conn()
                 .query_row("PRAGMA foreign_keys", [], |r| r.get(0))

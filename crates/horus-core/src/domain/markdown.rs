@@ -761,6 +761,42 @@ pub fn markdown_to_page_with(markdown: &str, resolvers: &Resolvers<'_>) -> Resul
     Ok(txn.encode_state_as_update_v1(&StateVector::default()))
 }
 
+/// Replace a page's whole body with `markdown`, expressed as one normal Yjs
+/// update against its current state. Applying it to the stored state removes
+/// the old blocks and inserts the new ones, so history and the index see an
+/// ordinary change rather than a rewritten document.
+pub fn replace_page_markdown(
+    state: &[u8],
+    markdown: &str,
+    resolve_link: &dyn Fn(&str) -> Option<Uuid>,
+) -> Result<Vec<u8>> {
+    let doc = Doc::new();
+    if !state.is_empty() {
+        let update = Update::decode_v1(state)
+            .map_err(|e| Error::Document(format!("stored update is corrupt: {e}")))?;
+        doc.transact_mut()
+            .apply_update(update)
+            .map_err(|e| Error::Document(format!("cannot apply update: {e}")))?;
+    }
+    let blocks = parse(
+        markdown,
+        Resolvers {
+            link: Some(resolve_link),
+            ..Resolvers::default()
+        },
+    );
+    let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
+    let mut txn = doc.transact_mut();
+    let len = fragment.len(&txn);
+    if len > 0 {
+        fragment.remove_range(&mut txn, 0, len);
+    }
+    for block in &blocks {
+        write_block(&fragment, &mut txn, block);
+    }
+    Ok(txn.encode_update_v1())
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum Block {
     Paragraph(Vec<Inline>),

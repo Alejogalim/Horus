@@ -19,7 +19,7 @@ use crate::{Error, Result};
 
 /// Read Life pages, their text, links and tags.
 pub const LIFE_READ: &str = "life:read";
-/// Write notes into the Inbox. Arrives with slice 1.8.
+/// Write notes into the Inbox and propose edits the owner reviews.
 pub const LIFE_INBOX: &str = "life:inbox";
 /// Read collections and their entries. Arrives with the collections part.
 pub const COLLECTIONS_READ: &str = "collections:read";
