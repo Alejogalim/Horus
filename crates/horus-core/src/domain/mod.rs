@@ -20,12 +20,19 @@ use crate::{Error, Result};
 mod backup;
 mod git;
 mod index;
+mod markdown;
+#[cfg(test)]
+mod markdown_test;
 mod preview;
 mod projects;
 mod summary;
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
 pub use git::{git_info, ChangedFile, Commit, GitInfo};
 pub use index::{PageGraph, SearchHit, INDEX_BATCH, MAX_SEARCH_RESULTS};
+pub use markdown::{
+    markdown_to_page, page_markdown, page_markdown_doc, page_plain_text, page_to_markdown,
+    MarkdownOptions, FRAGMENT as MARKDOWN_FRAGMENT,
+};
 pub use preview::{
     image_mime, read_image, read_text, TextPreview, MAX_IMAGE_BYTES, MAX_TEXT_BYTES,
 };
@@ -506,6 +513,27 @@ impl Workspace {
             page,
             state: merge(base.as_deref(), &updates)?,
         })
+    }
+
+    /// A page and its body as Markdown, the way `lib/markdown.ts` writes it.
+    /// The title lookup is how `[[links]]` find their current names.
+    pub fn page_markdown(
+        &self,
+        page_id: Uuid,
+        titles: &dyn Fn(Uuid) -> Option<String>,
+    ) -> Result<String> {
+        let loaded = self.load_page(page_id)?;
+        markdown::page_markdown(
+            &loaded.page.title,
+            &loaded.state,
+            &markdown::MarkdownOptions::titles(titles),
+        )
+    }
+
+    /// A page's words with no Markdown around them.
+    pub fn page_plain_text(&self, page_id: Uuid) -> Result<String> {
+        let loaded = self.load_page(page_id)?;
+        markdown::page_plain_text(&loaded.state)
     }
 }
 
