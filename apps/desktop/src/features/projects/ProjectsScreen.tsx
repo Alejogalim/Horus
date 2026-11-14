@@ -8,6 +8,8 @@ import { projectInfo, type ProjectFile } from "../../lib/projectInfo";
 import { Graph, type FocusTarget } from "./Graph";
 import { ProjectCards } from "./ProjectCards";
 import { ProjectPage } from "./ProjectPage";
+import { Treemap } from "./Treemap";
+import { findTourNote, parseTourState, type TourStop } from "./tour";
 import {
   buildGraph,
   entryNode,
@@ -30,6 +32,16 @@ const FOLDER_POLL_MS = 4000;
 const PROJECT_POLL_MS = 12_000;
 
 const NO_GRAPH: PageGraph = { links: [], tags: [] };
+
+/** What the Map is showing: the graph, or the size map. */
+type MapMode = "graph" | "size";
+
+/** A tour being followed, and the stop it is on. */
+interface TourSession {
+  projectId: string;
+  stops: TourStop[];
+  index: number;
+}
 
 const failOpen = (error: unknown, name?: string) =>
   error instanceof IpcCallError && error.code === "unavailable"
@@ -55,6 +67,13 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
   /** The project's whole file list, for quick open and recent files; null while unread. */
   const [files, setFiles] = useState<ProjectFile[] | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
+  /** Whether the Map shows the graph or the size map, and the size map's project. */
+  const [mapMode, setMapMode] = useState<MapMode>("graph");
+  const [mapProjectId, setMapProjectId] = useState<string | null>(null);
+  /** The size map's file list; null while it is being read. */
+  const [mapFiles, setMapFiles] = useState<ProjectFile[] | null>(null);
+  const [tour, setTour] = useState<TourSession | null>(null);
+  const [tourBusy, setTourBusy] = useState(false);
   /** The `open` map as of the last render, for callbacks that must not re-subscribe. */
   const openNow = useRef(open);
   useEffect(() => {
@@ -64,6 +83,19 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
   const graph = useMemo(() => buildGraph(projects, pages, open, pageGraph, show), [projects, pages, open, pageGraph, show]);
   const target = selected ? graph.targets.get(selected) : undefined;
   const openedProject = opened ? (projects.find((project) => project.id === opened) ?? null) : null;
+  /** The project the size map shows: the chosen one, else the first that exists. */
+  const mapProject = useMemo(
+    () =>
+      projects.find((project) => project.id === mapProjectId) ??
+      projects.find((project) => project.available) ??
+      projects[0] ??
+      null,
+    [projects, mapProjectId],
+  );
+  const mapProjectKey = mapProject?.id ?? null;
+  const mapProjectAvailable = mapProject?.available ?? false;
+  const targetTour = target?.kind === "project" ? findTourNote(pages, target.project.id) : null;
+  const tourStop = tour ? tour.stops[tour.index] : undefined;
 
   // Links and tags live in the page documents, so they are read back whenever
   // the page list changes (and once when the screen opens).
@@ -179,6 +211,92 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
     setSelected(entryNode(project.id, relPath));
     setPreview(relPath);
   }, []);
+
+  // The size map reads the project's whole file list while it is showing.
+  useEffect(() => {
+    setMapFiles(null);
+    if (mapMode !== "size" || !mapProjectKey || !mapProjectAvailable) return;
+    let live = true;
+    projectInfo.files(mapProjectKey).then(
+      (list) => {
+        if (live) setMapFiles(list);
+      },
+      () => {
+        if (live) setMapFiles([]);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [mapMode, mapProjectKey, mapProjectAvailable]);
+
+  /** Opens a file's folders in the graph, selects its node and centres it. */
+  const focusPath = useCallback(async (project: Project, relPath: string) => {
+    const folders = relPath.split("/").slice(0, -1).filter(Boolean);
+    const targets = [{ nodeId: projectNode(project.id), relDir: "" }];
+    let dir = "";
+    for (const part of folders) {
+      dir = dir ? `${dir}/${part}` : part;
+      targets.push({ nodeId: entryNode(project.id, dir), relDir: dir });
+    }
+    const results = await Promise.all(
+      targets.map(async ({ nodeId, relDir }) => {
+        if (openNow.current.has(nodeId)) return null;
+        try {
+          return [nodeId, await ipc.projectEntries(project.id, relDir)] as const;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    setOpen((current) => {
+      const next = new Map(current);
+      for (const result of results) if (result) next.set(result[0], result[1]);
+      return next;
+    });
+    const id = relPath ? entryNode(project.id, relPath) : projectNode(project.id);
+    setSelected(id);
+    setFocus((current) => ({ id, nonce: (current?.nonce ?? 0) + 1 }));
+  }, []);
+
+  /** Reads the project's tour note and follows it on the Map. */
+  const startTour = async (project: Project) => {
+    const note = findTourNote(pages, project.id);
+    if (!note) return;
+    setTourBusy(true);
+    try {
+      const loaded = await ipc.pageLoad(note.id);
+      const stops = parseTourState(loaded.state);
+      if (stops.length === 0) {
+        report('That tour has no "path: sentence" lines yet.');
+        return;
+      }
+      setView("map");
+      setMapMode("graph");
+      setMapProjectId(project.id);
+      setTour({ projectId: project.id, stops, index: 0 });
+      await focusPath(project, stops[0]!.path);
+    } catch {
+      report("That tour couldn't be read.");
+    } finally {
+      setTourBusy(false);
+    }
+  };
+
+  const tourStep = async (delta: number) => {
+    if (!tour) return;
+    const index = Math.max(0, Math.min(tour.stops.length - 1, tour.index + delta));
+    setTour({ ...tour, index });
+    const project = projects.find((candidate) => candidate.id === tour.projectId);
+    const stop = tour.stops[index];
+    if (project && stop) await focusPath(project, stop.path);
+  };
+
+  const openFileFromMap = (project: Project, relPath: string) => {
+    setView("projects");
+    setOpened(project.id);
+    revealFile(project, relPath);
+  };
 
   // Ctrl+P on the project page: the quick open picker over the whole file list.
   const onProjectPage = view === "projects" && openedProject !== null;
@@ -466,7 +584,7 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
           </button>
           <p className="crumbs">
             <span>projects</span>
-            {view === "map" && target && target.kind !== "note" && target.kind !== "tag" && (
+            {view === "map" && mapMode === "graph" && target && target.kind !== "note" && target.kind !== "tag" && (
               <>
                 <span className="crumbs-sep" aria-hidden="true">
                   /
@@ -475,6 +593,14 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                   {target.project.name}
                   {target.kind === "entry" && `/${target.entry.relPath}`}
                 </span>
+              </>
+            )}
+            {view === "map" && mapMode === "size" && mapProject && (
+              <>
+                <span className="crumbs-sep" aria-hidden="true">
+                  /
+                </span>
+                <span className="crumbs-here">{mapProject.name}</span>
               </>
             )}
             {view === "projects" && openedProject && (
@@ -497,6 +623,17 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
           </div>
 
           {view === "map" && (
+            <div className="view-tabs" role="group" aria-label="Map view">
+              <button className="view-tab" aria-pressed={mapMode === "graph"} onClick={() => setMapMode("graph")}>
+                Graph
+              </button>
+              <button className="view-tab" aria-pressed={mapMode === "size"} onClick={() => setMapMode("size")}>
+                Size map
+              </button>
+            </div>
+          )}
+
+          {view === "map" && mapMode === "graph" && (
             <div className="graph-tools">
               <label className="search-field">
                 <Icon name="search" />
@@ -528,9 +665,27 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
             </div>
           )}
 
+          {view === "map" && mapMode === "size" && projects.length > 1 && (
+            <label className="map-project">
+              <span className="sr-only">Project for the size map</span>
+              <select
+                value={mapProject?.id ?? ""}
+                onChange={(event) => setMapProjectId(event.target.value)}
+              >
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
           <p className="save">
             {view === "map"
-              ? `${graph.nodes.length} ${graph.nodes.length === 1 ? "node" : "nodes"}`
+              ? mapMode === "size"
+                ? `${mapFiles?.length ?? 0} ${mapFiles?.length === 1 ? "file" : "files"}`
+                : `${graph.nodes.length} ${graph.nodes.length === 1 ? "node" : "nodes"}`
               : `${projects.length} ${projects.length === 1 ? "project" : "projects"}`}
           </p>
         </header>
@@ -549,6 +704,16 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
               Add folder
             </button>
           </div>
+        ) : mapMode === "size" && mapProject ? (
+          <div className="graph-wrap">
+            <Treemap
+              key={mapProject.id}
+              files={mapFiles}
+              name={mapProject.name}
+              missing={!mapProject.available}
+              onOpenFile={(relPath) => openFileFromMap(mapProject, relPath)}
+            />
+          </div>
         ) : (
           <div className="graph-wrap">
             <Graph
@@ -564,43 +729,6 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
               {!target && (
                 <>
                   <h3 className="inspector-title">Graph</h3>
-                  <ul className="legend">
-                    <li>
-                      <span className="legend-dot legend-project" /> project
-                    </li>
-                    {show.files && (
-                      <>
-                        <li>
-                          <span className="legend-dot legend-dir" /> folder
-                        </li>
-                        <li>
-                          <span className="legend-dot legend-file" /> file
-                        </li>
-                      </>
-                    )}
-                    {show.notes && (
-                      <li>
-                        <span className="legend-dot legend-note" /> note
-                      </li>
-                    )}
-                    {show.tags && show.notes && (
-                      <li>
-                        <span className="legend-dot legend-tag" /> tag
-                      </li>
-                    )}
-                    {show.notes && (
-                      <>
-                        <li>
-                          <span className="legend-line" /> link
-                        </li>
-                        {show.tags && (
-                          <li>
-                            <span className="legend-line legend-line-tag" /> tag edge
-                          </li>
-                        )}
-                      </>
-                    )}
-                  </ul>
                   <p className="inspector-text">
                     Click a project or folder to open or close it. Drag to move things, scroll to zoom.
                   </p>
@@ -625,6 +753,15 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                   >
                     Project page
                   </button>
+                  {targetTour && (
+                    <button
+                      className="btn btn-quiet btn-wide"
+                      onClick={() => void startTour(target.project)}
+                      disabled={tourBusy}
+                    >
+                      Start tour
+                    </button>
+                  )}
                   {target.project.available && (
                     <button className="btn btn-quiet btn-wide" onClick={() => void openInSystem(target.project, "")}>
                       Open folder
@@ -695,6 +832,34 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                 </>
               )}
             </aside>
+            {tour && tourStop && (
+              <aside className="tour-card" aria-live="polite" aria-label="Guided tour">
+                <p className="tour-count">
+                  Stop {tour.index + 1} of {tour.stops.length}
+                </p>
+                <p className="tour-path">{tourStop.path}</p>
+                <p className="tour-text">{tourStop.text}</p>
+                <div className="tour-actions">
+                  <button
+                    className="btn btn-quiet"
+                    onClick={() => void tourStep(-1)}
+                    disabled={tour.index === 0}
+                  >
+                    Previous
+                  </button>
+                  <button
+                    className="btn btn-quiet"
+                    onClick={() => void tourStep(1)}
+                    disabled={tour.index >= tour.stops.length - 1}
+                  >
+                    Next
+                  </button>
+                  <button className="btn btn-quiet" onClick={() => setTour(null)}>
+                    End
+                  </button>
+                </div>
+              </aside>
+            )}
           </div>
           ))}
         {view === "projects" && (
@@ -708,6 +873,7 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                 preview={preview}
                 onBack={() => setOpened(null)}
                 onMap={() => showOnMap(openedProject)}
+                onStartTour={() => void startTour(openedProject)}
                 onOpenFolder={() => void openInSystem(openedProject, "")}
                 onOpenFile={(relPath) => void openInSystem(openedProject, relPath)}
                 onToggleFolder={(relDir) => {
