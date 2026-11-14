@@ -8,6 +8,8 @@ import {
   type ErrorCode,
   type IpcError,
   type PageDto_Serialize,
+  type ProjectSummaryDto_Serialize,
+  type GitInfoDto_Serialize,
   type VaultStatus,
 } from "./bindings";
 import { base64ToBytes, bytesToBase64 } from "./base64";
@@ -203,6 +205,12 @@ export const ipc = {
       relPath: entry.rel_path,
       isDir: entry.is_dir,
     })),
+  /** One walk of the project folder; snake_case fields, mapped by `projectInfo`. */
+  projectSummary: (projectId: string): Promise<ProjectSummaryDto_Serialize> =>
+    call(commands.projectSummary(projectId)),
+  /** Read-only git facts; null when the folder is not a repository. */
+  projectGit: (projectId: string): Promise<GitInfoDto_Serialize | null> =>
+    call(commands.projectGit(projectId)),
   pageLoad: async (pageId: string): Promise<PageState> => {
     const loaded = await call(commands.pageLoad(pageId));
     return { page: toPage(loaded.page), state: base64ToBytes(loaded.state) };

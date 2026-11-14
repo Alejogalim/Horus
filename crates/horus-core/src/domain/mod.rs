@@ -18,11 +18,18 @@ use crate::vault::{self, KdfParams, RecoveryKey, UnlockedVault};
 use crate::{Error, Result};
 
 mod backup;
+mod git;
 mod index;
 mod projects;
+mod summary;
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
+pub use git::{git_info, ChangedFile, Commit, GitInfo};
 pub use index::{PageGraph, SearchHit, INDEX_BATCH, MAX_SEARCH_RESULTS};
 pub use projects::{FileEntry, ProjectSummary, MAX_DIR_ENTRIES};
+pub use summary::{
+    folder_modified_ms, folder_summary, FolderSummary, LanguageInfo, ReadmeExcerpt,
+    MAX_WALK_ENTRIES,
+};
 
 /// Pending updates are folded into `page_docs` once a page reaches this many.
 pub const COMPACT_AFTER_UPDATES: i64 = 200;

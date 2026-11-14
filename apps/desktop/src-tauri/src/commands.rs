@@ -1,12 +1,15 @@
 //! Thin IPC layer: parse input, call `horus-core`, map the result.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use horus_core::domain::{
-    self, BackupInfo, FileEntry, PageState, PageSummary, ProjectSummary, Workspace,
+    self, BackupInfo, FileEntry, FolderSummary, PageState, PageSummary, ProjectSummary, Workspace,
 };
 use horus_core::vault::{self, RecoveryKey};
 use secrecy::{ExposeSecret, SecretString};
@@ -24,11 +27,23 @@ type IpcResult<T> = Result<T, IpcError>;
 /// The largest picture a drop may carry into a page (matches the editor).
 const MAX_DROPPED_IMAGE_BYTES: usize = 1_500_000;
 
+/// How long a project summary is reused, even when the folder did not change.
+const SUMMARY_TTL: Duration = Duration::from_secs(30);
+
+/// One cached folder walk, tagged with the folder's own modification time.
+struct CachedSummary {
+    folder_modified_ms: Option<i64>,
+    at: Instant,
+    summary: FolderSummary,
+}
+
 /// Lock status lives in `session`: it holds the open workspace only while
 /// unlocked, so while locked no data command can reach anything.
 pub struct AppState {
     data_dir: PathBuf,
     session: Session<Workspace>,
+    /// Folder walks, so a dashboard refresh does not re-walk every project.
+    summaries: Mutex<HashMap<Uuid, CachedSummary>>,
     /// Set while a window close waits for the webview to save its edits.
     pub close_pending: AtomicBool,
 }
@@ -38,8 +53,58 @@ impl AppState {
         Self {
             data_dir,
             session: Session::new(),
+            summaries: Mutex::new(HashMap::new()),
             close_pending: AtomicBool::new(false),
         }
+    }
+
+    /// A cached walk, valid while the folder's own mtime is unchanged and the
+    /// 30 seconds are not up.
+    fn cached_summary(
+        &self,
+        project_id: Uuid,
+        folder_modified_ms: Option<i64>,
+    ) -> Option<FolderSummary> {
+        self.summaries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&project_id)
+            .filter(|c| c.folder_modified_ms == folder_modified_ms && c.at.elapsed() < SUMMARY_TTL)
+            .map(|c| c.summary.clone())
+    }
+
+    /// Drop a cached walk: the project now points at another folder.
+    fn forget_summary(&self, project_id: Uuid) {
+        self.summaries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&project_id);
+    }
+
+    fn forget_summaries(&self) {
+        self.summaries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
+    fn store_summary(
+        &self,
+        project_id: Uuid,
+        folder_modified_ms: Option<i64>,
+        summary: FolderSummary,
+    ) {
+        self.summaries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                project_id,
+                CachedSummary {
+                    folder_modified_ms,
+                    at: Instant::now(),
+                    summary,
+                },
+            );
     }
 
     /// Whether the vault is open, without taking the workspace guard.
@@ -471,6 +536,8 @@ pub async fn vault_unlock(state: State<'_, AppState>, passphrase: String) -> Ipc
 #[specta::specta]
 pub async fn vault_lock(state: State<'_, AppState>) -> IpcResult<()> {
     state.session.lock();
+    // Cached folder walks hold README text: do not keep it while locked.
+    state.forget_summaries();
     Ok(())
 }
 
@@ -698,6 +765,7 @@ pub async fn project_relink(
         return Ok(false);
     };
     state.with_workspace(|ws| ws.relink_project(id, &folder))?;
+    state.forget_summary(id);
     Ok(true)
 }
 
@@ -871,7 +939,9 @@ async fn pick_folder(app: tauri::AppHandle) -> IpcResult<Option<PathBuf>> {
 pub async fn project_remove(state: State<'_, AppState>, project_id: String) -> IpcResult<()> {
     state.with_workspace(|_| Ok(()))?;
     let id = parse_project_id(&project_id)?;
-    state.with_workspace(|ws| ws.remove_project(id))
+    state.with_workspace(|ws| ws.remove_project(id))?;
+    state.forget_summary(id);
+    Ok(())
 }
 
 /// The contents of one folder of a project ("" is the project folder itself).
@@ -891,6 +961,158 @@ pub async fn project_entries(
             .map(FileEntryDto::from)
             .collect())
     })
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct ReadmeDto {
+    /// The file the excerpt came from, e.g. "README.md".
+    pub name: String,
+    /// The first ~2 KB, cut at a word.
+    pub excerpt: String,
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct LanguageDto {
+    pub name: String,
+    /// Total size of this language's files; the bar is drawn by bytes.
+    pub bytes: f64,
+    pub files: f64,
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct ProjectSummaryDto {
+    pub readme: Option<ReadmeDto>,
+    /// Top 5 languages by bytes, then "Other".
+    pub languages: Vec<LanguageDto>,
+    pub files: f64,
+    pub dirs: f64,
+    pub bytes: f64,
+    /// Newest file modification time, Unix milliseconds.
+    pub modified_at: Option<f64>,
+    /// True when the walk stopped at its 50,000-entry cap.
+    pub truncated: bool,
+}
+
+impl From<FolderSummary> for ProjectSummaryDto {
+    fn from(s: FolderSummary) -> Self {
+        Self {
+            readme: s.readme.map(|r| ReadmeDto {
+                name: r.name,
+                excerpt: r.excerpt,
+            }),
+            languages: s
+                .languages
+                .into_iter()
+                .map(|l| LanguageDto {
+                    name: l.name,
+                    bytes: l.bytes as f64,
+                    files: l.files as f64,
+                })
+                .collect(),
+            files: s.files as f64,
+            dirs: s.dirs as f64,
+            bytes: s.bytes as f64,
+            modified_at: s.modified_at.map(|ms| ms as f64),
+            truncated: s.truncated,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct CommitDto {
+    /// Short hash.
+    pub hash: String,
+    pub subject: String,
+    pub author: String,
+    /// Commit time, Unix milliseconds.
+    pub at: f64,
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct ChangedFileDto {
+    /// Relative to the project folder, `/` separated.
+    pub path: String,
+    /// Git's two-letter code, e.g. " M" or "??".
+    pub status: String,
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct GitInfoDto {
+    /// The current branch, or null on a detached HEAD.
+    pub branch: Option<String>,
+    /// Newest first, at most 10.
+    pub commits: Vec<CommitDto>,
+    pub changed: Vec<ChangedFileDto>,
+}
+
+impl From<domain::GitInfo> for GitInfoDto {
+    fn from(g: domain::GitInfo) -> Self {
+        Self {
+            branch: g.branch,
+            commits: g
+                .commits
+                .into_iter()
+                .map(|c| CommitDto {
+                    hash: c.hash,
+                    subject: c.subject,
+                    author: c.author,
+                    at: c.at as f64,
+                })
+                .collect(),
+            changed: g
+                .changed
+                .into_iter()
+                .map(|c| ChangedFileDto {
+                    path: c.path,
+                    status: c.status,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn project_summary(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> IpcResult<ProjectSummaryDto> {
+    state.with_workspace(|_| Ok(()))?;
+    let id = parse_project_id(&project_id)?;
+    let root = state.with_workspace(|ws| ws.project_root(id))?;
+    let modified = domain::folder_modified_ms(&root);
+    if let Some(cached) = state.cached_summary(id, modified) {
+        return Ok(cached.into());
+    }
+    // Walking a large folder is slow: keep it off the async worker threads.
+    let walked = tauri::async_runtime::spawn_blocking(move || domain::folder_summary(&root))
+        .await
+        .map_err(|_| IpcError::internal())?;
+    state.store_summary(id, modified, walked.clone());
+    Ok(walked.into())
+}
+
+/// Read-only git facts: branch, recent commits and uncommitted changes. Null
+/// when the folder is not a repository or git is not installed.
+#[tauri::command]
+#[specta::specta]
+pub async fn project_git(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> IpcResult<Option<GitInfoDto>> {
+    state.with_workspace(|_| Ok(()))?;
+    let id = parse_project_id(&project_id)?;
+    // A folder that is not on this device has no git facts to show.
+    let root = match state.with_workspace(|ws| ws.project_root(id)) {
+        Ok(root) => root,
+        Err(e) if e.code == ErrorCode::Unavailable => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    // The commands may take up to five seconds: never on the async threads.
+    let info = tauri::async_runtime::spawn_blocking(move || domain::git_info(&root))
+        .await
+        .map_err(|_| IpcError::internal())?;
+    Ok(info.map(GitInfoDto::from))
 }
 
 /// Where the vault lives on this device, so the user can see and back it up.

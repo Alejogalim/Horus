@@ -46,6 +46,12 @@ export const commands = {
 	projectRemove: (projectId: string) => __TAURI_INVOKE<null>("project_remove", { projectId }),
 	/**  The contents of one folder of a project ("" is the project folder itself). */
 	projectEntries: (projectId: string, relDir: string) => __TAURI_INVOKE<FileEntryDto[]>("project_entries", { projectId, relDir }),
+	projectSummary: (projectId: string) => __TAURI_INVOKE<ProjectSummaryDto_Serialize>("project_summary", { projectId }),
+	/**
+	 *  Read-only git facts: branch, recent commits and uncommitted changes. Null
+	 *  when the folder is not a repository or git is not installed.
+	 */
+	projectGit: (projectId: string) => __TAURI_INVOKE<GitInfoDto_Serialize | null>("project_git", { projectId }),
 	/**  Where the vault lives on this device, so the user can see and back it up. */
 	vaultLocation: () => __TAURI_INVOKE<string>("vault_location"),
 	/**
@@ -113,6 +119,22 @@ export type BackupDto = {
 	size_bytes: number | null,
 };
 
+export type ChangedFileDto = {
+	/**  Relative to the project folder, `/` separated. */
+	path: string,
+	/**  Git's two-letter code, e.g. " M" or "??". */
+	status: string,
+};
+
+export type CommitDto = {
+	/**  Short hash. */
+	hash: string,
+	subject: string,
+	author: string,
+	/**  Commit time, Unix milliseconds. */
+	at: number | null,
+};
+
 /**
  *  Stable, machine-readable error codes. The UI branches on these strings;
  *  never rename one.
@@ -126,10 +148,35 @@ export type FileEntryDto = {
 	is_dir: boolean,
 };
 
+export type GitInfoDto = GitInfoDto_Serialize | GitInfoDto_Deserialize;
+
+export type GitInfoDto_Deserialize = {
+	/**  The current branch, or null on a detached HEAD. */
+	branch?: string | null,
+	/**  Newest first, at most 10. */
+	commits: CommitDto[],
+	changed: ChangedFileDto[],
+};
+
+export type GitInfoDto_Serialize = {
+	/**  The current branch, or null on a detached HEAD. */
+	branch: string | null,
+	/**  Newest first, at most 10. */
+	commits: CommitDto[],
+	changed: ChangedFileDto[],
+};
+
 /**  The single error type that crosses the IPC boundary. */
 export type IpcError = {
 	code: ErrorCode,
 	message: string,
+};
+
+export type LanguageDto = {
+	name: string,
+	/**  Total size of this language's files; the bar is drawn by bytes. */
+	bytes: number | null,
+	files: number | null,
 };
 
 export type PageDto = PageDto_Serialize | PageDto_Deserialize;
@@ -211,6 +258,41 @@ export type ProjectDto_Serialize = {
 	path: string | null,
 	/**  Whether that folder exists right now. */
 	available: boolean,
+};
+
+export type ProjectSummaryDto = ProjectSummaryDto_Serialize | ProjectSummaryDto_Deserialize;
+
+export type ProjectSummaryDto_Deserialize = {
+	readme?: ReadmeDto | null,
+	/**  Top 5 languages by bytes, then "Other". */
+	languages: LanguageDto[],
+	files: number | null,
+	dirs: number | null,
+	bytes: number | null,
+	/**  Newest file modification time, Unix milliseconds. */
+	modified_at?: number | null,
+	/**  True when the walk stopped at its 50,000-entry cap. */
+	truncated: boolean,
+};
+
+export type ProjectSummaryDto_Serialize = {
+	readme: ReadmeDto | null,
+	/**  Top 5 languages by bytes, then "Other". */
+	languages: LanguageDto[],
+	files: number | null,
+	dirs: number | null,
+	bytes: number | null,
+	/**  Newest file modification time, Unix milliseconds. */
+	modified_at: number | null,
+	/**  True when the walk stopped at its 50,000-entry cap. */
+	truncated: boolean,
+};
+
+export type ReadmeDto = {
+	/**  The file the excerpt came from, e.g. "README.md". */
+	name: string,
+	/**  The first ~2 KB, cut at a word. */
+	excerpt: string,
 };
 
 export type SearchHitDto = SearchHitDto_Serialize | SearchHitDto_Deserialize;

@@ -21,6 +21,8 @@ const COMMANDS: &[&str] = &[
     "project_add",
     "project_remove",
     "project_entries",
+    "project_summary",
+    "project_git",
     "vault_location",
     "vault_recover",
     "vault_change_passphrase",

@@ -16,7 +16,7 @@ use crate::{Error, Result};
 pub const MAX_DIR_ENTRIES: usize = 400;
 
 /// Folders that are never worth drawing: dependencies and build output.
-const SKIPPED_DIRS: &[&str] = &[
+pub(super) const SKIPPED_DIRS: &[&str] = &[
     "node_modules",
     "target",
     "dist",
@@ -179,7 +179,8 @@ impl Workspace {
             .ok_or_else(|| Error::InvalidInput("no such file in this project".into()))
     }
 
-    fn project_root(&self, project_id: Uuid) -> Result<PathBuf> {
+    /// The real folder of a project on this device, resolved through symlinks.
+    pub fn project_root(&self, project_id: Uuid) -> Result<PathBuf> {
         ensure_project(self.store.conn(), project_id)?;
         let root: Option<String> = self
             .store

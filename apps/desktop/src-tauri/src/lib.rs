@@ -28,6 +28,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::project_add,
         commands::project_remove,
         commands::project_entries,
+        commands::project_summary,
+        commands::project_git,
         commands::vault_location,
         commands::vault_recover,
         commands::vault_change_passphrase,

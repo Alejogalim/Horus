@@ -23,6 +23,8 @@
     "allow-project-add",
     "allow-project-remove",
     "allow-project-entries",
+    "allow-project-summary",
+    "allow-project-git",
     "allow-vault-location",
     "allow-vault-recover",
     "allow-vault-change-passphrase",

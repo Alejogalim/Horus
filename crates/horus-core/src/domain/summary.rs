@@ -1,0 +1,343 @@
+//! One walk of a project folder: how big it is, what it is written in, and
+//! the start of its README. Used by the dashboard cards.
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::Path;
+use std::time::UNIX_EPOCH;
+
+use serde::Serialize;
+
+use super::projects::SKIPPED_DIRS;
+
+/// A walk stops after this many entries (files and folders together).
+pub const MAX_WALK_ENTRIES: usize = 50_000;
+
+/// How much of the README is kept.
+const README_BYTES: u64 = 2048;
+const README_NAMES: &[&str] = &["README.md", "README", "readme.md"];
+
+/// Languages by file extension. Files with anything else count as "Other".
+const LANGUAGES: &[(&str, &str)] = &[
+    ("rs", "Rust"),
+    ("ts", "TypeScript"),
+    ("tsx", "TypeScript"),
+    ("mts", "TypeScript"),
+    ("js", "JavaScript"),
+    ("jsx", "JavaScript"),
+    ("mjs", "JavaScript"),
+    ("cjs", "JavaScript"),
+    ("py", "Python"),
+    ("go", "Go"),
+    ("java", "Java"),
+    ("kt", "Kotlin"),
+    ("swift", "Swift"),
+    ("c", "C"),
+    ("h", "C"),
+    ("cc", "C++"),
+    ("cpp", "C++"),
+    ("hpp", "C++"),
+    ("cs", "C#"),
+    ("rb", "Ruby"),
+    ("php", "PHP"),
+    ("lua", "Lua"),
+    ("dart", "Dart"),
+    ("html", "HTML"),
+    ("htm", "HTML"),
+    ("css", "CSS"),
+    ("scss", "SCSS"),
+    ("sass", "SCSS"),
+    ("less", "Less"),
+    ("json", "JSON"),
+    ("toml", "TOML"),
+    ("yaml", "YAML"),
+    ("yml", "YAML"),
+    ("md", "Markdown"),
+    ("sh", "Shell"),
+    ("bash", "Shell"),
+    ("zsh", "Shell"),
+    ("sql", "SQL"),
+    ("xml", "XML"),
+    ("vue", "Vue"),
+    ("svelte", "Svelte"),
+    ("ex", "Elixir"),
+    ("exs", "Elixir"),
+    ("hs", "Haskell"),
+    ("scala", "Scala"),
+    ("zig", "Zig"),
+    ("tex", "TeX"),
+];
+
+/// Languages kept on their own; the rest is summed into "Other".
+const TOP_LANGUAGES: usize = 5;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReadmeExcerpt {
+    /// The file the text came from, e.g. "README.md".
+    pub name: String,
+    /// The first ~2 KB, cut at a word.
+    pub excerpt: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LanguageInfo {
+    pub name: String,
+    pub bytes: u64,
+    pub files: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
+pub struct FolderSummary {
+    pub readme: Option<ReadmeExcerpt>,
+    /// Top 5 languages by bytes, then "Other".
+    pub languages: Vec<LanguageInfo>,
+    pub files: u64,
+    pub dirs: u64,
+    pub bytes: u64,
+    /// Newest modification time seen, Unix milliseconds.
+    pub modified_at: Option<i64>,
+    /// True when the walk stopped at [`MAX_WALK_ENTRIES`].
+    pub truncated: bool,
+}
+
+/// The folder's own modification time, Unix milliseconds. The summary is
+/// reused while this does not change.
+pub fn folder_modified_ms(root: &Path) -> Option<i64> {
+    let modified = std::fs::metadata(root).ok()?.modified().ok()?;
+    Some(modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64)
+}
+
+/// Walk `root` once. Hidden entries, dependency folders and symlinks are
+/// skipped; unreadable entries are left out instead of failing the walk.
+pub fn folder_summary(root: &Path) -> FolderSummary {
+    let mut summary = FolderSummary {
+        modified_at: folder_modified_ms(root),
+        ..FolderSummary::default()
+    };
+    let mut counts: HashMap<&'static str, (u64, u64)> = HashMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    let mut seen = 0usize;
+
+    'walk: while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            if seen >= MAX_WALK_ENTRIES {
+                summary.truncated = true;
+                break 'walk;
+            }
+            let Ok(entry) = entry else { continue };
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            seen += 1;
+            if kind.is_dir() {
+                if SKIPPED_DIRS.contains(&name.as_str()) {
+                    continue;
+                }
+                summary.dirs += 1;
+                stack.push(entry.path());
+                continue;
+            }
+            summary.files += 1;
+            let Ok(meta) = entry.metadata() else { continue };
+            summary.bytes += meta.len();
+            if let Some(modified) = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            {
+                let ms = modified.as_millis() as i64;
+                summary.modified_at = Some(summary.modified_at.map_or(ms, |seen| seen.max(ms)));
+            }
+            let language = language_of(&name);
+            let count = counts.entry(language).or_default();
+            count.0 += meta.len();
+            count.1 += 1;
+        }
+    }
+
+    summary.languages = top_languages(counts);
+    summary.readme = readme_excerpt(root);
+    summary
+}
+
+fn language_of(file_name: &str) -> &'static str {
+    let Some(ext) = file_name.rsplit_once('.').map(|(_, ext)| ext) else {
+        return "Other";
+    };
+    let ext = ext.to_ascii_lowercase();
+    LANGUAGES
+        .iter()
+        .find(|(e, _)| *e == ext)
+        .map_or("Other", |(_, name)| name)
+}
+
+fn top_languages(counts: HashMap<&'static str, (u64, u64)>) -> Vec<LanguageInfo> {
+    let mut all: Vec<LanguageInfo> = counts
+        .into_iter()
+        .map(|(name, (bytes, files))| LanguageInfo {
+            name: name.to_owned(),
+            bytes,
+            files,
+        })
+        .collect();
+    all.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+    if all.len() <= TOP_LANGUAGES {
+        return all;
+    }
+    let rest = all.split_off(TOP_LANGUAGES);
+    let mut other = LanguageInfo {
+        name: "Other".into(),
+        bytes: 0,
+        files: 0,
+    };
+    for language in rest {
+        other.bytes += language.bytes;
+        other.files += language.files;
+    }
+    if let Some(existing) = all.iter_mut().find(|l| l.name == "Other") {
+        existing.bytes += other.bytes;
+        existing.files += other.files;
+    } else {
+        all.push(other);
+    }
+    all
+}
+
+/// The first ~2 KB of the folder's README, cut at a word.
+fn readme_excerpt(root: &Path) -> Option<ReadmeExcerpt> {
+    for name in README_NAMES {
+        let path = root.join(name);
+        let Ok(file) = std::fs::File::open(&path) else {
+            continue;
+        };
+        if !file.metadata().is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let mut buf = Vec::new();
+        if file.take(README_BYTES).read_to_end(&mut buf).is_err() {
+            continue;
+        }
+        let mut text = String::from_utf8_lossy(&buf).into_owned();
+        if buf.len() as u64 == README_BYTES {
+            if let Some(cut) = text.rfind(char::is_whitespace) {
+                text.truncate(cut);
+            }
+        }
+        return Some(ReadmeExcerpt {
+            name: (*name).to_owned(),
+            excerpt: text.trim().to_owned(),
+        });
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn write(path: &Path, bytes: usize) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "x".repeat(bytes)).unwrap();
+    }
+
+    #[test]
+    fn walks_the_folder_with_the_usual_skip_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("src/nested")).unwrap();
+        fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        fs::create_dir_all(root.join(".git/objects")).unwrap();
+        write(&root.join("src/main.rs"), 100);
+        write(&root.join("src/nested/leaf.ts"), 50);
+        write(&root.join("node_modules/pkg/index.js"), 10_000);
+        write(&root.join(".git/objects/blob"), 500);
+        fs::write(root.join(".env"), "SECRET=1").unwrap();
+        write(&root.join("notes.xyz"), 30);
+        write(&root.join("README.md"), 20);
+
+        let summary = folder_summary(root);
+        assert_eq!(summary.files, 4, "the two sources, notes and README");
+        assert_eq!(summary.dirs, 2, "src and src/nested");
+        assert_eq!(summary.bytes, 200);
+        assert!(!summary.truncated);
+        assert!(summary.modified_at.is_some());
+        assert_eq!(
+            summary.languages,
+            [
+                LanguageInfo {
+                    name: "Rust".into(),
+                    bytes: 100,
+                    files: 1
+                },
+                LanguageInfo {
+                    name: "TypeScript".into(),
+                    bytes: 50,
+                    files: 1
+                },
+                LanguageInfo {
+                    name: "Other".into(),
+                    bytes: 30,
+                    files: 1
+                },
+                LanguageInfo {
+                    name: "Markdown".into(),
+                    bytes: 20,
+                    files: 1
+                },
+            ]
+        );
+        let readme = summary.readme.unwrap();
+        assert_eq!(readme.name, "README.md");
+        assert_eq!(readme.excerpt, "x".repeat(20));
+    }
+
+    #[test]
+    fn keeps_only_the_five_biggest_languages_and_folds_the_rest_into_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (index, ext) in ["rs", "ts", "py", "go", "rb", "php", "sql", "lua"]
+            .iter()
+            .enumerate()
+        {
+            write(&root.join(format!("f{index}.{ext}")), 100 - index * 10);
+        }
+        let summary = folder_summary(root);
+        let names: Vec<&str> = summary.languages.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Rust", "TypeScript", "Python", "Go", "Ruby", "Other"]
+        );
+        let other = summary.languages.last().unwrap();
+        assert_eq!(other.files, 3);
+        assert_eq!(summary.languages.len(), 6);
+    }
+
+    #[test]
+    fn readme_is_cut_at_a_word_and_can_be_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(folder_summary(root).readme, None);
+
+        let word = "alpha bravo charlie delta ";
+        let full = word.repeat(200);
+        fs::write(root.join("README"), &full).unwrap();
+        let readme = folder_summary(root).readme.unwrap();
+        assert_eq!(readme.name, "README");
+        assert!(readme.excerpt.len() as u64 <= README_BYTES);
+        assert!(full.starts_with(&readme.excerpt), "{}", readme.excerpt);
+        assert!(readme.excerpt.ends_with("charlie"), "{}", readme.excerpt);
+    }
+}
