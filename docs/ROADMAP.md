@@ -1,6 +1,6 @@
 # Horus roadmap
 
-What is left to build, in the order to build it. Last updated 14 November 2026, after v0.3 (Life, Projects graph, motion pass).
+What is left to build, in the order to build it. Last updated 14 November 2026: Milestones 0 and 1 are done.
 
 ## How to use this plan
 
@@ -28,7 +28,7 @@ What is left to build, in the order to build it. Last updated 14 November 2026, 
 |---|---|
 | Vault | Done: encryption, recovery key, passphrase change, auto-lock, daily backups, restore |
 | Life | Done: editor, slash menu, nested pages, page links and backlinks, search, tables, pictures, Markdown export, trash |
-| Projects | Graph of folders, notes, links and tags; open, rename, re-link; live updates. **Hard to read**: being redesigned |
+| Projects | Done (Milestone 1): project cards and page with git activity, file tree, preview with syntax colours, quick open, recent files, a focusable graph coloured by language, size map, guided tours |
 | Organizer | Not started. Connector contract and fake connector exist in `connectors/` |
 | Today screen | Not started |
 | Release | Not started. Linux CI only |
@@ -36,7 +36,7 @@ What is left to build, in the order to build it. Last updated 14 November 2026, 
 
 ---
 
-## Milestone 0: Close v0.3
+## Milestone 0: Close v0.3 (done)
 
 Small things to finish before new features.
 
@@ -50,7 +50,7 @@ Small things to finish before new features.
 
 ---
 
-## Milestone 1: Projects you can actually read
+## Milestone 1: Projects you can actually read (done)
 
 Goal: open Projects and immediately see what each project is, what is in it and what changed recently, without hunting through dots.
 

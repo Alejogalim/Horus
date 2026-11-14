@@ -347,12 +347,15 @@ impl Workspace {
     /// (same moment). Subpages trashed separately earlier are not included.
     fn trashed_together(&self, page_id: Uuid) -> Result<Vec<String>> {
         let mut stmt = self.store.conn().prepare(
-            "WITH RECURSIVE tree(id, at) AS (
-                 SELECT id, deleted_at FROM pages
+            // Pages trashed by one call share its hlc, which is unique per
+            // call; two calls in the same millisecond share `deleted_at`.
+            // A trashed page's hlc only changes when it leaves the trash.
+            "WITH RECURSIVE tree(id, op) AS (
+                 SELECT id, hlc FROM pages
                  WHERE id = ?1 AND deleted_at IS NOT NULL AND purged_at IS NULL
                  UNION ALL
-                 SELECT p.id, tree.at FROM pages p JOIN tree ON p.parent_id = tree.id
-                 WHERE p.deleted_at = tree.at AND p.purged_at IS NULL)
+                 SELECT p.id, tree.op FROM pages p JOIN tree ON p.parent_id = tree.id
+                 WHERE p.deleted_at IS NOT NULL AND p.hlc = tree.op AND p.purged_at IS NULL)
              SELECT id FROM tree",
         )?;
         let ids = stmt
@@ -1005,5 +1008,32 @@ mod tests {
                 .collect::<Vec<_>>(),
             [chem.id]
         );
+    }
+
+    #[test]
+    fn pages_trashed_separately_in_the_same_millisecond_stay_separate() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let parent = ws.create_page("Parent", None, None).unwrap();
+        let child = ws.create_page("Child", None, Some(parent.id)).unwrap();
+        ws.trash_page(child.id).unwrap();
+        ws.trash_page(parent.id).unwrap();
+        // Force the worst case: both trash calls in the same millisecond.
+        ws.store()
+            .conn()
+            .execute(
+                "UPDATE pages SET deleted_at = (SELECT deleted_at FROM pages WHERE id = ?1)",
+                [parent.id.to_string()],
+            )
+            .unwrap();
+        ws.purge_page(parent.id).unwrap();
+        let left: Vec<Uuid> = ws.list_trash().unwrap().into_iter().map(|p| p.id).collect();
+        assert_eq!(
+            left,
+            [child.id],
+            "the child was trashed on its own and must survive"
+        );
+        ws.restore_page(child.id).unwrap();
+        assert_eq!(ws.list_pages().unwrap()[0].parent_id, None);
     }
 }
