@@ -78,7 +78,14 @@ pub async fn export_pages_markdown(
         ),
         None => None,
     };
-    let Some(root) = pick_folder(app.clone(), "Choose where to export", &folder_name).await? else {
+    let Some(root) = pick_folder(
+        app.clone(),
+        "Choose where to export",
+        &folder_name,
+        "HORUS_SAVE_DIR",
+    )
+    .await?
+    else {
         return Ok(None);
     };
     let summary = blocking(move || {
@@ -99,7 +106,13 @@ pub async fn import_markdown_folder(
     state: tauri::State<'_, AppState>,
 ) -> IpcResult<Option<ImportSummaryDto>> {
     state.with_workspace(|_| Ok(()))?;
-    let Some(folder) = pick_folder(app.clone(), "Choose a folder of Markdown", "Vault").await?
+    let Some(folder) = pick_folder(
+        app.clone(),
+        "Choose a folder of Markdown",
+        "Vault",
+        "HORUS_PICK_FOLDER",
+    )
+    .await?
     else {
         return Ok(None);
     };
@@ -124,17 +137,22 @@ where
         .map_err(|_| IpcError::internal())?
 }
 
-/// The system folder dialog, skipped in debug builds when `HORUS_PICK_FOLDER`
-/// names one, so the flow can be tested unattended.
+/// The system folder dialog, skipped in debug builds when `debug_var` names a
+/// folder, so the flow can be tested unattended. The export uses the same
+/// `HORUS_SAVE_DIR` as the single-page export; the import uses
+/// `HORUS_PICK_FOLDER`.
 async fn pick_folder(
     app: tauri::AppHandle,
     title: &'static str,
     folder_name: &str,
+    debug_var: &'static str,
 ) -> IpcResult<Option<std::path::PathBuf>> {
     #[cfg(debug_assertions)]
-    if let Some(dir) = std::env::var_os("HORUS_PICK_FOLDER") {
+    if let Some(dir) = std::env::var_os(debug_var) {
         return Ok(Some(std::path::PathBuf::from(dir)));
     }
+    #[cfg(not(debug_assertions))]
+    let _ = debug_var;
     let name = folder_name.to_owned();
     let picked = blocking(move || {
         let picked = app
