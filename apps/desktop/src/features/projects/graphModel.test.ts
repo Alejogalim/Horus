@@ -37,6 +37,7 @@ const page = (id: string, title: string, projectId: string | null = null): Page 
   private: false,
   icon: null,
   position: id,
+  collectionId: null,
 });
 const project = (id: string, name: string, available = true): Project => ({
   id,

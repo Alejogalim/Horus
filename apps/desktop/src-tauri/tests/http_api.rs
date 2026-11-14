@@ -23,6 +23,8 @@ struct Vault {
     page_id: String,
     /// A public page that links to a private "Secret diary" page.
     reader_id: String,
+    /// A Books collection with one entry, for the collection endpoints.
+    collection_id: String,
 }
 
 impl Backend for Vault {
@@ -277,6 +279,12 @@ fn route(
                 .unwrap_or(key.as_str());
             input.insert(target.to_owned(), Value::String(value));
         }
+        // A friendly POST route takes a JSON body, as the app's transport does.
+        if method == "POST" && !body.is_empty() {
+            if let Ok(Value::Object(values)) = serde_json::from_slice::<Value>(body) {
+                input.extend(values);
+            }
+        }
         return match service::handle_resource(vault, token, route.tool, Value::Object(input)) {
             Ok(output) => ok_reply(output.value),
             Err(error) => error_reply(&error),
@@ -388,7 +396,7 @@ fn vault_and_server() -> (HttpServer, Arc<Vault>) {
     )
     .unwrap();
     let page = workspace.create_page("Chemistry IA", None, None).unwrap();
-    let (token, page_id, reader_id) = {
+    let (token, page_id, reader_id, collection_id) = {
         let update = {
             use yrs::{Doc, ReadTxn, Transact, XmlElementPrelim, XmlFragment, XmlTextPrelim};
             let doc = Doc::new();
@@ -430,21 +438,50 @@ fn vault_and_server() -> (HttpServer, Arc<Vault>) {
             txn.encode_state_as_update_v1(&yrs::StateVector::default())
         };
         workspace.append_update(reader.id, &reader_update).unwrap();
+        let books = workspace
+            .create_collection("Books", None, None, false)
+            .unwrap();
+        let author = workspace
+            .create_field(
+                books.id,
+                "Author",
+                horus_core::domain::FieldType::Text,
+                horus_core::domain::FieldOptions::default(),
+                None,
+            )
+            .unwrap();
+        let entry = workspace.create_entry(books.id, "Dune").unwrap();
+        workspace
+            .set_entry_value(entry.id, author.id, "Frank Herbert".into())
+            .unwrap();
         let (_, token) = apps::create(
             workspace.store().conn(),
             "curl",
-            AppScopes::life_read(),
+            AppScopes {
+                sections: std::collections::BTreeSet::from([
+                    horus_core::door::scopes::LIFE_READ.to_owned(),
+                    horus_core::door::scopes::LIFE_INBOX.to_owned(),
+                    horus_core::door::scopes::COLLECTIONS_READ.to_owned(),
+                ]),
+                ..Default::default()
+            },
             false,
             1,
         )
         .unwrap();
-        (token, page.id.to_string(), reader.id.to_string())
+        (
+            token,
+            page.id.to_string(),
+            reader.id.to_string(),
+            books.id.to_string(),
+        )
     };
     let vault = Arc::new(Vault {
         workspace: Mutex::new(Some(workspace)),
         token,
         page_id,
         reader_id,
+        collection_id,
     });
     let server = serve(vault.clone());
     (server, vault)
@@ -531,6 +568,106 @@ fn curl_can_read_the_tree_with_a_token() {
         reader_markdown.contains("[[Private page]]"),
         "{reader_markdown}"
     );
+}
+
+#[test]
+fn curl_can_write_a_note_to_the_inbox_but_not_a_private_page() {
+    let (server, vault) = vault_and_server();
+
+    // POST /v1/inbox is the friendly route for add_to_inbox.
+    let note_body = json!({
+        "title": "Saved summary",
+        "markdown": "## Facts\n\n- one",
+    })
+    .to_string();
+    let reply = call(
+        server.port,
+        "POST",
+        "/v1/inbox",
+        Some(&vault.token),
+        Some(&note_body),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let note: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(note["title"], "Saved summary");
+    assert_eq!(note["origin_app"], "curl");
+    let note_id = note["id"].as_str().unwrap().to_owned();
+
+    // The note is a real page under the Inbox, readable through the read door.
+    let page = call(
+        server.port,
+        "GET",
+        &format!("/v1/pages/{note_id}"),
+        Some(&vault.token),
+        None,
+    );
+    assert_eq!(page.status, 200, "{}", page.body);
+    let page: Value = serde_json::from_str(&page.body).unwrap();
+    assert!(
+        page["markdown"].as_str().unwrap().contains("Facts"),
+        "{page}"
+    );
+
+    // suggest_edit on a Private page answers not_found, like a read would.
+    let private_id = {
+        let mut guard = vault.workspace.lock().unwrap();
+        let ws = guard.as_mut().unwrap();
+        let page = ws.create_page("Private notes", None, None).unwrap();
+        ws.set_page_private(page.id, true).unwrap();
+        page.id
+    };
+    let reply = call(
+        server.port,
+        "POST",
+        "/v1/tools/suggest_edit",
+        Some(&vault.token),
+        Some(&json!({ "page_id": private_id.to_string(), "markdown": "x" }).to_string()),
+    );
+    assert_eq!(reply.status, 404, "{}", reply.body);
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(body["error"]["code"], "not_found");
+}
+
+#[test]
+fn curl_reads_a_collection_and_its_entries() {
+    let (server, vault) = vault_and_server();
+
+    let collections = call(
+        server.port,
+        "GET",
+        "/v1/collections",
+        Some(&vault.token),
+        None,
+    );
+    assert_eq!(collections.status, 200, "{}", collections.body);
+    let listed: Value = serde_json::from_str(&collections.body).unwrap();
+    assert!(listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|collection| collection["name"] == "Books" && collection["entry_count"] == 1));
+
+    let entries = call(
+        server.port,
+        "GET",
+        &format!("/v1/collections/{}/entries", vault.collection_id),
+        Some(&vault.token),
+        None,
+    );
+    assert_eq!(entries.status, 200, "{}", entries.body);
+    let entries: Value = serde_json::from_str(&entries.body).unwrap();
+    assert_eq!(entries["collection"]["name"], "Books");
+    assert_eq!(entries["entries"][0]["title"], "Dune");
+    assert_eq!(
+        entries["entries"][0]["values"].as_object().unwrap().len(),
+        1
+    );
+
+    // A Private collection would be absent; the built-in People list is Private
+    // and must not appear even though this app may read collections.
+    let text = collections.body.clone();
+    assert!(!text.contains("Journal"), "{text}");
+    assert!(!text.contains("People"), "{text}");
 }
 
 #[test]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-collection-view-create"
+description = "Enables the collection_view_create command without any pre-configured scope."
+commands.allow = ["collection_view_create"]
+
+[[permission]]
+identifier = "deny-collection-view-create"
+description = "Denies the collection_view_create command without any pre-configured scope."
+commands.deny = ["collection_view_create"]

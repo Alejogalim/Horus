@@ -49,6 +49,8 @@ pub struct ExportSummary {
     pub pages: usize,
     /// Pictures written to `assets/`.
     pub pictures: usize,
+    /// Collections written as one CSV each, beside the pages.
+    pub collections: usize,
     /// Files and folders that could not be written.
     pub skipped: usize,
 }
@@ -157,6 +159,7 @@ impl Workspace {
         let mut summary = ExportSummary {
             pages: 0,
             pictures: 0,
+            collections: 0,
             skipped: 0,
         };
 
@@ -201,6 +204,13 @@ impl Workspace {
 
         summary.pictures = writer.pictures.get();
         summary.skipped += writer.skipped.get();
+        // Collections travel beside their pages as one CSV each. A failure
+        // here counts as skipped; it must not lose the Markdown that was
+        // already written.
+        match self.export_collection_csvs(&export_root) {
+            Ok(written) => summary.collections = written,
+            Err(_) => summary.skipped += 1,
+        }
         Ok(summary)
     }
 

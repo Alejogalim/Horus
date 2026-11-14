@@ -53,6 +53,8 @@ interface Props {
   onReport: (message: string) => void;
   /** Changes when pages are added or removed, so "Linked from" is re-read. */
   pageCount: number;
+  /** The app that wrote this page, shown as "from <app>" while it stays true. */
+  originApp?: string | null;
   /** Mark this page Private, or clear it, from the page's own menu. */
   onSetPrivate?: (isPrivate: boolean) => void;
   /** Opens the icon picker beside the title. */
@@ -81,6 +83,7 @@ export const PageEditor = memo(function PageEditor({
   onRename,
   onReport,
   pageCount,
+  originApp,
   onSetPrivate,
   onChooseIcon,
   privateInherited,
@@ -237,6 +240,7 @@ export const PageEditor = memo(function PageEditor({
     <article className="doc">
       <header className="doc-head">
         <p className="doc-meta">
+          {originApp && <span className="origin-badge">from {originApp}</span>}
           {page.createdAt > 0 && <span>Created {DATE_FORMAT.format(new Date(page.createdAt))}</span>}
           {words !== null && <span>{readingTime(words)}</span>}
           <SaveIndicator state={save.state} at={save.at} />

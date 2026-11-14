@@ -18,7 +18,9 @@ use crate::vault::{self, KdfParams, RecoveryKey, UnlockedVault};
 use crate::{Error, Result};
 
 mod backup;
+mod collections;
 mod git;
+mod inbox;
 mod index;
 mod markdown;
 #[cfg(test)]
@@ -31,11 +33,22 @@ mod tags;
 mod templates;
 mod transfer;
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
+pub use collections::{
+    apply as apply_view, collection_csv, guess_field_type, import_csv, matches as entry_matches,
+    parse_csv, parse_field_type, validate_value, Choice, Collection, CollectionEntry,
+    CollectionField, CollectionView, CsvImportSummary, FieldOptions, FieldType, Filter,
+    FilterCondition, FilterMatch, ImportMapping, ImportTarget, ParsedCsv, Relation, SortDirection,
+    SortKey, ViewKind, ViewOptions, MAX_CSV_BYTES, MAX_TEXT_CHARS,
+};
 pub use git::{git_info, ChangedFile, Commit, GitInfo};
+pub use inbox::{
+    InboxNote, InboxSuggestion, PageOrigin, SuggestionAccept, INBOX_TITLE, MAX_INBOX_APP_CHARS,
+    MAX_INBOX_BODY_BYTES, MAX_INBOX_WAITING, MAX_INBOX_WAITING_PER_APP,
+};
 pub use index::{PageGraph, SearchHit, INDEX_BATCH, MAX_SEARCH_RESULTS};
 pub use markdown::{
     markdown_to_page, page_markdown, page_markdown_doc, page_plain_text, page_to_markdown,
-    MarkdownOptions, FRAGMENT as MARKDOWN_FRAGMENT, HIDDEN_PAGE_TEXT,
+    replace_page_markdown, MarkdownOptions, FRAGMENT as MARKDOWN_FRAGMENT, HIDDEN_PAGE_TEXT,
 };
 pub use preview::{
     image_mime, read_image, read_text, TextPreview, MAX_IMAGE_BYTES, MAX_TEXT_BYTES,
@@ -61,8 +74,8 @@ pub const MAX_ICON_CHARS: usize = 32;
 /// Trashed pages are removed for good after this long.
 pub const TRASH_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
-const PAGE_COLUMNS: &str =
-    "id, title, created_at, updated_at, pinned, project_id, deleted_at, parent_id, private, icon, position";
+const PAGE_COLUMNS: &str = "id, title, created_at, updated_at, pinned, project_id, deleted_at, \
+     parent_id, private, icon, position, collection_id";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PageSummary {
@@ -83,6 +96,9 @@ pub struct PageSummary {
     pub icon: Option<String>,
     /// Fractional index among this page's siblings (see [`order`]).
     pub position: String,
+    /// Set when this page is an entry of a collection. Such pages are shown
+    /// under their collection instead of in the ordinary page tree.
+    pub collection_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -214,6 +230,9 @@ impl Workspace {
             recovery_key: None,
         };
         workspace.purge_expired_trash(now_ms())?;
+        // Tasks, People, Journal, Reading and Money are ready from the first
+        // minute. The method is idempotent, so a reopen adds nothing.
+        workspace.ensure_builtin_collections()?;
         Ok(workspace)
     }
 
@@ -265,6 +284,7 @@ impl Workspace {
             private: false,
             icon: None,
             position,
+            collection_id: None,
         })
     }
 
@@ -439,6 +459,13 @@ impl Workspace {
 
     pub fn rename_page(&mut self, page_id: Uuid, title: &str) -> Result<()> {
         let title = clean_title(title)?;
+        if inbox::is_inbox_root(self.store.conn(), page_id)?
+            && inbox::has_pending(self.store.conn())?
+        {
+            return Err(Error::InvalidInput(
+                "the Inbox cannot be renamed while it holds notes".into(),
+            ));
+        }
         let (now, hlc) = self.clock.tick();
         let changed = self.store.conn().execute(
             "UPDATE pages SET title = ?2, updated_at = ?3, hlc = ?4, device_id = ?5
@@ -474,6 +501,13 @@ impl Workspace {
     /// [`TRASH_RETENTION_MS`].
     pub fn trash_page(&mut self, page_id: Uuid) -> Result<()> {
         ensure_page(self.store.conn(), page_id)?;
+        if inbox::is_inbox_root(self.store.conn(), page_id)?
+            && inbox::has_pending(self.store.conn())?
+        {
+            return Err(Error::InvalidInput(
+                "the Inbox cannot be moved to the trash while it holds notes".into(),
+            ));
+        }
         let (now, hlc) = self.clock.tick();
         self.store.conn().execute(
             "WITH RECURSIVE tree(id) AS (
@@ -751,6 +785,11 @@ fn summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PageSummary> {
         private: r.get::<_, i64>(8)? != 0,
         icon: r.get(9)?,
         position: r.get(10)?,
+        collection_id: r
+            .get::<_, Option<String>>(11)?
+            .as_deref()
+            .map(|id| parse_uuid(11, id))
+            .transpose()?,
     })
 }
 

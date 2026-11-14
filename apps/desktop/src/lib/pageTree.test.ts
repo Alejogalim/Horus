@@ -19,6 +19,7 @@ function page(
     private: false,
     icon: null,
     position,
+    collectionId: null,
   };
 }
 

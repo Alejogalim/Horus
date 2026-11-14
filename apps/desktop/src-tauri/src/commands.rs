@@ -309,6 +309,8 @@ pub struct PageDto {
     pub icon: Option<String>,
     /// Fractional index among the page's siblings.
     pub position: String,
+    /// Set when the page is an entry of a collection.
+    pub collection_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, Type)]
@@ -439,6 +441,7 @@ impl From<PageSummary> for PageDto {
             private: p.private,
             icon: p.icon,
             position: p.position,
+            collection_id: p.collection_id.map(|id| id.to_string()),
         }
     }
 }
@@ -685,6 +688,8 @@ pub async fn vault_unlock(
 pub async fn vault_lock(state: State<'_, AppState>) -> IpcResult<()> {
     // Cut every paired app off before the keys leave memory.
     state.stop_door_transports();
+    // A CSV preview holds file text in memory; it must not outlive the lock.
+    crate::collection_commands::clear_csv_cache();
     state.session.lock();
     // Cached folder walks hold README text: do not keep it while locked.
     state.forget_summaries();

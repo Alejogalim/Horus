@@ -10,11 +10,11 @@ import type { ScopeInput } from "../../lib/ipc";
 /** The scopes the door knows. Later parts add their own line. */
 export const KNOWN_SCOPES: { id: string; label: string; hint: string }[] = [
   { id: "life:read", label: "Read Life", hint: "Search pages and read their text, links and tags." },
-  { id: "life:inbox", label: "Write to the Inbox", hint: "Add notes you review. Arrives with the Inbox." },
+  { id: "life:inbox", label: "Write to the Inbox", hint: "Add notes and proposed edits to an Inbox you review. Never changes pages." },
   {
     id: "collections:read",
     label: "Read collections",
-    hint: "Structured lists such as Books or Tasks. Arrives with collections.",
+    hint: "Read structured lists such as Books, Tasks or Reading, and their entries.",
   },
   {
     id: "semantic:read",

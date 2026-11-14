@@ -55,7 +55,7 @@ impl From<CoreError> for IpcError {
             CoreError::PassphraseTooShort { .. } => ErrorCode::PassphraseTooShort,
             CoreError::VaultExists => ErrorCode::VaultExists,
             CoreError::VaultNotFound => ErrorCode::VaultNotFound,
-            CoreError::InvalidInput(_) => ErrorCode::InvalidInput,
+            CoreError::InvalidInput(_) | CoreError::InboxFull(_) => ErrorCode::InvalidInput,
             CoreError::PageNotFound(_)
             | CoreError::ProjectNotFound(_)
             | CoreError::BackupNotFound(_) => ErrorCode::NotFound,

@@ -142,8 +142,8 @@ export const commands = {
 	pageSetPrivate: (pageId: string, isPrivate: boolean) => __TAURI_INVOKE<null>("page_set_private", { pageId, isPrivate }),
 	doorPairedApps: () => __TAURI_INVOKE<AppDto_Serialize[]>("door_paired_apps"),
 	/**  Pair a new app. The token is returned once and never stored. */
-	doorPairApp: (name: string, scopes: ScopeInput, cloudAllowed: boolean) => __TAURI_INVOKE<PairedAppDto_Serialize>("door_pair_app", { name, scopes, cloudAllowed }),
-	doorUpdateApp: (appId: string, name: string, scopes: ScopeInput, cloudAllowed: boolean) => __TAURI_INVOKE<AppDto_Serialize>("door_update_app", { appId, name, scopes, cloudAllowed }),
+	doorPairApp: (name: string, scopes: ScopeInput_Deserialize, cloudAllowed: boolean) => __TAURI_INVOKE<PairedAppDto_Serialize>("door_pair_app", { name, scopes, cloudAllowed }),
+	doorUpdateApp: (appId: string, name: string, scopes: ScopeInput_Deserialize, cloudAllowed: boolean) => __TAURI_INVOKE<AppDto_Serialize>("door_update_app", { appId, name, scopes, cloudAllowed }),
 	/**
 	 *  Cut an app off. Its token stops working immediately, including for a
 	 *  session that is already open.
@@ -172,6 +172,60 @@ export const commands = {
 	templateCreate: (templateId: string, parentId: string | null) => __TAURI_INVOKE<PageDto_Serialize>("template_create", { templateId, parentId }),
 	/**  Remove a saved template. Built-ins stay. */
 	templateDelete: (templateId: string) => __TAURI_INVOKE<null>("template_delete", { templateId }),
+	/**  The Inbox page and how many items wait in it. Creates the page on first use. */
+	inboxStatus: () => __TAURI_INVOKE<InboxStatusDto>("inbox_status"),
+	/**  Notes waiting in the Inbox, oldest first. */
+	inboxList: () => __TAURI_INVOKE<InboxNoteDto_Serialize[]>("inbox_list"),
+	/**  File a waiting note under a page (or at the top level with null). */
+	inboxKeep: (pageId: string, parentId: string | null) => __TAURI_INVOKE<null>("inbox_keep", { pageId, parentId }),
+	/**  Send a waiting note to the trash. */
+	inboxDiscard: (pageId: string) => __TAURI_INVOKE<null>("inbox_discard", { pageId }),
+	/**  Which app wrote each page, for the "from <app>" badge after it is kept. */
+	inboxOrigins: () => __TAURI_INVOKE<PageOriginDto[]>("inbox_origins"),
+	/**  Suggested edits waiting for review, with their page's current Markdown. */
+	inboxSuggestions: () => __TAURI_INVOKE<InboxSuggestionDto[]>("inbox_suggestions"),
+	/**
+	 *  Apply a suggestion to its page. `force` accepts a page that changed since
+	 *  the suggestion was made.
+	 */
+	inboxAcceptSuggestion: (suggestionId: string, force: boolean) => __TAURI_INVOKE<SuggestionAcceptDto>("inbox_accept_suggestion", { suggestionId, force }),
+	/**  Drop a suggested edit without touching the page. */
+	inboxRejectSuggestion: (suggestionId: string) => __TAURI_INVOKE<null>("inbox_reject_suggestion", { suggestionId }),
+	collectionList: () => __TAURI_INVOKE<CollectionDto_Serialize[]>("collection_list"),
+	collectionCreate: (name: string, icon: string | null, description: string | null, isPrivate: boolean) => __TAURI_INVOKE<CollectionDto_Serialize>("collection_create", { name, icon, description, isPrivate }),
+	collectionUpdate: (collectionId: string, name: string, icon: string | null, description: string | null, isPrivate: boolean) => __TAURI_INVOKE<CollectionDto_Serialize>("collection_update", { collectionId, name, icon, description, isPrivate }),
+	collectionDelete: (collectionId: string, confirmed: boolean) => __TAURI_INVOKE<null>("collection_delete", { collectionId, confirmed }),
+	collectionFieldList: (collectionId: string) => __TAURI_INVOKE<FieldDto_Serialize[]>("collection_field_list", { collectionId }),
+	collectionFieldCreate: (collectionId: string, name: string, fieldType: string, options: FieldOptionsDto_Deserialize, linkCollectionId: string | null) => __TAURI_INVOKE<FieldDto_Serialize>("collection_field_create", { collectionId, name, fieldType, options, linkCollectionId }),
+	collectionFieldUpdate: (fieldId: string, name: string, options: FieldOptionsDto_Deserialize, linkCollectionId: string | null) => __TAURI_INVOKE<FieldDto_Serialize>("collection_field_update", { fieldId, name, options, linkCollectionId }),
+	collectionFieldReorder: (collectionId: string, fieldIds: string[]) => __TAURI_INVOKE<null>("collection_field_reorder", { collectionId, fieldIds }),
+	collectionFieldDelete: (fieldId: string) => __TAURI_INVOKE<null>("collection_field_delete", { fieldId }),
+	collectionEntryCreate: (collectionId: string, title: string) => __TAURI_INVOKE<EntryDto>("collection_entry_create", { collectionId, title }),
+	/**
+	 *  Entries after a saved view, or after the filter and sort JSON the screen is
+	 *  showing. Both are optional; with neither, all entries are returned.
+	 */
+	collectionEntryList: (collectionId: string, viewId: string | null, filterJson: string | null, sortJson: string | null) => __TAURI_INVOKE<EntryDto[]>("collection_entry_list", { collectionId, viewId, filterJson, sortJson }),
+	collectionEntryGet: (entryId: string) => __TAURI_INVOKE<EntryDto>("collection_entry_get", { entryId }),
+	collectionEntrySetValue: (entryId: string, fieldId: string, valueJson: string) => __TAURI_INVOKE<null>("collection_entry_set_value", { entryId, fieldId, valueJson }),
+	collectionEntrySetValues: (entryId: string, valuesJson: string) => __TAURI_INVOKE<null>("collection_entry_set_values", { entryId, valuesJson }),
+	collectionEntryDelete: (entryId: string) => __TAURI_INVOKE<null>("collection_entry_delete", { entryId }),
+	collectionRelations: (entryId: string) => __TAURI_INVOKE<RelationDto[]>("collection_relations", { entryId }),
+	collectionViewList: (collectionId: string) => __TAURI_INVOKE<CollectionViewDto[]>("collection_view_list", { collectionId }),
+	collectionViewCreate: (collectionId: string, name: string, optionsJson: string) => __TAURI_INVOKE<CollectionViewDto>("collection_view_create", { collectionId, name, optionsJson }),
+	collectionViewUpdate: (viewId: string, name: string, optionsJson: string) => __TAURI_INVOKE<CollectionViewDto>("collection_view_update", { viewId, name, optionsJson }),
+	collectionViewDelete: (viewId: string) => __TAURI_INVOKE<null>("collection_view_delete", { viewId }),
+	/**
+	 *  Choose a CSV file with the system dialog and parse it for a preview. The
+	 *  parsed file waits in memory under `token` until the import or the next pick.
+	 */
+	collectionCsvPick: () => __TAURI_INVOKE<CsvPreviewDto | null>("collection_csv_pick"),
+	/**
+	 *  Import the previewed file into a collection, or into a new one when
+	 *  `collection_id` is null. `mapping_json` is an array of
+	 *  `{column, target:"skip"|"title"|"existing"|"new", field_id?, name?, field_type?}`.
+	 */
+	collectionCsvImport: (token: string, collectionId: string | null, mappingJson: string) => __TAURI_INVOKE<CsvImportSummaryDto>("collection_csv_import", { token, collectionId, mappingJson }),
 };
 
 /* Types */
@@ -219,6 +273,57 @@ export type ChangedFileDto = {
 	status: string,
 };
 
+export type ChoiceDtoInput = ChoiceDtoInput_Serialize | ChoiceDtoInput_Deserialize;
+
+export type ChoiceDtoInput_Deserialize = {
+	id: string,
+	name: string,
+	color?: string,
+};
+
+export type ChoiceDtoInput_Serialize = {
+	id: string,
+	name: string,
+	color: string,
+};
+
+export type CollectionDto = CollectionDto_Serialize | CollectionDto_Deserialize;
+
+export type CollectionDto_Deserialize = {
+	id: string,
+	name: string,
+	icon?: string | null,
+	description?: string | null,
+	built_in?: string | null,
+	private: boolean,
+	created_at: number | null,
+	updated_at: number | null,
+	field_count: number | null,
+	entry_count: number | null,
+};
+
+export type CollectionDto_Serialize = {
+	id: string,
+	name: string,
+	icon: string | null,
+	description: string | null,
+	built_in: string | null,
+	private: boolean,
+	created_at: number | null,
+	updated_at: number | null,
+	field_count: number | null,
+	entry_count: number | null,
+};
+
+export type CollectionViewDto = {
+	id: string,
+	collection_id: string,
+	name: string,
+	position: number | null,
+	/**  A JSON object: `{"filter":…,"sort":…,"kind":"table"|"board","group_field_id":…}`. */
+	options_json: string,
+};
+
 export type CommitDto = {
 	/**  Short hash. */
 	hash: string,
@@ -226,6 +331,30 @@ export type CommitDto = {
 	author: string,
 	/**  Commit time, Unix milliseconds. */
 	at: number | null,
+};
+
+export type CsvImportSummaryDto = {
+	collection_id: string,
+	collection_name: string,
+	entries_created: number | null,
+	fields_created: number | null,
+	skipped_cells: number | null,
+};
+
+export type CsvPreviewDto = {
+	/**  The handle `collection_csv_import` takes. One use only. */
+	token: string,
+	file_name: string,
+	/**  The delimiter the parser found, as a character. */
+	delimiter: string,
+	has_header: boolean,
+	headers: string[],
+	/**  The first rows, already split into cells. */
+	rows: string[][],
+	total_rows: number | null,
+	errors: string[],
+	/**  A collection name guessed from the file name. */
+	suggested_name: string,
 };
 
 /**
@@ -254,6 +383,17 @@ export type DoorStatusDto_Serialize = {
 	http_port: number | null,
 };
 
+export type EntryDto = {
+	id: string,
+	collection_id: string,
+	title: string,
+	created_at: number | null,
+	updated_at: number | null,
+	/**  A JSON object keyed by field id, holding each typed value. */
+	values_json: string,
+	linked_from: RelationDto[],
+};
+
 /**
  *  Stable, machine-readable error codes. The UI branches on these strings;
  *  never rename one.
@@ -266,7 +406,42 @@ export type ErrorCode = "locked" | "wrong_passphrase" | "passphrase_too_short" |
 export type ExportSummaryDto = {
 	pages: number,
 	pictures: number,
+	collections: number,
 	skipped: number,
+};
+
+export type FieldDto = FieldDto_Serialize | FieldDto_Deserialize;
+
+export type FieldDto_Deserialize = {
+	id: string,
+	collection_id: string,
+	name: string,
+	type: string,
+	position: number | null,
+	options: FieldOptionsDto_Deserialize,
+	link_collection_id?: string | null,
+};
+
+export type FieldDto_Serialize = {
+	id: string,
+	collection_id: string,
+	name: string,
+	type: string,
+	position: number | null,
+	options: FieldOptionsDto_Serialize,
+	link_collection_id: string | null,
+};
+
+export type FieldOptionsDto = FieldOptionsDto_Serialize | FieldOptionsDto_Deserialize;
+
+export type FieldOptionsDto_Deserialize = {
+	choices?: ChoiceDtoInput_Deserialize[],
+	include_time?: boolean,
+};
+
+export type FieldOptionsDto_Serialize = {
+	choices: ChoiceDtoInput_Serialize[],
+	include_time: boolean,
 };
 
 export type FileEntryDto = {
@@ -302,6 +477,42 @@ export type ImportSummaryDto = {
 	links_unresolved: number,
 	pictures: number,
 	skipped: number,
+};
+
+export type InboxNoteDto = InboxNoteDto_Serialize | InboxNoteDto_Deserialize;
+
+export type InboxNoteDto_Deserialize = {
+	page: PageDto_Deserialize,
+	/**  The app that wrote the note, e.g. "Claude Code". */
+	origin_app: string,
+};
+
+export type InboxNoteDto_Serialize = {
+	page: PageDto_Serialize,
+	/**  The app that wrote the note, e.g. "Claude Code". */
+	origin_app: string,
+};
+
+export type InboxStatusDto = {
+	/**  The pinned Inbox page, created on first use. */
+	page_id: string,
+	/**  How many things wait: notes plus suggested edits. */
+	count: number | null,
+};
+
+export type InboxSuggestionDto = {
+	id: string,
+	target_page_id: string,
+	target_title: string,
+	origin_app: string,
+	/**  The Markdown the page would become. */
+	proposal: string,
+	/**  The page's Markdown right now, to build the difference. */
+	base: string,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	/**  True when the target changed since the suggestion was made. */
+	page_changed: boolean,
 };
 
 /**  The single error type that crosses the IPC boundary. */
@@ -356,6 +567,8 @@ export type PageDto_Deserialize = {
 	icon?: string | null,
 	/**  Fractional index among the page's siblings. */
 	position: string,
+	/**  Set when the page is an entry of a collection. */
+	collection_id?: string | null,
 };
 
 export type PageDto_Serialize = {
@@ -377,6 +590,8 @@ export type PageDto_Serialize = {
 	icon: string | null,
 	/**  Fractional index among the page's siblings. */
 	position: string,
+	/**  Set when the page is an entry of a collection. */
+	collection_id: string | null,
 };
 
 export type PageGraphDto = {
@@ -387,6 +602,11 @@ export type PageGraphDto = {
 export type PageLinkDto = {
 	source: string,
 	target: string,
+};
+
+export type PageOriginDto = {
+	page_id: string,
+	app: string,
 };
 
 export type PageStateDto = PageStateDto_Serialize | PageStateDto_Deserialize;
@@ -505,16 +725,35 @@ export type ReadmeDto = {
 	excerpt: string,
 };
 
+export type RelationDto = {
+	field_id: string,
+	field_name: string,
+	collection_id: string,
+	entry_id: string,
+	title: string,
+};
+
 export type ScopeDto = {
 	sections: string[],
 	tags: string[],
 	subtrees: string[],
+	collections: string[],
 };
 
-export type ScopeInput = {
+export type ScopeInput = ScopeInput_Serialize | ScopeInput_Deserialize;
+
+export type ScopeInput_Deserialize = {
 	sections: string[],
 	tags: string[],
 	subtrees: string[],
+	collections?: string[],
+};
+
+export type ScopeInput_Serialize = {
+	sections: string[],
+	tags: string[],
+	subtrees: string[],
+	collections: string[],
 };
 
 export type SearchHitDto = SearchHitDto_Serialize | SearchHitDto_Deserialize;
@@ -529,6 +768,11 @@ export type SearchHitDto_Serialize = {
 	page: PageDto_Serialize,
 	/**  Text around the match. Matched words sit between U+0002 and U+0003. */
 	snippet: string,
+};
+
+export type SuggestionAcceptDto = {
+	applied: boolean,
+	page_changed: boolean,
 };
 
 export type TagDto = {

@@ -3,6 +3,7 @@ import { CommandPalette, type PaletteItem } from "../components/CommandPalette";
 import { HorusMark } from "../components/HorusMark";
 import { Icon } from "../components/Icon";
 import { ShortcutSheet } from "../components/ShortcutSheet";
+import { CollectionsScreen } from "../features/collections/CollectionsScreen";
 import { IconPicker } from "../features/life/IconPicker";
 import { LifeScreen } from "../features/life/LifeScreen";
 import { TemplatesPanel } from "../features/life/TemplatesPanel";
@@ -19,7 +20,7 @@ import { CLOSE_BLOCKED, saveAll } from "../lib/saveRegistry";
 import { currentTheme, setTheme, type Theme } from "../lib/theme";
 import { revealTheme } from "../lib/transition";
 
-export type Section = "life" | "projects";
+export type Section = "life" | "projects" | "collections";
 
 /** What the sections can read and do. Owned here so both share one copy. */
 export interface Workspace {
@@ -117,10 +118,15 @@ export function Shell() {
       .finally(() => setLoaded(true));
   }, [report]);
 
-  const openPage = useCallback((pageId: string) => {
-    setSection("life");
-    setSelected(pageId);
-  }, []);
+  const openPage = useCallback(
+    (pageId: string) => {
+      // An entry opens under its collection; everything else is a Life page.
+      const page = pages.find((candidate) => candidate.id === pageId);
+      setSection(page?.collectionId ? "collections" : "life");
+      setSelected(pageId);
+    },
+    [pages],
+  );
 
   const exportPage = useCallback((pageId: string) => {
     setSection("life");
@@ -411,6 +417,7 @@ export function Shell() {
         "\\": toggleSidebar,
         "1": () => setSection("life"),
         "2": () => setSection("projects"),
+        "3": () => setSection("collections"),
       };
       const shifted: Record<string, () => void> = {
         l: () => void lock(),
@@ -493,6 +500,13 @@ export function Shell() {
         label: "Go to Projects",
         keys: "Ctrl 2",
         run: () => setSection("projects"),
+      },
+      {
+        id: "collections",
+        group: "Actions",
+        label: "Go to Collections",
+        keys: "Ctrl 3",
+        run: () => setSection("collections"),
       },
       {
         id: "new-from-template",
@@ -753,9 +767,14 @@ export function Shell() {
           <Icon name="projects" />
           <span className="sr-only">Projects</span>
         </button>
-        <button className="ribbon-btn" disabled title="Organizer (not built yet)">
-          <Icon name="organizer" />
-          <span className="sr-only">Organizer, not built yet</span>
+        <button
+          className="ribbon-btn"
+          aria-current={section === "collections" ? "true" : undefined}
+          onClick={() => setSection("collections")}
+          title="Collections (Ctrl+3)"
+        >
+          <Icon name="collections" />
+          <span className="sr-only">Collections</span>
         </button>
         <div className="ribbon-spacer" />
         <button className="ribbon-btn" onClick={() => setOverlay("palette")} title="Search and commands (Ctrl+K)">
@@ -789,7 +808,13 @@ export function Shell() {
         </button>
       </nav>
 
-      {section === "life" ? <LifeScreen workspace={workspace} /> : <ProjectsScreen workspace={workspace} />}
+      {section === "life" ? (
+        <LifeScreen workspace={workspace} />
+      ) : section === "projects" ? (
+        <ProjectsScreen workspace={workspace} />
+      ) : (
+        <CollectionsScreen workspace={workspace} />
+      )}
 
       {overlay === "palette" && (
         <CommandPalette

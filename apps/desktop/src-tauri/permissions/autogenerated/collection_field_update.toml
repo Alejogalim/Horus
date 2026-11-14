@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-collection-field-update"
+description = "Enables the collection_field_update command without any pre-configured scope."
+commands.allow = ["collection_field_update"]
+
+[[permission]]
+identifier = "deny-collection-field-update"
+description = "Denies the collection_field_update command without any pre-configured scope."
+commands.deny = ["collection_field_update"]

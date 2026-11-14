@@ -4,6 +4,7 @@ export type IconName =
   | "plus"
   | "lock"
   | "life"
+  | "inbox"
   | "projects"
   | "organizer"
   | "sun"
@@ -23,7 +24,8 @@ export type IconName =
   | "back"
   | "folder"
   | "map"
-  | "apps";
+  | "apps"
+  | "collections";
 
 const PATHS: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -37,6 +39,12 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M7 3h8l4 4v14H7z" />
       <path d="M15 3v4h4M10 12h6M10 16h6" />
+    </>
+  ),
+  inbox: (
+    <>
+      <path d="M4 13l2-7h12l2 7" />
+      <path d="M4 13v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5h-4l-2 3h-4l-2-3z" />
     </>
   ),
   projects: (
@@ -94,6 +102,12 @@ const PATHS: Record<IconName, ReactNode> = {
       <rect x="14" y="3" width="7" height="7" rx="1.6" />
       <rect x="3" y="14" width="7" height="7" rx="1.6" />
       <rect x="14" y="14" width="7" height="7" rx="1.6" />
+    </>
+  ),
+  collections: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 9h18M9 9v11" />
     </>
   ),
   shield: <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.800-7-5.500-7-10V6zM9.200 12l2 2 3.600-4" />,

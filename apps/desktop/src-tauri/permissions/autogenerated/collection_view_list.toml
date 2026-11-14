@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-collection-view-list"
+description = "Enables the collection_view_list command without any pre-configured scope."
+commands.allow = ["collection_view_list"]
+
+[[permission]]
+identifier = "deny-collection-view-list"
+description = "Denies the collection_view_list command without any pre-configured scope."
+commands.deny = ["collection_view_list"]

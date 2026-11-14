@@ -43,6 +43,7 @@ test("a tour is a note whose title starts with Tour", () => {
     private: false,
     icon: null,
     position: page.id,
+    collectionId: null,
     ...page,
   }));
   expect(findTourNote(pages, "p")?.id).toBe("new");

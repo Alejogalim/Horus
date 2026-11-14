@@ -13,10 +13,19 @@ import {
   type GitInfoDto_Serialize,
   type ProjectFileDto_Serialize,
   type TextPreviewDto,
+  type InboxNoteDto_Serialize,
   type VaultStatus,
   type ScopeInput,
   type ExportSummaryDto,
   type ImportSummaryDto,
+  type CollectionDto_Serialize,
+  type FieldDto_Serialize,
+  type EntryDto,
+  type CollectionViewDto,
+  type RelationDto,
+  type CsvPreviewDto,
+  type CsvImportSummaryDto,
+  type FieldOptionsDto_Serialize,
 } from "./bindings";
 import { base64ToBytes, bytesToBase64 } from "./base64";
 
@@ -42,6 +51,8 @@ export interface Page {
   icon: string | null;
   /** Fractional index among the page's siblings. */
   position: string;
+  /** Set when the page is an entry of a collection. */
+  collectionId: string | null;
 }
 
 /** One `#tag` and how many pages carry it. */
@@ -59,13 +70,138 @@ export interface TemplateSummary {
   pages: number;
 }
 
+/** The types a collection field can hold. */
+export type FieldType =
+  | "text"
+  | "number"
+  | "date"
+  | "checkbox"
+  | "select"
+  | "multi_select"
+  | "link"
+  | "url";
+
+export interface Choice {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface FieldOptions {
+  choices: Choice[];
+  include_time: boolean;
+}
+
+export interface Collection {
+  id: string;
+  name: string;
+  icon: string | null;
+  description: string | null;
+  builtIn: string | null;
+  private: boolean;
+  createdAt: number;
+  updatedAt: number;
+  fieldCount: number;
+  entryCount: number;
+}
+
+export interface CollectionField {
+  id: string;
+  collectionId: string;
+  name: string;
+  type: FieldType;
+  position: number;
+  options: FieldOptions;
+  linkCollectionId: string | null;
+}
+
+export interface Relation {
+  fieldId: string;
+  fieldName: string;
+  collectionId: string;
+  entryId: string;
+  title: string;
+}
+
+export interface CollectionEntry {
+  id: string;
+  collectionId: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  /** Typed values keyed by field id. */
+  values: Record<string, unknown>;
+  linkedFrom: Relation[];
+}
+
+/** A filter condition, in the same JSON shape the door documents. */
+export interface FilterCondition {
+  field_id?: string | null;
+  op: string;
+  value?: unknown;
+}
+
+export interface Filter {
+  match: "and" | "or";
+  conditions: FilterCondition[];
+}
+
+export interface SortKey {
+  field_id?: string | null;
+  direction: "asc" | "desc";
+}
+
+export interface ViewOptions {
+  filter?: Filter | null;
+  sort: SortKey[];
+  kind: "table" | "board";
+  group_field_id?: string | null;
+}
+
+export interface CollectionView {
+  id: string;
+  collectionId: string;
+  name: string;
+  position: number;
+  options: ViewOptions;
+}
+
+export interface CsvPreview {
+  token: string;
+  fileName: string;
+  delimiter: string;
+  hasHeader: boolean;
+  headers: string[];
+  rows: string[][];
+  totalRows: number;
+  errors: string[];
+  suggestedName: string;
+}
+
+/** One CSV column's destination. `new` creates a field with a guessed type. */
+export interface CsvColumnMapping {
+  column: number;
+  target: "skip" | "title" | "existing" | "new";
+  field_id?: string;
+  name?: string;
+  field_type?: string;
+}
+
+export interface CsvImportSummary {
+  collectionId: string;
+  collectionName: string;
+  entriesCreated: number;
+  fieldsCreated: number;
+  skippedCells: number;
+}
+
 /** A paired app, as the Connected apps screen shows it. */
 export interface ConnectedApp {
   id: string;
   name: string;
   /** The first characters of the token, so two apps can be told apart. */
   tokenHint: string;
-  scopes: { sections: string[]; tags: string[]; subtrees: string[] };
+  scopes: { sections: string[]; tags: string[]; subtrees: string[]; collections: string[] };
   cloudAllowed: boolean;
   createdAt: number;
   lastUsedAt: number | null;
@@ -134,6 +270,7 @@ export interface FileEntry {
 export interface ExportSummary {
   pages: number;
   pictures: number;
+  collections: number;
   skipped: number;
 }
 
@@ -150,6 +287,34 @@ export interface PageState {
   page: Page;
   /** Full Yjs state as a v1 update. */
   state: Uint8Array;
+}
+
+export interface InboxStatus {
+  /** The pinned Inbox page, created on first use. */
+  pageId: string;
+  /** Notes plus suggested edits waiting for review. */
+  count: number;
+}
+
+export interface InboxNote {
+  page: Page;
+  /** The app that wrote the note, e.g. "Claude Code". */
+  originApp: string;
+}
+
+export interface InboxSuggestion {
+  id: string;
+  targetPageId: string;
+  targetTitle: string;
+  /** The app that proposed the edit. */
+  originApp: string;
+  /** The Markdown the page would become. */
+  proposal: string;
+  /** The page's Markdown right now. */
+  base: string;
+  createdAt: number;
+  /** True when the target changed since the suggestion was made. */
+  pageChanged: boolean;
 }
 
 export class IpcCallError extends Error {
@@ -192,6 +357,7 @@ function toPage(dto: PageDto_Serialize): Page {
     private: dto.private,
     icon: dto.icon ?? null,
     position: dto.position,
+    collectionId: dto.collection_id,
   };
 }
 
@@ -250,7 +416,131 @@ function toSnippet(raw: string): SearchHit["snippet"] {
 }
 
 function toExportSummary(dto: ExportSummaryDto): ExportSummary {
-  return { pages: dto.pages, pictures: dto.pictures, skipped: dto.skipped };
+  return {
+    pages: dto.pages,
+    pictures: dto.pictures,
+    collections: dto.collections,
+    skipped: dto.skipped,
+  };
+}
+
+function toCollection(dto: CollectionDto_Serialize): Collection {
+  return {
+    id: dto.id,
+    name: dto.name,
+    icon: dto.icon,
+    description: dto.description,
+    builtIn: dto.built_in,
+    private: dto.private,
+    createdAt: dto.created_at ?? 0,
+    updatedAt: dto.updated_at ?? 0,
+    fieldCount: dto.field_count ?? 0,
+    entryCount: dto.entry_count ?? 0,
+  };
+}
+
+function toField(dto: FieldDto_Serialize): CollectionField {
+  return {
+    id: dto.id,
+    collectionId: dto.collection_id,
+    name: dto.name,
+    type: dto.type as FieldType,
+    position: dto.position ?? 0,
+    options: {
+      choices: dto.options.choices.map((choice) => ({
+        id: choice.id,
+        name: choice.name,
+        color: choice.color,
+      })),
+      include_time: dto.options.include_time,
+    },
+    linkCollectionId: dto.link_collection_id,
+  };
+}
+
+function toRelation(dto: RelationDto): Relation {
+  return {
+    fieldId: dto.field_id,
+    fieldName: dto.field_name,
+    collectionId: dto.collection_id,
+    entryId: dto.entry_id,
+    title: dto.title,
+  };
+}
+
+function toEntry(dto: EntryDto): CollectionEntry {
+  const values: Record<string, unknown> = (() => {
+    try {
+      return JSON.parse(dto.values_json) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  })();
+  return {
+    id: dto.id,
+    collectionId: dto.collection_id,
+    title: dto.title,
+    createdAt: dto.created_at ?? 0,
+    updatedAt: dto.updated_at ?? 0,
+    values,
+    linkedFrom: dto.linked_from.map(toRelation),
+  };
+}
+
+function toView(dto: CollectionViewDto): CollectionView {
+  let options: ViewOptions = { sort: [], kind: "table", group_field_id: null };
+  try {
+    options = JSON.parse(dto.options_json) as ViewOptions;
+  } catch {
+    // A malformed saved view falls back to a plain table.
+  }
+  return {
+    id: dto.id,
+    collectionId: dto.collection_id,
+    name: dto.name,
+    position: dto.position ?? 0,
+    options: {
+      filter: options.filter ?? null,
+      sort: options.sort ?? [],
+      kind: options.kind ?? "table",
+      group_field_id: options.group_field_id ?? null,
+    },
+  };
+}
+
+function toFieldOptions(options: FieldOptions): FieldOptionsDto_Serialize {
+  return {
+    choices: options.choices.map((choice) => ({
+      id: choice.id,
+      name: choice.name,
+      color: choice.color,
+    })),
+    include_time: options.include_time,
+  };
+}
+
+function toCsvPreview(dto: CsvPreviewDto): CsvPreview {
+  return {
+    token: dto.token,
+    fileName: dto.file_name,
+    delimiter: dto.delimiter,
+    hasHeader: dto.has_header,
+    headers: dto.headers,
+    rows: dto.rows,
+    totalRows: dto.total_rows ?? 0,
+    errors: dto.errors,
+    suggestedName: dto.suggested_name,
+  };
+}
+
+function toCsvImportSummary(dto: CsvImportSummaryDto): CsvImportSummary {
+  return {
+    collectionId: dto.collection_id,
+    collectionName: dto.collection_name,
+    entriesCreated: dto.entries_created ?? 0,
+    fieldsCreated: dto.fields_created ?? 0,
+    skippedCells: dto.skipped_cells ?? 0,
+  };
 }
 
 function toImportSummary(dto: ImportSummaryDto): ImportSummary {
@@ -360,6 +650,125 @@ export const ipc = {
     const summary = await call(commands.importMarkdownFolder());
     return summary && toImportSummary(summary);
   },
+  collectionList: async (): Promise<Collection[]> =>
+    (await call(commands.collectionList())).map(toCollection),
+  collectionCreate: async (
+    name: string,
+    icon: string | null,
+    description: string | null,
+    isPrivate: boolean,
+  ): Promise<Collection> =>
+    toCollection(await call(commands.collectionCreate(name, icon, description, isPrivate))),
+  collectionUpdate: async (
+    collectionId: string,
+    name: string,
+    icon: string | null,
+    description: string | null,
+    isPrivate: boolean,
+  ): Promise<Collection> =>
+    toCollection(
+      await call(commands.collectionUpdate(collectionId, name, icon, description, isPrivate)),
+    ),
+  collectionDelete: (collectionId: string, confirmed: boolean): Promise<void> =>
+    call(commands.collectionDelete(collectionId, confirmed)).then(done),
+  collectionFieldList: async (collectionId: string): Promise<CollectionField[]> =>
+    (await call(commands.collectionFieldList(collectionId))).map(toField),
+  collectionFieldCreate: async (
+    collectionId: string,
+    name: string,
+    fieldType: FieldType,
+    options: FieldOptions,
+    linkCollectionId: string | null,
+  ): Promise<CollectionField> =>
+    toField(
+      await call(
+        commands.collectionFieldCreate(
+          collectionId,
+          name,
+          fieldType,
+          toFieldOptions(options),
+          linkCollectionId,
+        ),
+      ),
+    ),
+  collectionFieldUpdate: async (
+    fieldId: string,
+    name: string,
+    options: FieldOptions,
+    linkCollectionId: string | null,
+  ): Promise<CollectionField> =>
+    toField(
+      await call(
+        commands.collectionFieldUpdate(fieldId, name, toFieldOptions(options), linkCollectionId),
+      ),
+    ),
+  collectionFieldReorder: (collectionId: string, fieldIds: string[]): Promise<void> =>
+    call(commands.collectionFieldReorder(collectionId, fieldIds)).then(done),
+  collectionFieldDelete: (fieldId: string): Promise<void> =>
+    call(commands.collectionFieldDelete(fieldId)).then(done),
+  collectionEntryCreate: async (collectionId: string, title: string): Promise<CollectionEntry> =>
+    toEntry(await call(commands.collectionEntryCreate(collectionId, title))),
+  collectionEntryList: async (
+    collectionId: string,
+    viewId: string | null,
+    filter: Filter | null,
+    sort: SortKey[],
+  ): Promise<CollectionEntry[]> =>
+    (
+      await call(
+        commands.collectionEntryList(
+          collectionId,
+          viewId,
+          filter ? JSON.stringify(filter) : null,
+          sort.length > 0 ? JSON.stringify(sort) : null,
+        ),
+      )
+    ).map(toEntry),
+  collectionEntryGet: async (entryId: string): Promise<CollectionEntry> =>
+    toEntry(await call(commands.collectionEntryGet(entryId))),
+  collectionEntrySetValue: (entryId: string, fieldId: string, value: unknown): Promise<void> =>
+    call(commands.collectionEntrySetValue(entryId, fieldId, JSON.stringify(value))).then(done),
+  collectionEntrySetValues: (
+    entryId: string,
+    values: Record<string, unknown>,
+  ): Promise<void> =>
+    call(commands.collectionEntrySetValues(entryId, JSON.stringify(values))).then(done),
+  collectionEntryDelete: (entryId: string): Promise<void> =>
+    call(commands.collectionEntryDelete(entryId)).then(done),
+  collectionRelations: async (entryId: string): Promise<Relation[]> =>
+    (await call(commands.collectionRelations(entryId))).map(toRelation),
+  collectionViewList: async (collectionId: string): Promise<CollectionView[]> =>
+    (await call(commands.collectionViewList(collectionId))).map(toView),
+  collectionViewCreate: async (
+    collectionId: string,
+    name: string,
+    options: ViewOptions,
+  ): Promise<CollectionView> =>
+    toView(
+      await call(commands.collectionViewCreate(collectionId, name, JSON.stringify(options))),
+    ),
+  collectionViewUpdate: async (
+    viewId: string,
+    name: string,
+    options: ViewOptions,
+  ): Promise<CollectionView> =>
+    toView(await call(commands.collectionViewUpdate(viewId, name, JSON.stringify(options)))),
+  collectionViewDelete: (viewId: string): Promise<void> =>
+    call(commands.collectionViewDelete(viewId)).then(done),
+  collectionCsvPick: async (): Promise<CsvPreview | null> => {
+    const preview = await call(commands.collectionCsvPick());
+    return preview && toCsvPreview(preview);
+  },
+  collectionCsvImport: async (
+    token: string,
+    collectionId: string | null,
+    mapping: CsvColumnMapping[],
+  ): Promise<CsvImportSummary> =>
+    toCsvImportSummary(
+      await call(
+        commands.collectionCsvImport(token, collectionId, JSON.stringify(mapping)),
+      ),
+    ),
   pageRename: (pageId: string, title: string): Promise<void> =>
     call(commands.pageRename(pageId, title)).then(done),
   pageSetPinned: (pageId: string, pinned: boolean): Promise<void> =>
@@ -438,4 +847,49 @@ export const ipc = {
     call(commands.appCloseReady(saved)).then(() => undefined),
   pageAppendUpdate: (pageId: string, update: Uint8Array): Promise<void> =>
     call(commands.pageAppendUpdate(pageId, bytesToBase64(update))).then(() => undefined),
+  /** The Inbox page, created on first use, and its waiting count. */
+  inboxStatus: async (): Promise<InboxStatus> => {
+    const status = await call(commands.inboxStatus());
+    return { pageId: status.page_id, count: status.count ?? 0 };
+  },
+  /** Notes waiting in the Inbox, oldest first. */
+  inboxList: async (): Promise<InboxNote[]> =>
+    (await call(commands.inboxList())).map((note: InboxNoteDto_Serialize) => ({
+      page: toPage(note.page),
+      originApp: note.origin_app,
+    })),
+  /** File a note under a page, or at the top level with null. */
+  inboxKeep: (pageId: string, parentId: string | null): Promise<void> =>
+    call(commands.inboxKeep(pageId, parentId)).then(done),
+  /** Send a waiting note to the trash. */
+  inboxDiscard: (pageId: string): Promise<void> =>
+    call(commands.inboxDiscard(pageId)).then(done),
+  /** Pages written by an app, keyed by page id, for the "from <app>" badge. */
+  inboxOrigins: async (): Promise<Record<string, string>> => {
+    const origins = await call(commands.inboxOrigins());
+    return Object.fromEntries(origins.map((origin) => [origin.page_id, origin.app]));
+  },
+  /** Suggested edits waiting for review, with the page's current Markdown. */
+  inboxSuggestions: async (): Promise<InboxSuggestion[]> =>
+    (await call(commands.inboxSuggestions())).map((suggestion) => ({
+      id: suggestion.id,
+      targetPageId: suggestion.target_page_id,
+      targetTitle: suggestion.target_title,
+      originApp: suggestion.origin_app,
+      proposal: suggestion.proposal,
+      base: suggestion.base,
+      createdAt: suggestion.created_at ?? 0,
+      pageChanged: suggestion.page_changed,
+    })),
+  /** Apply a proposal; with `force` it wins over a page that changed. */
+  inboxAcceptSuggestion: async (
+    suggestionId: string,
+    force: boolean,
+  ): Promise<{ applied: boolean; pageChanged: boolean }> => {
+    const outcome = await call(commands.inboxAcceptSuggestion(suggestionId, force));
+    return { applied: outcome.applied, pageChanged: outcome.page_changed };
+  },
+  /** Drop a proposal without touching the page. */
+  inboxRejectSuggestion: (suggestionId: string): Promise<void> =>
+    call(commands.inboxRejectSuggestion(suggestionId)).then(done),
 };

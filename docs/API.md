@@ -105,7 +105,7 @@ One shape on both doors:
 | `locked` | 423 | The vault is locked. Unlock Horus and try again. |
 | `not_found` | 404 | No such tool, route, page — or the app may not see it. |
 | `invalid_input` | 400 | The request is malformed. |
-| `rate_limited` | 429 | Too many requests; see `Retry-After`. |
+| `rate_limited` | 429 | Too many requests, or the Inbox is holding its fill; the message says which. |
 | `internal` | 500 | Something failed inside Horus. |
 
 `not_found` is used for a page the app may not read, on purpose: an app cannot
@@ -118,7 +118,8 @@ with no token, or a token that names no app, is charged against a single shared
 "unauthenticated" bucket rather than a bucket of its own, so guessing tokens is
 limited as a whole and cannot grow Horus's memory. A limited HTTP request answers
 `429` with `Retry-After: <seconds>`; a limited socket request answers
-`rate_limited` with the same wait.
+`rate_limited` with the same wait. A full Inbox answers `rate_limited` too, but
+with a message instead of a wait: only the owner's review clears it.
 
 ## Scopes
 
@@ -128,8 +129,8 @@ add their own scope; the model does not change.
 | Scope | What it opens |
 |---|---|
 | `life:read` | Search pages, read their text (as Markdown), walk the tree, read links and tags. |
-| `life:inbox` | Add notes to the Inbox. Arrives with the Inbox. |
-| `collections:read` | Read collections and their entries. Arrives with collections. |
+| `life:inbox` | Add notes and proposed edits to the Inbox you review. Never changes a page on its own. |
+| `collections:read` | Read collections, their fields and their entries. |
 | `semantic:read` | Search by meaning. Arrives with semantic search. |
 
 **Resource filters**, per app:
@@ -138,8 +139,18 @@ add their own scope; the model does not change.
   tags the editor derives, lower-cased).
 - **subtrees** — when set, the app sees only the named pages and the pages inside
   them.
+- **collections** — when set, the app sees only the named collections (ids or
+  names) and their entries, even inside `collections:read`. When empty, every
+  collection its `collections:read` scope opens is visible. An **id** matches
+  one collection; a **name** matches every collection with that name (built-ins
+  and custom lists alike), so prefer ids when two lists could share a name.
 
-A filter narrows its scope; it never widens it. Private always wins.
+A filter narrows its scope; it never widens it. Private always wins. A
+**Private** collection is invisible to every app, whatever its scopes: its
+entries, their subpages, its fields and its links never appear through any
+tool. The Life tools obey this too, because an entry is an ordinary page: a
+Private entry is `not_found` to `get_page`, absent from `search` and
+`list_pages`, and never named in `page_links`.
 
 ## Tools
 
@@ -234,6 +245,191 @@ A trashed page, a purged page and an id that never existed all answer
 
 `GET /v1/pages/{id}`.
 
+### `add_to_inbox`
+
+Write a Markdown note into the owner's Inbox. It becomes a real page under the
+pinned Inbox, marked with the app's name, and waits for the owner to **Keep** or
+**Discard** it. The app cannot edit it afterwards.
+
+```json
+{"title": "Chem summary", "markdown": "## Facts\n\n- one\n- two"}
+```
+
+`title` is at most 200 characters; `markdown` is at most 256 KB. A `[[Link]]`
+in the note points at the first page with that title, as the editor's own links
+do. The Inbox holds at most **500** waiting items in total and at most **200**
+from any one app, counting notes and proposed edits together. When either limit
+is reached, `add_to_inbox` and `suggest_edit` answer `rate_limited` with a
+message saying the owner must review the Inbox first; keeping, discarding,
+accepting or rejecting an item frees its slot. Returns the new page:
+
+```json
+{
+  "id": "0192…",
+  "title": "Chem summary",
+  "parent_id": "0190…",
+  "origin_app": "Claude Code",
+  "created_at": 1731580000000,
+  "updated_at": 1731580000000
+}
+```
+
+`POST /v1/inbox` is the friendly route, with the same JSON body.
+
+### `suggest_edit`
+
+Propose a new body for an existing page. The proposal waits in the Inbox as a
+line difference between the page's current Markdown and the proposal; the page
+changes only if the owner clicks **Accept**. The target must be a page this app
+may read: a Private page, an out-of-scope subtree, a trashed page and an id that
+never existed all answer `not_found`.
+
+```json
+{"page_id": "0192…", "markdown": "The colorimeter measured absorbance at 540 nm."}
+```
+
+```json
+{"id": "0195…", "page_id": "0192…", "origin_app": "Claude Code", "status": "waiting"}
+```
+
+If the owner changes the page after the suggestion was made, accepting it warns
+first and only overwrites the body when the owner confirms.
+### `list_collections`
+
+The collections this app may read, with how many fields and entries each has.
+Private collections, and collections outside the app's allow-list, are left out.
+
+```json
+{}
+```
+
+```json
+[
+  {
+    "id": "0192…",
+    "name": "Books",
+    "icon": "collections",
+    "description": "What I read",
+    "built_in": null,
+    "field_count": 4,
+    "entry_count": 12
+  }
+]
+```
+
+`GET /v1/collections`.
+
+### `list_entries`
+
+One collection's fields and entries with typed values. `collection` is an id or
+a name. Either name a saved `view`, or pass the `filter` and `sort` JSON
+yourself; with neither you get every entry.
+
+```json
+{"collection": "Books"}
+```
+
+```json
+{
+  "collection": {"id": "0192…", "name": "Books", "built_in": null},
+  "view": {"kind": "table", "group_field_id": null},
+  "fields": [
+    {
+      "id": "0193…",
+      "name": "Status",
+      "type": "select",
+      "position": 0,
+      "options": {
+        "choices": [
+          {"id": "to-read", "name": "To read", "color": "amber"},
+          {"id": "done", "name": "Done", "color": "green"}
+        ],
+        "include_time": false
+      },
+      "link_collection_id": null
+    }
+  ],
+  "entries": [
+    {
+      "id": "0194…",
+      "title": "Dune",
+      "collection_id": "0192…",
+      "created_at": 1731580000000,
+      "updated_at": 1731580000000,
+      "values": {"0193…": "to-read"},
+      "linked_from": [
+        {"field_id": "0195…", "field_name": "Sequel of", "entry_id": "0196…", "title": "Dune Messiah"}
+      ]
+    }
+  ],
+  "count": 1
+}
+```
+
+`GET /v1/collections/{id}/entries`, where `{id}` is a collection id or name.
+
+**Field types and their values**, always keyed by field id:
+
+| Type | JSON value |
+|---|---|
+| `text` | a string |
+| `number` | a number |
+| `date` | `"2026-03-14"`, or `"2026-03-14T09:30"` when the field includes a time |
+| `checkbox` | `true` or `false` |
+| `select` | one choice id from the field's `options.choices` |
+| `multi_select` | an array of choice ids, without duplicates |
+| `link` | `{"id": "0194…", "title": "Dune"}`, or omitted when the value is empty or the target is not visible |
+| `url` | an `http://` or `https://` address |
+
+An empty cell is left out of `values` rather than sent as `null`. A link
+field's `link_collection_id` is also `null` when that collection is Private or
+outside the app's allow-list, so the field never names a list the app cannot
+read. A link's
+`title` is resolved at read time, so renaming the target follows. `linked_from`
+is the reverse side of every relation that points at this entry; a source the
+app may not read is left out, as is a relation whose field's collection is
+hidden. An entry is also a normal page, so its id works with `get_page` and it
+is found by `search` when the app may read it.
+
+**Filters.** A filter is AND or OR over conditions. A condition names a field
+(id) or leaves `field_id` out to test the entry's title.
+
+```json
+{"match": "and", "conditions": [
+  {"field_id": "0193…", "op": "is", "value": "to-read"},
+  {"field_id": "0197…", "op": "gte", "value": 4}
+]}
+```
+
+| Operator | Types | Meaning |
+|---|---|---|
+| `contains` | text, url, title | case-insensitive substring |
+| `is`, `is_not` | text, url, select, date, number, link, title | equality; a select may be named by id or by choice name |
+| `is_empty` | every type | missing, null, empty string or empty list |
+| `before`, `after` | date | ISO string order |
+| `gt`, `gte`, `lt`, `lte` | number | numeric comparison |
+| `checked`, `unchecked` | checkbox | `true` / `false` |
+| `has`, `has_not` | multi_select | the list contains / does not contain the choice id |
+
+**Sorting.** A list of keys, first wins, then the next, and finally the id so
+two reads agree. Leave `field_id` out to sort by title; missing values sit last
+whichever direction runs. A select sorts by the choice's position in its field,
+so "Todo" may come before "Done" whatever their ids.
+
+```json
+[{"field_id": "0193…", "direction": "asc"}, {"direction": "asc"}]
+```
+
+Entry pages require the `collections:read` scope in addition to `life:read`:
+an app that may read Life but not collections does not find an entry through
+`search`, `list_pages`, `get_page` or `page_links`, and an entry's title is
+redacted from a snippet just like a Private page's.
+
+**Saved views.** Pass `"view": "<id>"` to use a view saved in Horus. Its filter,
+sort and board grouping replace the arguments, and the response's `view.kind`
+is `"table"` or `"board"`. A view of another collection, or a hidden one, is
+`not_found`.
+
 ## HTTP routes
 
 Everything is under `/v1`. `Authorization: Bearer <token>` on every request
@@ -248,6 +444,9 @@ except `GET /v1/health` and `GET /v1/tools`, which carry no vault data.
 | `GET` | `/v1/pages?parent=` | `list_pages` |
 | `GET` | `/v1/pages/{id}/links` | `page_links` |
 | `GET` | `/v1/pages/{id}` | `get_page` |
+| `POST` | `/v1/inbox` | `add_to_inbox` |
+| `GET` | `/v1/collections` | `list_collections` |
+| `GET` | `/v1/collections/{id}/entries` | `list_entries` |
 
 Example:
 
@@ -280,8 +479,10 @@ readable sentence, not a protocol error.
 
 ## Rules
 
-- Read-only for now. Writes arrive with the Inbox, through the same scopes and
-  the same log.
+- Apps never edit or delete an existing page. `life:inbox` lets them add notes
+  and propose edits; both land in an Inbox the owner reviews, and `suggest_edit`
+  changes a page only after the owner accepts it. Every write goes through the
+  same scopes, Private rule and access log as a read.
 - Nothing in Horus can be reached through the door except Life (and, later, the
   sections listed above). **Keys have no door at all**, and a test checks that no
   route reaches them.

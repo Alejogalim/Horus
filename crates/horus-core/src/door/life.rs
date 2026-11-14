@@ -24,6 +24,7 @@ fn page_json(page: &crate::domain::PageSummary) -> Value {
         "parent_id": page.parent_id.map(|id| id.to_string()),
         "created_at": page.created_at,
         "updated_at": page.updated_at,
+        "collection_id": page.collection_id.map(|id| id.to_string()),
     })
 }
 
