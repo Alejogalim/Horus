@@ -45,6 +45,10 @@ pub trait Backend: Send + Sync {
     /// How many apps may still use the door, or `None` while locked. The
     /// transports run only while this is above zero.
     fn active_app_count(&self) -> Option<i64>;
+
+    /// Whether `token` names a live app, without running a tool. Used only to
+    /// pick the right rate-limit bucket; the request itself authenticates again.
+    fn token_is_valid(&self, token: &str) -> bool;
 }
 
 /// Run one tool call. The named tool must exist.
@@ -170,6 +174,13 @@ mod tests {
         fn active_app_count(&self) -> Option<i64> {
             self.with_workspace(|ws| super::super::apps::active_count(ws.store().conn()).ok())
                 .flatten()
+        }
+
+        fn token_is_valid(&self, token: &str) -> bool {
+            self.with_workspace(|ws| {
+                super::super::apps::authenticate(ws.store().conn(), token).is_ok()
+            })
+            .unwrap_or(false)
         }
     }
 

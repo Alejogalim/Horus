@@ -498,6 +498,9 @@ pub async fn vault_create(state: State<'_, AppState>, passphrase: String) -> Ipc
     let key = state
         .with_workspace(|ws| Ok(ws.take_recovery_key()))?
         .ok_or_else(IpcError::internal)?;
+    // A fresh vault has no paired apps, so this is a no-op today; it keeps the
+    // door's state correct if creation ever carries apps over.
+    state.sync_door_transports();
     Ok(key.to_text().to_string())
 }
 
@@ -1596,6 +1599,62 @@ pub async fn app_close_ready(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A vault at `dir`, left unlocked in `state`'s session.
+    fn unlocked_state(dir: &std::path::Path) -> AppState {
+        let state = AppState::new(dir.to_path_buf());
+        let workspace = Workspace::create_with_params(
+            dir,
+            &SecretString::from("correct horse battery".to_owned()),
+            vault::KdfParams::OWASP_MIN,
+        )
+        .unwrap();
+        let (_, ticket) = state.session().begin().unwrap();
+        assert!(state.session().finish(ticket.unwrap(), Some(workspace)));
+        state
+    }
+
+    #[test]
+    fn the_door_starts_with_the_first_pair_and_stops_with_the_last_revoke() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        let (socket, _port) = crate::door_server::paths(dir.path());
+
+        // No app yet: the door is off.
+        state.sync_door_transports();
+        assert!(!socket.exists());
+
+        // The first pairing starts it, with no relock needed.
+        let app_id = state
+            .door_workspace(|ws| {
+                let (app, _token) = horus_core::door::apps::create(
+                    ws.store().conn(),
+                    "Claude Code",
+                    horus_core::door::AppScopes::life_read(),
+                    false,
+                    1,
+                )?;
+                Ok(app.id)
+            })
+            .unwrap();
+        state.sync_door_transports();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !socket.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(socket.exists(), "the socket appears after the first pair");
+
+        // Revoking the last app closes the door and removes the socket.
+        state
+            .door_workspace(|ws| horus_core::door::apps::revoke(ws.store().conn(), app_id, 2))
+            .unwrap();
+        state.sync_door_transports();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while socket.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!socket.exists(), "the socket is gone after the last revoke");
+    }
 
     #[test]
     fn locked_state_rejects_data_access() {

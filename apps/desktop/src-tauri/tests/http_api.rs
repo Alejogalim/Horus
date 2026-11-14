@@ -67,6 +67,16 @@ impl Backend for Vault {
             .as_ref()
             .map(|ws| apps::active_count(ws.store().conn()).unwrap_or(0))
     }
+
+    fn token_is_valid(&self, token: &str) -> bool {
+        let guard = self
+            .workspace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard
+            .as_ref()
+            .is_some_and(|ws| apps::authenticate(ws.store().conn(), token).is_ok())
+    }
 }
 
 /// A reply from the server.

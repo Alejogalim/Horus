@@ -62,6 +62,10 @@ impl<'a> DoorContext<'a> {
 
     /// Refuse a page the app may not see. `not_found` rather than `forbidden`
     /// is deliberate: an app cannot learn that a private page exists.
+    ///
+    /// A page must also be **live**: a trashed page, a purged one or an id that
+    /// never existed all answer `not_found`, so a tool can never return the
+    /// content of a page the owner threw away.
     pub fn require_page(&self, page_id: Uuid) -> Result<(), DoorError> {
         if self.can_read_page(page_id) {
             Ok(())

@@ -158,6 +158,9 @@ pub async fn door_pair_app(
     let now = horus_core::door::now_ms();
     let (app, token) = state
         .door_workspace(|ws| apps::create(ws.store().conn(), &name, scopes, cloud_allowed, now))?;
+    // The row is committed and the workspace lock is released: now open the
+    // door, so the token just shown works at once instead of after a relock.
+    state.sync_door_transports();
     let mcp_command = format!(
         "claude mcp add horus -- {} --token {token}",
         mcp_helper_path()

@@ -422,7 +422,7 @@ export function ConnectedAppsPanel({ onClose, pages, onReport, onPrivateChange }
                       status.httpPort ? `, HTTP on 127.0.0.1:${status.httpPort}` : ""
                     }`
                   : apps && apps.some((app) => !app.revoked)
-                    ? "The door starts when you unlock the vault."
+                    ? "Unlock the vault to open the door for the apps paired below."
                     : "Off until you pair an app."}
             </p>
           </section>

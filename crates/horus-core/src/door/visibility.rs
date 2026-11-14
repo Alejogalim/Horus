@@ -139,8 +139,18 @@ impl Visibility {
         self.tags.get(&page_id).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    /// Whether the app may see this page at all.
+    /// Whether the page is live (not in the trash, not purged). The `parents`
+    /// map is built from the live pages only, so membership decides it.
+    pub fn is_live(&self, page_id: Uuid) -> bool {
+        self.parents.contains_key(&page_id)
+    }
+
+    /// Whether the app may see this page at all. A page that is not live (a
+    /// trashed page, or an id that never existed) is never readable.
     pub fn can_read(&self, page_id: Uuid) -> bool {
+        if !self.is_live(page_id) {
+            return false;
+        }
         if self.is_private(page_id) {
             return false;
         }
@@ -269,6 +279,28 @@ mod tests {
         );
         assert!(vis.can_read(tagged.id));
         assert!(!vis.can_read(plain.id));
+    }
+
+    #[test]
+    fn trashed_and_unknown_pages_are_never_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let live = ws.create_page("Live", None, None).unwrap();
+        let trashed = ws.create_page("Trashed", None, None).unwrap();
+        ws.trash_page(trashed.id).unwrap();
+
+        let vis = visibility(&ws, AppScopes::life_read());
+        assert!(vis.is_live(live.id));
+        assert!(vis.can_read(live.id));
+
+        // A trashed page is not live, so no tool can read it.
+        assert!(!vis.is_live(trashed.id));
+        assert!(!vis.can_read(trashed.id));
+
+        // An id that never existed is refused the same way.
+        let unknown = Uuid::now_v7();
+        assert!(!vis.is_live(unknown));
+        assert!(!vis.can_read(unknown));
     }
 
     #[test]

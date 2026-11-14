@@ -462,6 +462,32 @@ mod tests {
     }
 
     #[test]
+    fn page_links_refuses_trashed_and_unknown_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let trashed = ws.create_page("Trashed", None, None).unwrap();
+        ws.trash_page(trashed.id).unwrap();
+        let app = app_with(AppScopes::life_read());
+
+        let error = call(&mut ws, &app, "page_links", json!({ "id": trashed.id })).unwrap_err();
+        assert_eq!(error.code, crate::door::DoorErrorCode::NotFound);
+
+        let unknown = Uuid::now_v7();
+        let error = call(&mut ws, &app, "page_links", json!({ "id": unknown })).unwrap_err();
+        assert_eq!(error.code, crate::door::DoorErrorCode::NotFound);
+
+        // list_pages with a trashed parent is refused too.
+        let error = call(
+            &mut ws,
+            &app,
+            "list_pages",
+            json!({ "parent_id": trashed.id }),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, crate::door::DoorErrorCode::NotFound);
+    }
+
+    #[test]
     fn a_subtree_scope_refuses_a_page_outside_it() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = workspace(dir.path());

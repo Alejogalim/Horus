@@ -61,9 +61,12 @@ Private page is Private too.
 
 ## The local socket protocol
 
-The socket lives at `door.sock` in Horus' data folder, is owned by the user and
-has mode `0600`. It speaks newline-delimited JSON: one request per line, one
-response per line, and it stays open for more lines.
+The socket lives at `door.sock` in Horus' data folder, in a directory only the
+owner can enter (`0700`) with the socket itself `0600`, so no other user on the
+machine can even open it. It speaks newline-delimited JSON: one request per
+line, one response per line, and it stays open for more lines. Each connection
+is served on its own thread, so a silent client never holds up another app or a
+lock; an idle connection is dropped after a few seconds.
 
 Request:
 
@@ -104,8 +107,13 @@ One shape on both doors:
 learn that a Private page exists. Messages never contain page text, tokens or
 file paths.
 
-HTTP is rate-limited per token with a token bucket (30 requests in a burst, then
-2 per second). A limited request answers `429` with `Retry-After: <seconds>`.
+Both doors are rate-limited with one shared token bucket per token (30 requests
+in a burst, then 2 per second), and the socket answers the same way. A request
+with no token, or a token that names no app, is charged against a single shared
+"unauthenticated" bucket rather than a bucket of its own, so guessing tokens is
+limited as a whole and cannot grow Horus's memory. A limited HTTP request answers
+`429` with `Retry-After: <seconds>`; a limited socket request answers
+`rate_limited` with the same wait.
 
 ## Scopes
 

@@ -56,4 +56,10 @@ impl Backend for SessionBackend {
             .with(|workspace| apps::active_count(workspace.store().conn()).ok())
             .flatten()
     }
+
+    fn token_is_valid(&self, token: &str) -> bool {
+        self.session
+            .with(|workspace| apps::authenticate(workspace.store().conn(), token).is_ok())
+            .unwrap_or(false)
+    }
 }

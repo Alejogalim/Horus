@@ -66,13 +66,17 @@ impl Door {
 /// socket cannot be created.
 pub fn start(data_dir: std::path::PathBuf, backend: Arc<dyn Backend>) -> Door {
     let stop = Arc::new(AtomicBool::new(false));
+    // One limiter for both transports, so a flood across doors is counted once
+    // and both share the one bucket for failed authentication.
+    let limiter = Arc::new(Mutex::new(RateLimiter::new()));
     let mut handles = Vec::new();
 
     let socket_dir = data_dir.clone();
     let socket_backend = backend.clone();
     let socket_stop = stop.clone();
+    let socket_limiter = limiter.clone();
     handles.push(std::thread::spawn(move || {
-        if let Err(error) = run_socket(&socket_dir, socket_backend.as_ref(), &socket_stop) {
+        if let Err(error) = run_socket(&socket_dir, socket_backend, socket_stop, socket_limiter) {
             eprintln!("horus door: socket transport stopped: {error}");
         }
     }));
@@ -81,7 +85,7 @@ pub fn start(data_dir: std::path::PathBuf, backend: Arc<dyn Backend>) -> Door {
     let http_backend = backend;
     let http_stop = stop.clone();
     handles.push(std::thread::spawn(move || {
-        if let Err(error) = run_http(&http_dir, http_backend.as_ref(), &http_stop) {
+        if let Err(error) = run_http(&http_dir, http_backend.as_ref(), &http_stop, &limiter) {
             eprintln!("horus door: HTTP transport stopped: {error}");
         }
     }));
@@ -93,8 +97,9 @@ pub fn start(data_dir: std::path::PathBuf, backend: Arc<dyn Backend>) -> Door {
 #[cfg(not(unix))]
 fn run_socket(
     _data_dir: &std::path::Path,
-    _backend: &dyn Backend,
-    _stop: &AtomicBool,
+    _backend: Arc<dyn Backend>,
+    _stop: Arc<AtomicBool>,
+    _limiter: Arc<Mutex<RateLimiter>>,
 ) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
@@ -105,12 +110,20 @@ fn run_socket(
 #[cfg(unix)]
 fn run_socket(
     data_dir: &std::path::Path,
-    backend: &dyn Backend,
-    stop: &AtomicBool,
+    backend: Arc<dyn Backend>,
+    stop: Arc<AtomicBool>,
+    limiter: Arc<Mutex<RateLimiter>>,
 ) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     let path = wire::socket_path(data_dir);
+    // The socket lives in its own directory, created mode 0700. That closes the
+    // window between bind (which creates the socket with the umask's mode) and
+    // the chmod below: nothing but the owner can enter the directory.
+    let socket_dir = path.parent().unwrap_or(data_dir);
+    std::fs::create_dir_all(socket_dir)?;
+    std::fs::set_permissions(socket_dir, std::fs::Permissions::from_mode(0o700))?;
+
     // A socket left behind by a crash would make bind fail; ours only, so it is
     // safe to remove.
     match std::fs::remove_file(&path) {
@@ -119,28 +132,29 @@ fn run_socket(
         Err(error) => return Err(error),
     }
     let listener = std::os::unix::net::UnixListener::bind(&path)?;
-    // 0600: only the owner's own processes may open it.
+    // Belt and braces after bind, so the socket itself is 0600 too.
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
 
-    // Remove the socket when the transport stops, so a stale path never points
-    // at a listener that is gone.
-    struct Cleanup(std::path::PathBuf);
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let _cleanup = Cleanup(path.clone());
-
-    let mut lines = LineReader::default();
+    let connections = Arc::new(Mutex::new(Vec::new()));
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
-            Ok((mut stream, _)) => {
-                stream.set_nonblocking(false)?;
-                // One request per line, answered one at a time. A client that
-                // disconnects simply ends the loop.
-                handle_socket_stream(&mut stream, backend, &mut lines);
+            Ok((stream, _)) => {
+                // One thread per connection, so a silent or slow client never
+                // holds up another app (or a lock).
+                let backend = backend.clone();
+                let stop = stop.clone();
+                let limiter = limiter.clone();
+                let connections = connections.clone();
+                let join = std::thread::spawn(move || {
+                    handle_socket_connection(stream, backend.as_ref(), &stop, &limiter);
+                });
+                let mut live = connections
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                // Forget finished connections, then remember this one.
+                live.retain(|connection: &std::thread::JoinHandle<()>| !connection.is_finished());
+                live.push(join);
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(50));
@@ -148,57 +162,94 @@ fn run_socket(
             Err(error) => return Err(error),
         }
     }
+
+    // Remove the socket path now, so a stale path never points at a listener
+    // that is gone, then give the connection threads a moment to notice the
+    // stop flag. They check it between reads and at each read timeout, so this
+    // returns well under a second.
+    let _ = std::fs::remove_file(&path);
+    let deadline = Instant::now() + Duration::from_millis(500);
+    loop {
+        let done = {
+            let mut live = connections
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            live.retain(|connection| !connection.is_finished());
+            if live.is_empty() {
+                break;
+            }
+            // Drop the handles of the ones that finished.
+            let handles: Vec<_> = live.drain(..).collect();
+            drop(live);
+            if Instant::now() >= deadline {
+                // A client that ignores the stop flag is left to its timeout;
+                // the process is going away anyway.
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            let mut live = connections
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            live.extend(handles.into_iter().filter(|handle| !handle.is_finished()));
+            false
+        };
+        if done {
+            break;
+        }
+    }
     Ok(())
 }
 
-/// Scratch buffer reused across connections.
-#[derive(Default)]
-struct LineReader {
-    buffer: Vec<u8>,
-}
+/// How long a socket client may sit idle before its thread is released. Short,
+/// so a silent client never holds a resource; the helper reconnects per request.
+const SOCKET_IDLE: Duration = Duration::from_secs(3);
 
-impl LineReader {
-    fn take_lines(&mut self) -> Vec<String> {
-        let mut lines = Vec::new();
-        while let Some(position) = self.buffer.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = self.buffer.drain(..=position).collect();
-            let text = String::from_utf8_lossy(&line[..line.len().saturating_sub(1)]).into_owned();
-            if !text.trim().is_empty() {
-                lines.push(text);
-            }
-        }
-        lines
-    }
-}
-
+/// Serve one client connection: newline-delimited JSON, one line at a time.
+///
+/// The read buffer is per connection, so a half-sent line from a client that
+/// disconnects cannot be prepended to the next client's data.
 #[cfg(unix)]
-fn handle_socket_stream(
-    stream: &mut std::os::unix::net::UnixStream,
+fn handle_socket_connection(
+    mut stream: std::os::unix::net::UnixStream,
     backend: &dyn Backend,
-    lines: &mut LineReader,
+    stop: &AtomicBool,
+    limiter: &Mutex<RateLimiter>,
 ) {
     use std::io::Read;
 
-    stream.set_read_timeout(Some(Duration::from_secs(30))).ok();
+    stream.set_read_timeout(Some(SOCKET_IDLE)).ok();
+    let mut buffer: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
         match stream.read(&mut chunk) {
             Ok(0) => return,
             Ok(read) => {
-                lines.buffer.extend_from_slice(&chunk[..read]);
+                buffer.extend_from_slice(&chunk[..read]);
                 // A request line is bounded, so a rogue client cannot grow this.
-                if lines.buffer.len() > wire::MAX_REQUEST_BYTES {
+                if buffer.len() > wire::MAX_REQUEST_BYTES {
                     let response = wire::bad_request("request is too long");
-                    let _ = write_line(stream, &response);
+                    let _ = write_line(&mut stream, &response);
                     return;
                 }
-                for line in lines.take_lines() {
-                    let response = answer_socket_line(backend, &line);
-                    if write_line(stream, &response).is_err() {
+                while let Some(position) = buffer.iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = buffer.drain(..=position).collect();
+                    let text = String::from_utf8_lossy(&line[..line.len().saturating_sub(1)]);
+                    if text.trim().is_empty() {
+                        continue;
+                    }
+                    if stop.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let response = answer_socket_line_limited(backend, &text, limiter);
+                    if write_line(&mut stream, &response).is_err() {
                         return;
                     }
                 }
             }
+            // An idle client is released, so its thread never lingers.
             Err(error)
                 if error.kind() == std::io::ErrorKind::WouldBlock
                     || error.kind() == std::io::ErrorKind::TimedOut =>
@@ -252,11 +303,43 @@ pub fn answer_socket_line(backend: &dyn Backend, line: &str) -> SocketResponse {
     }
 }
 
+/// [`answer_socket_line`] with the shared rate limit, so the socket is limited
+/// the same way HTTP is.
+fn answer_socket_line_limited(
+    backend: &dyn Backend,
+    line: &str,
+    limiter: &Mutex<RateLimiter>,
+) -> SocketResponse {
+    let request: SocketRequest = match serde_json::from_str(line) {
+        Ok(request) => request,
+        Err(_) => return wire::bad_request("the request is not valid JSON"),
+    };
+    // A token that fails authentication charges the one shared bucket, so
+    // guessing tokens is limited as a whole rather than per guess.
+    let authenticated = backend.is_unlocked() && backend.token_is_valid(&request.token);
+    let charge = {
+        let now = Instant::now();
+        let mut limiter = limiter
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if authenticated {
+            limiter.charge(&token_hash_key(&request.token), now)
+        } else {
+            limiter.charge_unauthenticated(now)
+        }
+    };
+    if let Charge::Limited { retry_after } = charge {
+        return SocketResponse::error(DoorError::rate_limited(retry_after));
+    }
+    answer_socket_line(backend, line)
+}
+
 /// The HTTP transport: loopback only, token in the Authorization header.
 fn run_http(
     data_dir: &std::path::Path,
     backend: &dyn Backend,
     stop: &AtomicBool,
+    limiter: &Mutex<RateLimiter>,
 ) -> std::io::Result<()> {
     // A fixed port only when the developer asks for one: otherwise the OS
     // picks a free port and the number is published in the data dir.
@@ -286,10 +369,9 @@ fn run_http(
     }
     let _cleanup = Cleanup(port_file);
 
-    let limiter = Mutex::new(RateLimiter::new());
     while !stop.load(Ordering::SeqCst) {
         match server.recv_timeout(Duration::from_millis(100)) {
-            Ok(Some(request)) => handle_http(request, backend, &limiter),
+            Ok(Some(request)) => handle_http(request, backend, limiter),
             Ok(None) => {}
             // A client that hung up must not stop the server.
             Err(_) => {}
@@ -337,13 +419,19 @@ fn handle_http(request: Request, backend: &dyn Backend, limiter: &Mutex<RateLimi
         return;
     }
 
-    // Everything else needs a token. Charge the bucket before doing any work,
-    // so a flood cannot make Horus hash tokens for free.
+    // Everything else needs a token. A missing token, or one that does not name
+    // an app, charges the one shared bucket, so guessing tokens is limited as a
+    // whole rather than by minting a bucket per guess.
     let Some(token) = token else {
-        respond_error(request, &DoorError::unauthorized());
+        if let Some(limited) = charge_unauthenticated(limiter) {
+            respond_error(request, &limited);
+        } else {
+            respond_error(request, &DoorError::unauthorized());
+        }
         return;
     };
-    if let Some(limited) = charge(limiter, &token) {
+    let valid = backend.is_unlocked() && backend.token_is_valid(&token);
+    if let Some(limited) = charge_for(limiter, &token, valid) {
         respond_error(request, &limited);
         return;
     }
@@ -408,17 +496,34 @@ fn backend_call_tools(backend: &dyn Backend, token: &str) -> Result<serde_json::
     }
 }
 
-/// Charge the bucket and return the error to send if the request is over the
-/// limit.
-fn charge(limiter: &Mutex<RateLimiter>, token: &str) -> Option<DoorError> {
-    // Key by the token's hash rather than the token, so a map or a panic
-    // message can never print a secret.
-    let key = token_hash_key(token);
+/// Charge the right bucket and return the error to send if the request is over
+/// the limit. An authenticated token gets its own bucket; anything else shares
+/// the single unauthenticated one.
+fn charge_for(limiter: &Mutex<RateLimiter>, token: &str, authenticated: bool) -> Option<DoorError> {
     let now = Instant::now();
     let mut limiter = limiter
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match limiter.charge(&key, now) {
+    let charge = if authenticated {
+        // Key by the token's hash rather than the token, so a map or a panic
+        // message can never print a secret.
+        limiter.charge(&token_hash_key(token), now)
+    } else {
+        limiter.charge_unauthenticated(now)
+    };
+    match charge {
+        Charge::Allowed => None,
+        Charge::Limited { retry_after } => Some(DoorError::rate_limited(retry_after)),
+    }
+}
+
+/// Charge the one shared bucket for a request with no token at all.
+fn charge_unauthenticated(limiter: &Mutex<RateLimiter>) -> Option<DoorError> {
+    let now = Instant::now();
+    let mut limiter = limiter
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match limiter.charge_unauthenticated(now) {
         Charge::Allowed => None,
         Charge::Limited { retry_after } => Some(DoorError::rate_limited(retry_after)),
     }
@@ -682,6 +787,11 @@ mod tests {
             self.with(|ws| apps::active_count(ws.store().conn()).ok())
                 .flatten()
         }
+
+        fn token_is_valid(&self, token: &str) -> bool {
+            self.with(|ws| apps::authenticate(ws.store().conn(), token).is_ok())
+                .unwrap_or(false)
+        }
     }
 
     fn paired(backend: &TestBackend, scopes: AppScopes) -> String {
@@ -831,13 +941,111 @@ mod tests {
     #[test]
     fn rate_limited_answers_are_marked_with_retry_after() {
         let limiter = Mutex::new(RateLimiter::with_rates(1.0, 1.0));
-        assert!(charge(&limiter, "horus_a").is_none());
-        let error = charge(&limiter, "horus_a").expect("second charge is limited");
+        assert!(charge_for(&limiter, "horus_a", true).is_none());
+        let error = charge_for(&limiter, "horus_a", true).expect("second charge is limited");
         assert_eq!(error.code, horus_core::door::DoorErrorCode::RateLimited);
         assert_eq!(error.retry_after, Some(1));
         assert_eq!(error.http_status(), 429);
         // Another token has its own bucket.
-        assert!(charge(&limiter, "horus_b").is_none());
+        assert!(charge_for(&limiter, "horus_b", true).is_none());
+    }
+
+    #[test]
+    fn bad_tokens_share_one_bucket_so_guessing_is_limited() {
+        let limiter = Mutex::new(RateLimiter::with_rates(2.0, 1.0));
+        // Two guesses allowed, then the shared bucket is empty.
+        assert!(charge_for(&limiter, "horus_guess_1", false).is_none());
+        assert!(charge_for(&limiter, "horus_guess_2", false).is_none());
+        let error = charge_for(&limiter, "horus_guess_3", false).expect("limited");
+        assert_eq!(error.code, horus_core::door::DoorErrorCode::RateLimited);
+        // A valid token is not affected by the guesses' bucket.
+        assert!(charge_for(&limiter, "horus_real", true).is_none());
+    }
+
+    /// Start a real door over a test vault and hand back the door and a token
+    /// that authenticates against it.
+    fn running_door(dir: &std::path::Path) -> (Door, String) {
+        let backend = Arc::new(TestBackend::unlocked(dir));
+        let token = paired(backend.as_ref(), AppScopes::life_read());
+        let shared: Arc<dyn Backend> = backend;
+        (start(dir.to_path_buf(), shared), token)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_idle_connection_does_not_block_the_door_and_stop_returns_quickly() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let (door, token) = running_door(dir.path());
+
+        // A client connects and sends nothing at all, then stays open.
+        let socket = wire::socket_path(dir.path());
+        let mut idle = {
+            // The door starts on another thread; wait for the socket to exist.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !socket.exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::os::unix::net::UnixStream::connect(&socket).expect("connect to the door")
+        };
+
+        // A second client is served while the first is silent.
+        let mut active = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        let request = format!(r#"{{"token":"{token}","op":"tools/list"}}"#);
+        writeln!(active, "{request}").unwrap();
+        active.flush().unwrap();
+        let mut reader = std::io::BufReader::new(active);
+        let mut line = String::new();
+        use std::io::BufRead;
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains("\"ok\":true"), "{line}");
+
+        // A lock during a silent client must be prompt.
+        let started = Instant::now();
+        door.stop();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(1200),
+            "stop took {elapsed:?}; a silent client must not hold it"
+        );
+
+        // The idle stream is simply dropped.
+        let _ = idle.write_all(b"");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_half_line_from_one_client_does_not_corrupt_the_next() {
+        use std::io::{BufRead, BufReader, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let (door, token) = running_door(dir.path());
+        let socket = wire::socket_path(dir.path());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !socket.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // Client A sends a partial line, then disconnects.
+        {
+            let mut a = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+            a.write_all(br#"{"token":"horus_partial","op":"tools/"#)
+                .unwrap();
+            a.flush().unwrap();
+        }
+
+        // Client B gets a clean answer, unaffected by A's leftover bytes.
+        let mut b = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        let request = format!(r#"{{"token":"{token}","op":"tools/list"}}"#);
+        writeln!(b, "{request}").unwrap();
+        b.flush().unwrap();
+        let mut reader = BufReader::new(b);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let response: serde_json::Value = serde_json::from_str(line.trim()).expect("valid JSON");
+        assert_eq!(response["ok"], true, "{response}");
+        assert!(response["result"]["tools"].is_array(), "{response}");
+
+        door.stop();
     }
 
     #[test]
