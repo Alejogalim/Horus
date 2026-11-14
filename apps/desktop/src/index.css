@@ -631,29 +631,20 @@ body {
   color: var(--muted);
 }
 .save {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
   margin-left: auto;
   white-space: nowrap;
 }
-.save-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--faint);
-  transition: background 0.4s;
+/* The save notice is deliberately quiet: it fades in, then fades away. No
+   pulsing dot, and no colour but red for an error that is still unresolved. */
+.save-text {
+  opacity: 0;
+  transition: opacity 0.4s ease-out;
 }
-.save[data-state="pending"] .save-dot,
-.save[data-state="saving"] .save-dot {
-  background: var(--red);
-  animation: breathe 0.6s var(--ease-in-out) infinite alternate;
+.save-text[data-shown] {
+  opacity: 1;
 }
-.save[data-state="error"] {
+.save[data-tone="error"] {
   color: var(--red);
-}
-.save[data-state="error"] .save-dot {
-  background: var(--red);
 }
 
 .stage-scroll {

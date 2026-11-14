@@ -20,6 +20,7 @@ import { Placeholder } from "@tiptap/extensions";
 import { Icon } from "../../components/Icon";
 import { ipc, type Page } from "../../lib/ipc";
 import { registerSaver } from "../../lib/saveRegistry";
+import type { SaveState } from "../../lib/saveIndicator";
 import { createUpdateBatcher } from "../../lib/updateBatcher";
 import { toMarkdown, type DocNode } from "../../lib/markdown";
 import { allPageTitles, EXPORT_PAGE, pageTitle, requestOpenPage } from "../../lib/pageTitles";
@@ -35,20 +36,11 @@ import {
   SmartText,
 } from "./extensions";
 import { filterCommands, slashQuery, type SlashCommand } from "./slashCommands";
+import { SaveIndicator } from "./SaveIndicator";
 
 const SAVE_DELAY_MS = 400;
 /** Transaction origin for state that came from Rust, so it is not echoed back. */
 const FROM_BACKEND = Symbol("backend");
-
-export type SaveState = "idle" | "pending" | "saving" | "saved" | "error";
-
-const SAVE_LABEL: Record<SaveState, string> = {
-  idle: "",
-  pending: "saving",
-  saving: "saving",
-  saved: "saved",
-  error: "not saved",
-};
 
 interface Props {
   page: Page;
@@ -80,7 +72,8 @@ export const PageEditor = memo(function PageEditor({ page, onRename, onReport, p
   const [loaded, setLoaded] = useState<Y.Doc | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Kept here, beside the word count, so typing never re-renders the page list.
-  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [save, setSave] = useState<{ state: SaveState; at: number }>({ state: "idle", at: 0 });
+  const setSaveState = (state: SaveState) => setSave({ state, at: performance.now() });
   const [words, setWords] = useState<number | null>(null);
   const [backlinks, setBacklinks] = useState<Page[]>([]);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -226,10 +219,7 @@ export const PageEditor = memo(function PageEditor({ page, onRename, onReport, p
         <p className="doc-meta">
           {page.createdAt > 0 && <span>Created {DATE_FORMAT.format(new Date(page.createdAt))}</span>}
           {words !== null && <span>{readingTime(words)}</span>}
-          <span className="save" data-state={saveState} role="status">
-            {saveState !== "idle" && <span className="save-dot" />}
-            {SAVE_LABEL[saveState]}
-          </span>
+          <SaveIndicator state={save.state} at={save.at} />
         </p>
         <h1
           ref={titleRef}
