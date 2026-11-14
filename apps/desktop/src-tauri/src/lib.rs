@@ -5,6 +5,8 @@ mod door_backend;
 mod door_commands;
 mod door_server;
 mod error;
+mod hardening;
+mod hardening_commands;
 mod inbox_commands;
 mod keys_commands;
 mod polish_commands;
@@ -52,6 +54,13 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::backup_list,
         commands::backup_now,
         commands::backup_restore,
+        hardening_commands::hardening_status,
+        hardening_commands::hardening_set_auto_lock,
+        hardening_commands::hardening_set_lock_on_sleep,
+        hardening_commands::hardening_activity_ping,
+        hardening_commands::backup_second_folder_pick,
+        hardening_commands::backup_second_folder_clear,
+        hardening_commands::passphrase_strength,
         commands::page_move,
         commands::search,
         commands::page_backlinks,
@@ -192,6 +201,9 @@ pub fn run() {
             // Start the door at launch if a mirrored app may use Projects, so
             // an agent can read them before the vault is ever unlocked.
             app.state::<AppState>().sync_door_transports();
+            // The idle timer and the system lock listeners. Both lock through
+            // the same path as the Lock button.
+            hardening::install(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())

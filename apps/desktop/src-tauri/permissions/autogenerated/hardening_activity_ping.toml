@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hardening-activity-ping"
+description = "Enables the hardening_activity_ping command without any pre-configured scope."
+commands.allow = ["hardening_activity_ping"]
+
+[[permission]]
+identifier = "deny-hardening-activity-ping"
+description = "Denies the hardening_activity_ping command without any pre-configured scope."
+commands.deny = ["hardening_activity_ping"]

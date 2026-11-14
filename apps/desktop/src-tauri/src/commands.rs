@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::error::{ErrorCode, IpcError};
 use crate::session::{Begin, Busy, Session};
 
-type IpcResult<T> = Result<T, IpcError>;
+pub(crate) type IpcResult<T> = Result<T, IpcError>;
 
 /// The largest picture a drop may carry into a page (matches the editor).
 const MAX_DROPPED_IMAGE_BYTES: usize = 1_500_000;
@@ -70,6 +70,8 @@ pub struct AppState {
     /// True while the Documents screen is on top, so a drop imports documents
     /// rather than adding a project or a picture.
     documents_drop_target: AtomicBool,
+    /// Idle timer, system lock source, backup destination and its status.
+    pub(crate) hardening: crate::hardening::Hardening,
 }
 
 impl AppState {
@@ -89,6 +91,16 @@ impl AppState {
             }),
             None => Arc::new(|| {}),
         };
+        // The second backup folder's path is also mirrored in a plain file, so
+        // a locked app can list and restore from it before the vault opens.
+        let hardening = crate::hardening::Hardening::new();
+        if let Some(folder) = crate::hardening::read_second_folder_hint(&data_dir) {
+            hardening
+                .settings
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .second_folder = Some(folder);
+        }
         Ok(Self {
             data_dir,
             session: Arc::new(Session::new()),
@@ -102,6 +114,7 @@ impl AppState {
             documents: Mutex::new(EditingSessions::new()),
             document_changed,
             documents_drop_target: AtomicBool::new(false),
+            hardening,
         })
     }
 
@@ -679,6 +692,8 @@ pub async fn vault_create(state: State<'_, AppState>, passphrase: String) -> Ipc
     // A fresh vault has no paired apps, so this is a no-op today; it keeps the
     // door's state correct if creation ever carries apps over.
     state.sync_door_transports();
+    // The vault is open: start the idle clock and read the default choices.
+    state.hardening_on_unlocked();
     Ok(key.to_text().to_string())
 }
 
@@ -710,6 +725,7 @@ pub async fn vault_recover(
     // Recovering also unlocks: finish the one-time projects move here too.
     state.prepare_projects_after_unlock()?;
     state.sync_door_transports();
+    state.hardening_on_unlocked();
     Ok(())
 }
 
@@ -771,34 +787,52 @@ pub struct BackupDto {
     /// Unix milliseconds.
     pub created_at: f64,
     pub size_bytes: f64,
+    /// `local` (the data folder) or `second` (the chosen folder).
+    pub source: String,
 }
 
-impl From<BackupInfo> for BackupDto {
-    fn from(b: BackupInfo) -> Self {
-        Self {
-            name: b.name,
-            created_at: b.created_at as f64,
-            size_bytes: b.size_bytes as f64,
-        }
+fn backup_dto(backup: BackupInfo, source: &str) -> BackupDto {
+    BackupDto {
+        name: backup.name,
+        created_at: backup.created_at as f64,
+        size_bytes: backup.size_bytes as f64,
+        source: source.to_owned(),
     }
 }
 
-/// Backups on this device, newest first. Works while locked, so a backup can
-/// be restored from the unlock screen; it reveals only dates and sizes.
+/// Backups in both locations, newest first. Works while locked, so a backup
+/// can be restored from the unlock screen; it reveals only dates and sizes.
 #[tauri::command]
 #[specta::specta]
 pub async fn backup_list(state: State<'_, AppState>) -> IpcResult<Vec<BackupDto>> {
-    Ok(domain::list_backups(&state.data_dir)?
-        .into_iter()
-        .map(BackupDto::from)
-        .collect())
+    let second = state.hardening_settings().second_folder;
+    Ok(
+        domain::list_backups_everywhere(&state.data_dir, second.as_deref())?
+            .into_iter()
+            .map(|entry| {
+                let source = match entry.location {
+                    domain::BackupLocation::Local => "local",
+                    domain::BackupLocation::Second => "second",
+                };
+                backup_dto(entry.backup, source)
+            })
+            .collect(),
+    )
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn backup_now(state: State<'_, AppState>) -> IpcResult<BackupDto> {
+pub async fn backup_now(app: tauri::AppHandle, state: State<'_, AppState>) -> IpcResult<BackupDto> {
     let dir = state.data_dir.clone();
-    state.with_workspace(|ws| Ok(ws.backup(&dir)?.into()))
+    let backup = state.with_workspace(|ws| ws.backup(&dir))?;
+    // Copy it to the second folder and start its check; a failure there never
+    // fails the backup that just succeeded.
+    crate::hardening::reconcile_backup(
+        &app,
+        backup.clone(),
+        state.hardening_settings().second_folder,
+    );
+    Ok(backup_dto(backup, "local"))
 }
 
 /// Replace the vault with a backup. Only while locked; the files replaced are
@@ -819,8 +853,13 @@ pub async fn backup_restore(state: State<'_, AppState>, name: String) -> IpcResu
         _ => return Err(IpcError::new(ErrorCode::Busy, "an unlock is in progress")),
     };
     let dir = state.data_dir.clone();
-    let result =
-        tauri::async_runtime::spawn_blocking(move || domain::restore_backup(&dir, &name)).await;
+    // A backup that lives only in the second folder is copied into the data
+    // folder first, so the restore itself always works on local files.
+    let second = state.hardening_settings().second_folder;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        domain::restore_backup_from(&dir, second.as_deref(), &name)
+    })
+    .await;
     state.session.finish(ticket, None);
     match result {
         Ok(restored) => restored?,
@@ -862,14 +901,17 @@ pub async fn vault_unlock(
     crate::document_commands::start_text_catch_up(&app);
     // The door runs while Horus runs and at least one app is paired.
     state.sync_door_transports();
+    // Read the auto-lock and backup choices, start the idle clock, and catch up
+    // the newest backup (copy to the second folder, resume its check).
+    state.hardening_on_unlocked();
+    crate::hardening::after_unlock(&app);
     Ok(())
 }
 
-/// Drop the workspace: closes the database and zeroes the keys. Also cancels
-/// an unlock still in flight. The webview reloads itself afterwards.
-#[tauri::command]
-#[specta::specta]
-pub async fn vault_lock(app: tauri::AppHandle, state: State<'_, AppState>) -> IpcResult<()> {
+/// The one lock path. The owner's Lock button, the idle timer, a sleep event
+/// and a screen lock all end here, so no trigger can miss a piece of the
+/// teardown.
+pub async fn lock_vault(app: &tauri::AppHandle) -> IpcResult<()> {
     // A CSV preview holds file text in memory; it must not outlive the lock.
     crate::collection_commands::clear_csv_cache();
     // A secret copied from Keys is another decrypted value: take it back before
@@ -882,17 +924,35 @@ pub async fn vault_lock(app: tauri::AppHandle, state: State<'_, AppState>) -> Ip
         state.clipboard_guard().clear_at_lock(&clipboard);
     })
     .await;
-    // Every editor's temporary copy is synced once more, then deleted before
-    // the keys are dropped.
-    crate::document_commands::sync_and_stop_sessions(&state);
-    state.set_documents_drop_target(false);
-    state.session.lock();
-    // The door stays up if mirrored apps exist, but every non-Projects tool now
-    // answers `locked`; a lock is exactly what makes that true.
-    state.sync_door_transports();
-    // Cached folder walks hold README text: do not keep it while locked.
-    state.forget_summaries();
+    let state = app.state::<AppState>();
+    state.lock_local_state();
     Ok(())
+}
+
+impl AppState {
+    /// Everything in the lock teardown that needs no `AppHandle`. Kept apart so
+    /// tests can exercise the same path the command and the triggers use.
+    pub(crate) fn lock_local_state(&self) {
+        // Every editor's temporary copy is synced once more, then deleted
+        // before the keys are dropped.
+        crate::document_commands::sync_and_stop_sessions(self);
+        self.set_documents_drop_target(false);
+        self.session.lock();
+        // The door stays up if mirrored apps exist, but every non-Projects tool
+        // now answers `locked`; a lock is exactly what makes that true.
+        self.sync_door_transports();
+        // Cached folder walks hold README text: do not keep it while locked.
+        self.forget_summaries();
+        self.hardening_on_locked();
+    }
+}
+
+/// Drop the workspace: closes the database and zeroes the keys. Also cancels
+/// an unlock still in flight. The webview reloads itself afterwards.
+#[tauri::command]
+#[specta::specta]
+pub async fn vault_lock(app: tauri::AppHandle) -> IpcResult<()> {
+    lock_vault(&app).await
 }
 
 #[tauri::command]
@@ -1469,7 +1529,7 @@ pub async fn project_add(
     state.with_projects(|store| Ok(Some(store.add_project(&folder)?.into())))
 }
 
-async fn pick_folder(app: tauri::AppHandle) -> IpcResult<Option<PathBuf>> {
+pub(crate) async fn pick_folder(app: tauri::AppHandle) -> IpcResult<Option<PathBuf>> {
     // Debug builds can skip the dialog, so the flow can be tested unattended.
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("HORUS_PICK_FOLDER") {
