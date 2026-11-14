@@ -618,6 +618,30 @@ pub async fn collection_view_delete(
     state.with_workspace(|ws| ws.delete_view(id))
 }
 
+/// Read a chosen CSV file, refusing an oversized one from its metadata first so
+/// a huge file is never loaded just to discover that it is too large.
+fn read_csv_file(path: &std::path::Path) -> IpcResult<String> {
+    let size = std::fs::metadata(path)
+        .map_err(|_| IpcError::new(ErrorCode::Unavailable, "that file could not be read"))?
+        .len();
+    if size > domain::MAX_CSV_BYTES as u64 {
+        return Err(IpcError::new(
+            ErrorCode::InvalidInput,
+            "that file is larger than 20 MB",
+        ));
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|_| IpcError::new(ErrorCode::Unavailable, "that file could not be read"))?;
+    // The file may have grown between the check and the read.
+    if bytes.len() > domain::MAX_CSV_BYTES {
+        return Err(IpcError::new(
+            ErrorCode::InvalidInput,
+            "that file is larger than 20 MB",
+        ));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Choose a CSV file with the system dialog and parse it for a preview. The
 /// parsed file waits in memory under `token` until the import or the next pick.
 #[tauri::command]
@@ -642,15 +666,7 @@ pub async fn collection_csv_pick(
     .await
     .map_err(|_| IpcError::internal())?;
     let Some(path) = picked else { return Ok(None) };
-    let bytes = std::fs::read(&path)
-        .map_err(|_| IpcError::new(ErrorCode::Unavailable, "that file could not be read"))?;
-    if bytes.len() > domain::MAX_CSV_BYTES {
-        return Err(IpcError::new(
-            ErrorCode::InvalidInput,
-            "that file is larger than 20 MB",
-        ));
-    }
-    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let text = read_csv_file(&path)?;
     let parsed = domain::parse_csv(&text);
     let file_name = path
         .file_name()
@@ -768,6 +784,25 @@ mod tests {
         let loaded = ws.get_entry(entry.id).unwrap();
         let json: Value = serde_json::from_str(&values_json(&loaded)).unwrap();
         assert_eq!(json[rating.id.to_string()], 5);
+    }
+
+    #[test]
+    fn an_oversized_csv_is_refused_from_its_size_before_being_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("big.csv");
+        // A sparse file is larger than the cap without writing 20 MB to disk.
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(domain::MAX_CSV_BYTES as u64 + 1)
+            .unwrap();
+        let error = read_csv_file(&big).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert!(error.message.contains("20 MB"), "{}", error.message);
+
+        let small = dir.path().join("small.csv");
+        std::fs::write(&small, "Title,Author\nDune,Frank Herbert\n").unwrap();
+        let text = read_csv_file(&small).unwrap();
+        assert_eq!(domain::parse_csv(&text).rows.len(), 1);
     }
 
     #[test]
