@@ -8,6 +8,7 @@ import { FileTree } from "./FileTree";
 import { languageClass, LanguageBar } from "./LanguageBar";
 import { PreviewPane } from "./PreviewPane";
 import { useProjectDetails } from "./projectData";
+import { findTourNote } from "./tour";
 
 interface Props {
   project: Project;
@@ -20,6 +21,7 @@ interface Props {
   preview: string | null;
   onBack: () => void;
   onMap: () => void;
+  onStartTour: () => void;
   onOpenFolder: () => void;
   onOpenFile: (relPath: string) => void;
   onToggleFolder: (relDir: string) => void;
@@ -102,6 +104,7 @@ export function ProjectPage({
   preview,
   onBack,
   onMap,
+  onStartTour,
   onOpenFolder,
   onOpenFile,
   onToggleFolder,
@@ -127,6 +130,7 @@ export function ProjectPage({
   );
 
   const languages = summary?.languages ?? [];
+  const tourNote = useMemo(() => findTourNote(pages, project.id), [pages, project.id]);
   const languageTotal = languages.reduce((sum, language) => sum + language.bytes, 0);
   /** Why there is nothing to show, while reading or if the folder failed. */
   const noDisk = loading ? "Reading…" : failed ? "This folder couldn't be read." : null;
@@ -170,6 +174,12 @@ export function ProjectPage({
           <Icon name="map" />
           Map
         </button>
+        {tourNote && !missing && (
+          <button className="btn btn-quiet" onClick={onStartTour}>
+            <Icon name="chevron" />
+            Start tour
+          </button>
+        )}
         {!missing && (
           <button className="btn btn-quiet" onClick={onRelink}>
             Choose folder again
