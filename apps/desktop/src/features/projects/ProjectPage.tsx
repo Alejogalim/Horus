@@ -1,20 +1,36 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../components/Icon";
-import type { Page, Project } from "../../lib/ipc";
+import type { FileEntry, Page, Project } from "../../lib/ipc";
+import type { ProjectFile } from "../../lib/projectInfo";
 import { countLabel, formatBytes, percentOf, relativeTime } from "./dashboard";
+import { recentFiles } from "./files";
+import { FileTree } from "./FileTree";
 import { languageClass, LanguageBar } from "./LanguageBar";
+import { PreviewPane } from "./PreviewPane";
 import { useProjectDetails } from "./projectData";
 
 interface Props {
   project: Project;
   pages: Page[];
+  /** Expanded folders and their contents, shared with the Map. */
+  open: Map<string, FileEntry[]>;
+  /** Every file of the project; null while it is being read. */
+  files: ProjectFile[] | null;
+  /** The file shown in the preview, relative to the project folder. */
+  preview: string | null;
   onBack: () => void;
   onMap: () => void;
   onOpenFolder: () => void;
+  onOpenFile: (relPath: string) => void;
+  onToggleFolder: (relDir: string) => void;
+  onPreview: (relPath: string) => void;
+  /** Expands a file's folders, then previews it. */
+  onRevealFile: (relPath: string) => void;
   onRelink: () => void;
   onRename: (name: string) => Promise<boolean>;
   onNewNote: () => void;
   onOpenPage: (pageId: string) => void;
+  onReport: (message: string) => void;
 }
 
 /** A project's name, editable in place. Saves on blur or Enter. */
@@ -81,13 +97,21 @@ const MAX_CHANGES = 20;
 export function ProjectPage({
   project,
   pages,
+  open,
+  files,
+  preview,
   onBack,
   onMap,
   onOpenFolder,
+  onOpenFile,
+  onToggleFolder,
+  onPreview,
+  onRevealFile,
   onRelink,
   onRename,
   onNewNote,
   onOpenPage,
+  onReport,
 }: Props) {
   const list = useMemo(() => [project], [project]);
   const details = useProjectDetails(list);
@@ -106,6 +130,7 @@ export function ProjectPage({
   const languageTotal = languages.reduce((sum, language) => sum + language.bytes, 0);
   /** Why there is nothing to show, while reading or if the folder failed. */
   const noDisk = loading ? "Reading…" : failed ? "This folder couldn't be read." : null;
+  const recent = useMemo(() => (files ? recentFiles(files, 10) : []), [files]);
 
   return (
     <div className="project-page">
@@ -152,12 +177,60 @@ export function ProjectPage({
         )}
       </div>
 
+      {!missing && (
+        <div className="project-explorer">
+          <aside className="project-files" aria-label="Files">
+            <p className="project-panel-title">
+              Files
+              <span className="project-files-hint">Ctrl+P</span>
+            </p>
+            <FileTree
+              projectId={project.id}
+              open={open}
+              selected={preview}
+              onToggle={onToggleFolder}
+              onSelect={onPreview}
+            />
+          </aside>
+          <PreviewPane
+            projectId={project.id}
+            relPath={preview}
+            onOpen={onOpenFile}
+            onError={onReport}
+          />
+        </div>
+      )}
+
       <div className="project-grid">
         <Panel title={summary?.readme ? `README · ${summary.readme.name}` : "README"} wide>
           {summary?.readme ? (
             <pre className="readme-text">{summary.readme.excerpt}</pre>
           ) : (
             <p className="project-none">{noDisk ?? "This project has no README."}</p>
+          )}
+        </Panel>
+
+        <Panel title="Recently changed">
+          {files === null ? (
+            <p className="project-none">{noDisk ?? "Reading the folder…"}</p>
+          ) : recent.length === 0 ? (
+            <p className="project-none">{noDisk ?? "No files yet."}</p>
+          ) : (
+            <ul className="recent-list">
+              {recent.map((file) => (
+                <li key={file.path}>
+                  <button
+                    className="recent-row"
+                    aria-current={preview === file.path ? "true" : undefined}
+                    onClick={() => onRevealFile(file.path)}
+                    title={file.path}
+                  >
+                    <span className="recent-name">{file.path}</span>
+                    <span className="recent-when">{relativeTime(file.modifiedAt)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
         </Panel>
 

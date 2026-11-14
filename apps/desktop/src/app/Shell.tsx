@@ -305,7 +305,6 @@ export function Shell() {
       const key = event.key.toLowerCase();
       const actions: Record<string, () => void> = {
         k: () => setOverlay((current) => (current === "palette" ? null : "palette")),
-        p: () => setOverlay((current) => (current === "palette" ? null : "palette")),
         "/": () => setOverlay((current) => (current === "shortcuts" ? null : "shortcuts")),
         n: () => void newPage(),
         "\\": toggleSidebar,
