@@ -25,6 +25,9 @@ struct Harness {
     _socket: SocketServer,
     data_dir: PathBuf,
     token: String,
+    /// A public page whose body links to a private "Secret diary" page, using
+    /// that page's title as the stored label.
+    reader_id: String,
 }
 
 /// The socket server thread, stopped when the harness drops.
@@ -250,14 +253,44 @@ fn harness() -> Harness {
         txn.encode_state_as_update_v1(&yrs::StateVector::default())
     };
     workspace.append_update(page.id, &update).unwrap();
+
+    // A private page, and a public page that links to it. The stored label is
+    // the private title at link time, so a naive door would disclose it.
+    let secret = workspace.create_page("Secret diary", None, None).unwrap();
+    workspace.set_page_private(secret.id, true).unwrap();
+    let reader = workspace.create_page("Reading list", None, None).unwrap();
+    let reader_update = {
+        use std::collections::HashMap;
+        use yrs::{Doc, ReadTxn, Transact, Xml, XmlElementPrelim, XmlFragment, XmlTextPrelim};
+        let doc = Doc::new();
+        let fragment = doc.get_or_insert_xml_fragment("default");
+        {
+            let mut txn = doc.transact_mut();
+            let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+            paragraph.push_back(&mut txn, XmlTextPrelim::new("See "));
+            let attrs: HashMap<&str, String> = HashMap::from([
+                ("pageId", secret.id.to_string()),
+                ("label", "Secret diary".to_owned()),
+            ]);
+            let element = paragraph.push_back(&mut txn, XmlElementPrelim::empty("pageLink"));
+            for (key, value) in attrs {
+                element.insert_attribute(&mut txn, key, value);
+            }
+        }
+        let txn = doc.transact();
+        txn.encode_state_as_update_v1(&yrs::StateVector::default())
+    };
+    workspace.append_update(reader.id, &reader_update).unwrap();
     workspace.refresh_index().unwrap();
 
+    let reader_id = reader.id.to_string();
     let (server, _socket, token) = serve(dir.path(), workspace);
     Harness {
         data_dir: dir.path().to_path_buf(),
         _socket: server,
         _dir: dir,
         token,
+        reader_id,
     }
 }
 
@@ -315,6 +348,30 @@ fn claude_answers_a_question_from_the_vault() {
     let markdown = page["structuredContent"]["markdown"].as_str().unwrap();
     assert!(markdown.starts_with("# Chemistry IA"), "{markdown}");
     assert!(markdown.contains("colorimeter"), "{markdown}");
+
+    // 5. get_page of a public page that links to a private one: the private
+    // title must not appear in either the Markdown or the plain text, even
+    // though the link's stored label is that title.
+    let reader = mcp.request(
+        "tools/call",
+        serde_json::json!({ "name": "get_page", "arguments": { "id": h.reader_id } }),
+    );
+    let reader = &reader["result"];
+    assert_eq!(reader["isError"], false, "{reader}");
+    let reader_markdown = reader["structuredContent"]["markdown"].as_str().unwrap();
+    let reader_text = reader["structuredContent"]["text"].as_str().unwrap();
+    assert!(
+        !reader_markdown.contains("Secret diary"),
+        "the private title leaked into Markdown over MCP: {reader_markdown}"
+    );
+    assert!(
+        !reader_text.contains("Secret diary"),
+        "the private title leaked into plain text over MCP: {reader_text}"
+    );
+    assert!(
+        reader_markdown.contains("[[Private page]]"),
+        "{reader_markdown}"
+    );
 
     eprintln!("{INITIALIZE_TOOLS}: answered {:?}", structured[0]["title"]);
 }

@@ -52,6 +52,11 @@ const MARK_ORDER: [&str; 7] = [
 /// the picture's source and its name.
 pub type ImageResolver<'a> = &'a dyn Fn(&str, &str) -> Option<String>;
 
+/// What a link to a page the reader may not see says instead of its label.
+/// The stored label is the target's title when the link was made, so showing it
+/// would disclose that title.
+pub const HIDDEN_PAGE_TEXT: &str = "Private page";
+
 /// How page links and pictures come out. The defaults reproduce
 /// `lib/markdown.ts` exactly; an export passes resolvers that turn them into
 /// links to the files it wrote.
@@ -65,6 +70,11 @@ pub struct MarkdownOptions<'a> {
     /// Where a picture was written, relative to the page. When set, an image
     /// becomes `![name](path)`.
     pub image_src: Option<ImageResolver<'a>>,
+    /// Which link targets the reader may name at all. A door serving one app
+    /// passes its visibility here: a link to a page the app may not see renders
+    /// as [`HIDDEN_PAGE_TEXT`], never its stored label. Left unset, every link
+    /// is named, which is what an export wants.
+    pub link_visible: Option<&'a dyn Fn(Uuid) -> bool>,
 }
 
 impl<'a> MarkdownOptions<'a> {
@@ -298,28 +308,43 @@ fn render_page(title: &str, nodes: &[Node], options: &MarkdownOptions) -> String
         .join("\n")
 }
 
-/// The visible words of a page, with the Markdown taken out.
-pub fn page_plain_text(state: &[u8]) -> Result<String> {
+/// The visible words of a page, with the Markdown taken out. `options` decides
+/// how a link to a page the reader may not see is named, exactly as for the
+/// Markdown.
+pub fn page_plain_text(state: &[u8], options: &MarkdownOptions) -> Result<String> {
     let nodes = read(state)?;
-    Ok(render_plain(&nodes).trim_end().to_owned())
+    Ok(render_plain(&nodes, options).trim_end().to_owned())
 }
 
-fn render_plain(nodes: &[Node]) -> String {
+fn render_plain(nodes: &[Node], options: &MarkdownOptions) -> String {
     let mut out = String::new();
     for node in nodes {
         match node {
             Node::Chunk { text, .. } => out.push_str(text),
             Node::Element { tag, children, .. } => {
                 if tag == "pageLink" {
-                    // A link stands for the page it names; keep the name.
-                    let label = node
-                        .attr("label")
+                    // A link stands for the page it names, unless the reader may
+                    // not see that page: then its title stays out of the text.
+                    let id = node
+                        .attr("pageId")
                         .and_then(Value::as_str)
-                        .unwrap_or("Untitled");
-                    out.push_str(label);
+                        .and_then(|id| Uuid::parse_str(id).ok());
+                    let hidden = match (id, options.link_visible) {
+                        (Some(id), Some(visible)) => !visible(id),
+                        _ => false,
+                    };
+                    if hidden {
+                        out.push_str(HIDDEN_PAGE_TEXT);
+                    } else {
+                        let label = node
+                            .attr("label")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Untitled");
+                        out.push_str(label);
+                    }
                     continue;
                 }
-                out.push_str(&render_plain(children));
+                out.push_str(&render_plain(children, options));
                 // Blocks end a line, so words of neighbouring blocks stay apart.
                 if !is_inline(tag) && !out.ends_with('\n') {
                     out.push('\n');
@@ -441,6 +466,14 @@ fn page_link(node: &Node, options: &MarkdownOptions) -> String {
         .attr("pageId")
         .and_then(Value::as_str)
         .and_then(|id| Uuid::parse_str(id).ok());
+    // A link to a page the reader may not see is named by nothing at all: the
+    // stored label is the target's title when the link was made, so it would
+    // disclose a title the reader is not allowed to know.
+    if let (Some(id), Some(visible)) = (id, options.link_visible) {
+        if !visible(id) {
+            return format!("[[{HIDDEN_PAGE_TEXT}]]");
+        }
+    }
     let label = id
         .and_then(|id| options.titles.and_then(|titles| titles(id)))
         .or_else(|| {

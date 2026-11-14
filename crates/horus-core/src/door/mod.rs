@@ -174,6 +174,14 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "search");
         assert_eq!(entries[0].result_code, "ok");
+        assert_eq!(entries[0].item_count, 1, "the log counts what was returned");
+
+        // A successful get_page is one item, not zero: the log must show that
+        // the app read something.
+        respond(&mut ws, &token, "get_page", json!({ "id": page.id })).unwrap();
+        let entries = log::for_app(ws.store().conn(), app_id.parse().unwrap(), 10).unwrap();
+        assert_eq!(entries[0].name, "get_page");
+        assert_eq!(entries[0].item_count, 1);
     }
 
     #[test]

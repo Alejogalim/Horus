@@ -31,7 +31,7 @@ pub use git::{git_info, ChangedFile, Commit, GitInfo};
 pub use index::{PageGraph, SearchHit, INDEX_BATCH, MAX_SEARCH_RESULTS};
 pub use markdown::{
     markdown_to_page, page_markdown, page_markdown_doc, page_plain_text, page_to_markdown,
-    MarkdownOptions, FRAGMENT as MARKDOWN_FRAGMENT,
+    MarkdownOptions, FRAGMENT as MARKDOWN_FRAGMENT, HIDDEN_PAGE_TEXT,
 };
 pub use preview::{
     image_mime, read_image, read_text, TextPreview, MAX_IMAGE_BYTES, MAX_TEXT_BYTES,
@@ -579,10 +579,48 @@ impl Workspace {
         )
     }
 
+    /// A page as Markdown for a reader who may see only some pages. A link to a
+    /// page `visible` refuses renders as a neutral placeholder instead of its
+    /// stored label, which would disclose that page's title.
+    pub fn page_markdown_visible(
+        &self,
+        page_id: Uuid,
+        titles: &dyn Fn(Uuid) -> Option<String>,
+        visible: &dyn Fn(Uuid) -> bool,
+    ) -> Result<String> {
+        let loaded = self.load_page(page_id)?;
+        markdown::page_markdown(
+            &loaded.page.title,
+            &loaded.state,
+            &markdown::MarkdownOptions {
+                titles: Some(titles),
+                link_visible: Some(visible),
+                ..markdown::MarkdownOptions::default()
+            },
+        )
+    }
+
     /// A page's words with no Markdown around them.
     pub fn page_plain_text(&self, page_id: Uuid) -> Result<String> {
         let loaded = self.load_page(page_id)?;
-        markdown::page_plain_text(&loaded.state)
+        markdown::page_plain_text(&loaded.state, &markdown::MarkdownOptions::default())
+    }
+
+    /// A page's words for a reader who may see only some pages. A link to a
+    /// page `visible` refuses contributes no title.
+    pub fn page_plain_text_visible(
+        &self,
+        page_id: Uuid,
+        visible: &dyn Fn(Uuid) -> bool,
+    ) -> Result<String> {
+        let loaded = self.load_page(page_id)?;
+        markdown::page_plain_text(
+            &loaded.state,
+            &markdown::MarkdownOptions {
+                link_visible: Some(visible),
+                ..markdown::MarkdownOptions::default()
+            },
+        )
     }
 }
 

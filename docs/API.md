@@ -34,7 +34,10 @@ Every request carries that token. Horus:
    result code. Never any content.
 
 Private pages are invisible to every app, whatever its scopes. A page under a
-Private page is Private too.
+Private page is Private too. A link from a page an app may read to one it may
+not never names the target: it renders as `[[Private page]]` in Markdown and
+plain text, and a search snippet redacts that title, so a link cannot disclose a
+title the app is not allowed to know.
 
 ## Starting the doors
 
@@ -203,9 +206,11 @@ see appear on either side.
 ### `get_page`
 
 One page as Markdown and as plain text, with where it sits and when it last
-changed. Links come out as `[[Title]]`, exactly as a Markdown export writes them;
-a link to a page this app may not see keeps its stored label instead of that
-page's title.
+changed. Links come out as `[[Title]]`, exactly as a Markdown export writes them.
+A link to a page this app may not see renders as `[[Private page]]` — never its
+stored label, which is that page's title when the link was made — in both the
+Markdown and the plain text. A search snippet is redacted the same way, because
+the index stores a link's label as text of the linking page.
 
 ```json
 {"id": "0192…"}

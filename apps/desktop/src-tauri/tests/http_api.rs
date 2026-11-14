@@ -21,6 +21,8 @@ struct Vault {
     workspace: Mutex<Option<Workspace>>,
     token: String,
     page_id: String,
+    /// A public page that links to a private "Secret diary" page.
+    reader_id: String,
 }
 
 impl Backend for Vault {
@@ -136,7 +138,7 @@ struct RateTicker {
 
 impl RateTicker {
     fn new() -> Self {
-        Self { calls: 0, burst: 5 }
+        Self { calls: 0, burst: 8 }
     }
 
     fn charge(&mut self) -> bool {
@@ -386,7 +388,7 @@ fn vault_and_server() -> (HttpServer, Arc<Vault>) {
     )
     .unwrap();
     let page = workspace.create_page("Chemistry IA", None, None).unwrap();
-    let (token, page_id) = {
+    let (token, page_id, reader_id) = {
         let update = {
             use yrs::{Doc, ReadTxn, Transact, XmlElementPrelim, XmlFragment, XmlTextPrelim};
             let doc = Doc::new();
@@ -403,6 +405,31 @@ fn vault_and_server() -> (HttpServer, Arc<Vault>) {
             txn.encode_state_as_update_v1(&yrs::StateVector::default())
         };
         workspace.append_update(page.id, &update).unwrap();
+        let secret = workspace.create_page("Secret diary", None, None).unwrap();
+        workspace.set_page_private(secret.id, true).unwrap();
+        let reader = workspace.create_page("Reading list", None, None).unwrap();
+        let reader_update = {
+            use std::collections::HashMap;
+            use yrs::{Doc, ReadTxn, Transact, Xml, XmlElementPrelim, XmlFragment, XmlTextPrelim};
+            let doc = Doc::new();
+            let fragment = doc.get_or_insert_xml_fragment("default");
+            {
+                let mut txn = doc.transact_mut();
+                let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+                paragraph.push_back(&mut txn, XmlTextPrelim::new("See "));
+                let attrs: HashMap<&str, String> = HashMap::from([
+                    ("pageId", secret.id.to_string()),
+                    ("label", "Secret diary".to_owned()),
+                ]);
+                let element = paragraph.push_back(&mut txn, XmlElementPrelim::empty("pageLink"));
+                for (key, value) in attrs {
+                    element.insert_attribute(&mut txn, key, value);
+                }
+            }
+            let txn = doc.transact();
+            txn.encode_state_as_update_v1(&yrs::StateVector::default())
+        };
+        workspace.append_update(reader.id, &reader_update).unwrap();
         let (_, token) = apps::create(
             workspace.store().conn(),
             "curl",
@@ -411,12 +438,13 @@ fn vault_and_server() -> (HttpServer, Arc<Vault>) {
             1,
         )
         .unwrap();
-        (token, page.id.to_string())
+        (token, page.id.to_string(), reader.id.to_string())
     };
     let vault = Arc::new(Vault {
         workspace: Mutex::new(Some(workspace)),
         token,
         page_id,
+        reader_id,
     });
     let server = serve(vault.clone());
     (server, vault)
@@ -477,6 +505,32 @@ fn curl_can_read_the_tree_with_a_token() {
     let markdown = page["markdown"].as_str().unwrap();
     assert!(markdown.starts_with("# Chemistry IA"), "{markdown}");
     assert!(markdown.contains("colorimeter"), "{markdown}");
+
+    // GET /v1/pages/{id} on a page that links to a private one: the private
+    // title never appears, even though it is the link's stored label.
+    let reader = call(
+        server.port,
+        "GET",
+        &format!("/v1/pages/{}", vault.reader_id),
+        Some(&vault.token),
+        None,
+    );
+    assert_eq!(reader.status, 200, "{}", reader.body);
+    let reader: Value = serde_json::from_str(&reader.body).unwrap();
+    let reader_markdown = reader["markdown"].as_str().unwrap();
+    let reader_text = reader["text"].as_str().unwrap();
+    assert!(
+        !reader_markdown.contains("Secret diary"),
+        "the private title leaked over HTTP Markdown: {reader_markdown}"
+    );
+    assert!(
+        !reader_text.contains("Secret diary"),
+        "the private title leaked over HTTP plain text: {reader_text}"
+    );
+    assert!(
+        reader_markdown.contains("[[Private page]]"),
+        "{reader_markdown}"
+    );
 }
 
 #[test]
@@ -495,7 +549,7 @@ fn a_missing_or_wrong_token_is_unauthorized() {
 fn a_flood_is_rate_limited_with_retry_after() {
     let (server, vault) = vault_and_server();
     let mut last = None;
-    for _ in 0..8 {
+    for _ in 0..10 {
         last = Some(call(
             server.port,
             "GET",

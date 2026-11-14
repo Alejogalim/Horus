@@ -44,9 +44,23 @@ fn search_schema() -> Value {
 /// Full-text search over the vault's existing index.
 fn search(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
     let query = string_argument(&input, "query")?;
-    let hits = {
+    let (hits, hidden_titles) = {
         let mut ws = ctx.workspace();
-        ws.search(query).map_err(DoorError::from)?
+        let hits = ws.search(query).map_err(DoorError::from)?;
+        // The index stores a link's label as text of the linking page. That
+        // label is the target's title when the link was made, so a snippet can
+        // disclose a page this app may not see. Collect those titles so the
+        // snippet can be redacted the same way `get_page` hides such a link.
+        let titles = ws.list_pages().map_err(DoorError::from)?;
+        let hidden: Vec<String> = titles
+            .iter()
+            .filter(|page| !ctx.can_read_page(page.id))
+            .map(|page| page.title.trim().to_owned())
+            // A one- or two-character title would redact half the vault; it
+            // carries no real information, so it is left alone.
+            .filter(|title| title.chars().count() >= 3)
+            .collect();
+        (hits, hidden)
     };
     let hits: Vec<_> = hits
         .into_iter()
@@ -58,11 +72,60 @@ fn search(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
             json!({
                 "id": hit.page.id.to_string(),
                 "title": hit.page.title,
-                "snippet": snippet_text(&hit.snippet),
+                "snippet": redact_titles(&snippet_text(&hit.snippet), &hidden_titles),
             })
         })
         .collect();
     Ok(ToolOutput::new(Value::Array(value)))
+}
+
+/// Replace every occurrence of a hidden page's title with the neutral
+/// placeholder, longest title first so a title inside another title is handled.
+/// Case-insensitive, because the index matches without case.
+///
+/// It scans the text's own characters rather than a lower-cased copy, so a
+/// title in a script whose lowercase changes length can never misalign the
+/// result or panic on a byte boundary.
+fn redact_titles(text: &str, hidden_titles: &[String]) -> String {
+    // Longest first, so a longer title wins over a shorter one at the same spot.
+    let mut needles: Vec<String> = hidden_titles
+        .iter()
+        .map(|title| title.trim().to_lowercase())
+        .filter(|needle| !needle.is_empty())
+        .collect();
+    needles.sort_by_key(|needle| std::cmp::Reverse(needle.chars().count()));
+    if needles.is_empty() {
+        return text.to_owned();
+    }
+
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < chars.len() {
+        let mut matched = None;
+        for needle in &needles {
+            let width = needle.chars().count();
+            if at + width > chars.len() {
+                continue;
+            }
+            let candidate: String = chars[at..at + width].iter().collect();
+            if candidate.to_lowercase() == *needle {
+                matched = Some(width);
+                break;
+            }
+        }
+        match matched {
+            Some(width) => {
+                out.push_str(crate::domain::HIDDEN_PAGE_TEXT);
+                at += width;
+            }
+            None => {
+                out.push(chars[at]);
+                at += 1;
+            }
+        }
+    }
+    out
 }
 
 /// The index marks matches with U+0002 … U+0003 for the UI. A door client
@@ -188,7 +251,9 @@ fn get_page_schema() -> Value {
 
 /// One page as Markdown and as plain text, with where it sits and when it
 /// changed. Links render as `[[Title]]`, exactly as a Markdown export does, so a
-/// client reads the same doc it would get from Horus itself.
+/// client reads the same doc it would get from Horus itself. A link to a page
+/// this app may not see renders as `[[Private page]]`: the stored label is that
+/// page's title when the link was made, so it never appears.
 fn get_page(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
     let id = page_argument(&input, "id")?;
     // A trashed, purged or unknown page is not_found, before any content reads.
@@ -198,8 +263,8 @@ fn get_page(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
         let loaded = ws.load_page(id).map_err(DoorError::from)?;
         let page = loaded.page.clone();
         // Resolve `[[links]]` to their titles, but only to pages this app may
-        // see: a link to a Private page keeps its stored label instead of
-        // leaking that page's title.
+        // see. The visibility check is passed to the converter too, so a link to
+        // a page it refuses is named by a placeholder, never its stored label.
         let titles = ws.list_pages().map_err(DoorError::from)?;
         let lookup = |target: Uuid| -> Option<String> {
             if !ctx.can_read_page(target) {
@@ -210,11 +275,16 @@ fn get_page(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
                 .find(|candidate| candidate.id == target)
                 .map(|candidate| candidate.title.clone())
         };
-        let markdown = ws.page_markdown(id, &lookup).map_err(DoorError::from)?;
-        let text = ws.page_plain_text(id).map_err(DoorError::from)?;
+        let visible = |target: Uuid| ctx.can_read_page(target);
+        let markdown = ws
+            .page_markdown_visible(id, &lookup, &visible)
+            .map_err(DoorError::from)?;
+        let text = ws
+            .page_plain_text_visible(id, &visible)
+            .map_err(DoorError::from)?;
         (page, markdown, text)
     };
-    Ok(ToolOutput::empty(json!({
+    Ok(ToolOutput::new(json!({
         "id": page.id.to_string(),
         "title": page.title,
         "parent_id": page.parent_id.map(|parent| parent.to_string()),
@@ -375,6 +445,32 @@ mod tests {
         let ctx = DoorContext::new(app, ws, visibility);
         let tool = tools().into_iter().find(|t| t.name == tool).unwrap();
         (tool.handler)(&ctx, input)
+    }
+
+    /// A page whose body links to `target`, with the link's stored label set to
+    /// `label` exactly as the editor would have written it at link time.
+    fn page_linking_to(ws: &mut Workspace, title: &str, target: Uuid, label: &str) -> Uuid {
+        use std::collections::HashMap;
+        use yrs::{Xml, XmlElementPrelim, XmlFragment, XmlTextPrelim};
+        let page = ws.create_page(title, None, None).unwrap();
+        let doc = Doc::new();
+        let fragment = doc.get_or_insert_xml_fragment("default");
+        {
+            let mut txn = doc.transact_mut();
+            let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+            paragraph.push_back(&mut txn, XmlTextPrelim::new("See "));
+            let attrs: HashMap<&str, String> =
+                HashMap::from([("pageId", target.to_string()), ("label", label.to_owned())]);
+            let element = paragraph.push_back(&mut txn, XmlElementPrelim::empty("pageLink"));
+            for (key, value) in attrs {
+                element.insert_attribute(&mut txn, key, value);
+            }
+        }
+        let update = doc
+            .transact()
+            .encode_state_as_update_v1(&yrs::StateVector::default());
+        ws.append_update(page.id, &update).unwrap();
+        page.id
     }
 
     #[test]
@@ -541,6 +637,8 @@ mod tests {
         let app = app_with(AppScopes::life_read());
 
         let out = call(&mut ws, &app, "get_page", json!({ "id": page.id })).unwrap();
+        // A successful read of one page counts as one item in the access log.
+        assert_eq!(out.item_count, 1);
         let value = &out.value;
         assert_eq!(value["id"], page.id.to_string());
         assert_eq!(value["title"], "Chemistry IA");
@@ -558,6 +656,79 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains('#'), "plain text has no Markdown: {text}");
+    }
+
+    #[test]
+    fn get_page_never_names_a_page_the_app_may_not_see() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        // The private page's real title, and a public page that links to it.
+        let secret = ws.create_page("Secret diary", None, None).unwrap();
+        ws.set_page_private(secret.id, true).unwrap();
+        // The stored label is the target's title when the link was made, which
+        // is exactly what must not reach the app.
+        let public = page_linking_to(&mut ws, "Reading list", secret.id, "Secret diary");
+
+        let app = app_with(AppScopes::life_read());
+        let out = call(&mut ws, &app, "get_page", json!({ "id": public })).unwrap();
+        let markdown = out.value["markdown"].as_str().unwrap();
+        let text = out.value["text"].as_str().unwrap();
+
+        assert!(
+            !markdown.contains("Secret diary"),
+            "the private title leaked into Markdown: {markdown}"
+        );
+        assert!(
+            !text.contains("Secret diary"),
+            "the private title leaked into plain text: {text}"
+        );
+        // The link itself is still there, under the neutral placeholder.
+        assert!(markdown.contains("[[Private page]]"), "{markdown}");
+        assert!(text.contains("Private page"), "{text}");
+    }
+
+    #[test]
+    fn redaction_handles_case_contained_titles_and_non_ascii() {
+        // Case-insensitive, and the longer title wins at a shared start.
+        let hidden = vec!["Secret diary".to_owned(), "Secret".to_owned()];
+        assert_eq!(
+            redact_titles("saw the SECRET DIARY and a secret note", &hidden),
+            "saw the Private page and a Private page note"
+        );
+        // A non-ASCII title whose lowercase is the same length still works.
+        let hidden = vec!["Ärger".to_owned()];
+        assert_eq!(redact_titles("viel ärger", &hidden), "viel Private page");
+        // Nothing hidden, or a title that does not appear, is left alone.
+        assert_eq!(redact_titles("plain text", &[]), "plain text");
+        assert_eq!(
+            redact_titles("plain text", &["absent".to_owned()]),
+            "plain text"
+        );
+    }
+
+    #[test]
+    fn search_snippets_never_name_a_page_the_app_may_not_see() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let secret = ws.create_page("Secret diary", None, None).unwrap();
+        ws.set_page_private(secret.id, true).unwrap();
+        // A public page links to the private one; its label lands in the index
+        // as text of the public page.
+        page_linking_to(&mut ws, "Reading list", secret.id, "Secret diary");
+        ws.refresh_index().unwrap();
+
+        let app = app_with(AppScopes::life_read());
+        // Searching for the private title finds the public page only because
+        // the label was indexed, but the snippet must not say the title.
+        let out = call(&mut ws, &app, "search", json!({ "query": "Secret diary" })).unwrap();
+        for hit in out.value.as_array().unwrap() {
+            let snippet = hit["snippet"].as_str().unwrap();
+            assert!(
+                !snippet.contains("Secret diary"),
+                "the private title leaked into the snippet: {snippet}"
+            );
+            assert_eq!(hit["title"], "Reading list");
+        }
     }
 
     #[test]
