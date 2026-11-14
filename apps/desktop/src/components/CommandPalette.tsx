@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PageIcon } from "../features/life/PageIcon";
 import type { SearchHit } from "../lib/ipc";
 import { Icon } from "./Icon";
 
@@ -9,6 +10,8 @@ export interface PaletteItem {
   label: string;
   /** Shortcut shown on the right, keys separated by spaces. */
   keys?: string;
+  /** A page's icon, shown before its title. */
+  icon?: string | null;
   run: () => void;
 }
 
@@ -78,6 +81,7 @@ export function CommandPalette({ items, onClose, placeholder, showAll = false, s
             id: hit.page.id,
             group: "In pages",
             label: hit.page.title || "Untitled",
+            icon: hit.page.icon,
             snippet: hit.snippet,
             run: () => onOpenPage?.(hit.page.id),
           }))
@@ -140,6 +144,7 @@ export function CommandPalette({ items, onClose, placeholder, showAll = false, s
                 onClick={() => run(item)}
               >
                 <span className="palette-label">
+                  {item.icon && <PageIcon icon={item.icon} className="palette-icon" />}
                   {item.label}
                   {item.snippet && (
                     <span className="palette-snippet">

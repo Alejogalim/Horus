@@ -3,7 +3,9 @@ import { CommandPalette, type PaletteItem } from "../components/CommandPalette";
 import { HorusMark } from "../components/HorusMark";
 import { Icon } from "../components/Icon";
 import { ShortcutSheet } from "../components/ShortcutSheet";
+import { IconPicker } from "../features/life/IconPicker";
 import { LifeScreen } from "../features/life/LifeScreen";
+import { TemplatesPanel } from "../features/life/TemplatesPanel";
 import { TransferPanel } from "../features/life/TransferPanel";
 import { ProjectsScreen } from "../features/projects/ProjectsScreen";
 import { sameProjects } from "../features/projects/graphModel";
@@ -11,8 +13,8 @@ import { ConnectedAppsPanel } from "../features/apps/ConnectedAppsPanel";
 import { VaultPanel } from "../features/vault/VaultPanel";
 import { autoLockMinutes, shouldLock } from "../lib/autoLock";
 import { ipc, type Page, type Project } from "../lib/ipc";
-import { EXPORT_PAGE, OPEN_PAGE, setPageTitles } from "../lib/pageTitles";
-import { withDescendants } from "../lib/pageTree";
+import { EXPORT_PAGE, OPEN_PAGE, setPageTitles, TEMPLATE_EVENT } from "../lib/pageTitles";
+import { moveChoices, withDescendants } from "../lib/pageTree";
 import { CLOSE_BLOCKED, saveAll } from "../lib/saveRegistry";
 import { currentTheme, setTheme, type Theme } from "../lib/theme";
 import { revealTheme } from "../lib/transition";
@@ -36,6 +38,13 @@ export interface Workspace {
   chooseParent: (pageId: string) => void;
   renamePage: (pageId: string, title: string) => void;
   pinPage: (pageId: string, pinned: boolean) => void;
+  /** Places a page before a sibling, or last, inside a parent. */
+  movePageOrdered: (pageId: string, parentId: string | null, beforeId: string | null) => void;
+  /** Shows the page icon picker for this page. */
+  chooseIcon: (pageId: string) => void;
+  setIcon: (pageId: string, icon: string | null) => void;
+  /** Opens the template picker; the new page goes inside `parentId`. */
+  openTemplates: (parentId: string | null) => void;
   /** Mark a page Private, or clear it. Its subpages follow. */
   setPrivate: (pageId: string, isPrivate: boolean) => void;
   trashPage: (pageId: string) => Promise<void>;
@@ -50,10 +59,13 @@ export interface Workspace {
   privateIds: ReadonlySet<string>;
 }
 
-/** Pinned first, then oldest first: the order the backend lists them in. */
+/** Pinned first, then the fractional order within a level. */
 function sortPages(pages: Page[]): Page[] {
   return [...pages].sort(
-    (a, b) => Number(b.pinned) - Number(a.pinned) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    (a, b) =>
+      Number(b.pinned) - Number(a.pinned) ||
+      (a.position < b.position ? -1 : a.position > b.position ? 1 : 0) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
 }
 
@@ -69,8 +81,12 @@ export function Shell() {
   const [theme, setThemeState] = useState<Theme>(currentTheme);
   const [locking, setLocking] = useState(false);
   const [overlay, setOverlay] = useState<
-    "palette" | "shortcuts" | "vault" | "apps" | "transfer" | "close-blocked" | null
+    "palette" | "shortcuts" | "vault" | "apps" | "transfer" | "close-blocked" | "templates" | null
   >(null);
+  /** The parent a page made from a template goes inside (null is top level). */
+  const [templateParent, setTemplateParent] = useState<string | null>(null);
+  /** The page whose icon is being chosen. */
+  const [iconPage, setIconPage] = useState<string | null>(null);
   /** Pages that are Private themselves or under a Private page, for the sidebar mark. */
   const [privateIds, setPrivateIds] = useState<ReadonlySet<string>>(new Set());
   const [dragging, setDragging] = useState(false);
@@ -184,13 +200,48 @@ export function Shell() {
   const movePage = useCallback(
     (pageId: string, parentId: string | null) => {
       setPages((current) => current.map((page) => (page.id === pageId ? { ...page, parentId } : page)));
-      ipc.pageMove(pageId, parentId).catch(() => {
-        report("The page couldn't be moved.");
+      ipc.pageMove(pageId, parentId).then(
+        () => reloadPages(),
+        () => {
+          report("The page couldn't be moved.");
+          void reloadPages();
+        },
+      );
+    },
+    [reloadPages, report],
+  );
+
+  const movePageOrdered = useCallback(
+    (pageId: string, parentId: string | null, beforeId: string | null) => {
+      setPages((current) => current.map((page) => (page.id === pageId ? { ...page, parentId } : page)));
+      ipc.pageMoveOrdered(pageId, parentId, beforeId).then(
+        () => reloadPages(),
+        () => {
+          report("The page couldn't be moved there.");
+          void reloadPages();
+        },
+      );
+    },
+    [reloadPages, report],
+  );
+
+  const setIcon = useCallback(
+    (pageId: string, icon: string | null) => {
+      setPages((current) => current.map((page) => (page.id === pageId ? { ...page, icon } : page)));
+      ipc.pageSetIcon(pageId, icon).catch(() => {
+        report("The page icon couldn't be saved.");
         void reloadPages();
       });
     },
     [reloadPages, report],
   );
+
+  const chooseIcon = useCallback((pageId: string) => setIconPage(pageId), []);
+
+  const openTemplates = useCallback((parentId: string | null) => {
+    setTemplateParent(parentId);
+    setOverlay("templates");
+  }, []);
 
   // Page links inside the editor read titles from here and ask to open pages.
   useEffect(() => setPageTitles(pages), [pages]);
@@ -199,6 +250,16 @@ export function Shell() {
     window.addEventListener(OPEN_PAGE, onOpen);
     return () => window.removeEventListener(OPEN_PAGE, onOpen);
   }, [openPage]);
+
+  // The editor's slash menu asks for the template picker.
+  useEffect(() => {
+    const onTemplate = (event: Event) => {
+      const detail = (event as CustomEvent<string | null>).detail;
+      openTemplates(detail ?? null);
+    };
+    window.addEventListener(TEMPLATE_EVENT, onTemplate);
+    return () => window.removeEventListener(TEMPLATE_EVENT, onTemplate);
+  }, [openTemplates]);
 
   const reloadProjects = useCallback(async () => {
     try {
@@ -334,9 +395,10 @@ export function Shell() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && (overlay || moving)) {
+      if (event.key === "Escape" && (overlay || moving || iconPage)) {
         // Only the top layer closes; the move picker is drawn above the rest.
-        if (moving) setMoving(null);
+        if (iconPage) setIconPage(null);
+        else if (moving) setMoving(null);
         else setOverlay(null);
         return;
       }
@@ -361,11 +423,11 @@ export function Shell() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [lock, moving, newPage, overlay, toggleSidebar]);
+  }, [iconPage, lock, moving, newPage, overlay, toggleSidebar]);
 
   // Every overlay is a dialog. While one is open, Tab stays inside the topmost
   // one, and closing it puts focus back on whatever opened it.
-  const layer = overlay ?? (moving ? "move" : null);
+  const layer = overlay ?? (iconPage ? "icon" : moving ? "move" : null);
   /** The last thing focused outside a dialog: where closing one goes back to. */
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -433,6 +495,12 @@ export function Shell() {
         run: () => setSection("projects"),
       },
       {
+        id: "new-from-template",
+        group: "Actions",
+        label: "New page from template",
+        run: () => openTemplates(null),
+      },
+      {
         id: "export-all",
         group: "Actions",
         label: "Export everything as Markdown",
@@ -460,28 +528,63 @@ export function Shell() {
         run: () => applyTheme(centre),
       },
       ...(section === "life" && selected
-        ? [
-            {
-              id: "export",
-              group: "Actions",
-              label: "Export this page as Markdown",
-              keys: "Ctrl Shift E",
-              run: () => window.dispatchEvent(new Event(EXPORT_PAGE)),
-            },
-            {
-              id: "export-page-tree",
-              group: "Actions",
-              label: "Export this page and its subpages as Markdown",
-              run: () => setOverlay("transfer"),
-            },
-            {
-              id: "subpage",
-              group: "Actions",
-              label: "New page inside this one",
-              run: () => void newPage(null, selected),
-            },
-            { id: "move", group: "Actions", label: "Move this page inside another", run: () => setMoving(selected) },
-          ]
+        ? (() => {
+            const moves = moveChoices(pages, selected);
+            const moveActions: PaletteItem[] = (
+              [
+                ["up", "Move this page up", moves.up],
+                ["down", "Move this page down", moves.down],
+                ["indent", "Nest this page under the one above", moves.indent],
+                ["outdent", "Move this page out of its parent", moves.outdent],
+              ] as const
+            ).flatMap(([id, label, plan]) =>
+              plan
+                ? [
+                    {
+                      id: `move-${id}`,
+                      group: "Arrange",
+                      label,
+                      run: () => movePageOrdered(selected, plan.parentId, plan.beforeId),
+                    },
+                  ]
+                : [],
+            );
+            return [
+              {
+                id: "export",
+                group: "Actions",
+                label: "Export this page as Markdown",
+                keys: "Ctrl Shift E",
+                run: () => window.dispatchEvent(new Event(EXPORT_PAGE)),
+              },
+              {
+                id: "export-page-tree",
+                group: "Actions",
+                label: "Export this page and its subpages as Markdown",
+                run: () => setOverlay("transfer"),
+              },
+              {
+                id: "subpage",
+                group: "Actions",
+                label: "New page inside this one",
+                run: () => void newPage(null, selected),
+              },
+              { id: "move", group: "Actions", label: "Move this page inside another", run: () => setMoving(selected) },
+              {
+                id: "icon",
+                group: "Arrange",
+                label: "Choose a page icon",
+                run: () => chooseIcon(selected),
+              },
+              {
+                id: "save-template",
+                group: "Arrange",
+                label: "Save this page as a template",
+                run: () => openTemplates(selected),
+              },
+              ...moveActions,
+            ];
+          })()
         : []),
       { id: "sidebar", group: "Actions", label: "Show or hide the side panel", keys: "Ctrl \\", run: toggleSidebar },
       {
@@ -511,15 +614,51 @@ export function Shell() {
         id: page.id,
         group: "Pages",
         label: page.title || "Untitled",
+        icon: page.icon,
         run: () => openPage(page.id),
       }));
     return [...recent, ...actions];
-  }, [addProject, applyTheme, lock, newPage, openPage, pages, section, selected, theme, toggleSidebar]);
+  }, [
+    addProject,
+    applyTheme,
+    chooseIcon,
+    lock,
+    movePageOrdered,
+    newPage,
+    openPage,
+    openTemplates,
+    pages,
+    section,
+    selected,
+    theme,
+    toggleSidebar,
+  ]);
 
   const moveItems = useMemo<PaletteItem[]>(() => {
     if (!moving) return [];
     const blocked = withDescendants(pages, moving);
+    const choices = moveChoices(pages, moving);
+    const arrange: PaletteItem[] = (
+      [
+        ["up", "Move up one place", choices.up],
+        ["down", "Move down one place", choices.down],
+        ["indent", "Nest under the page above", choices.indent],
+        ["outdent", "Move out of its parent", choices.outdent],
+      ] as const
+    ).flatMap(([id, label, plan]) =>
+      plan
+        ? [
+            {
+              id: `arrange-${id}`,
+              group: "Arrange",
+              label,
+              run: () => movePageOrdered(moving, plan.parentId, plan.beforeId),
+            },
+          ]
+        : [],
+    );
     return [
+      ...arrange,
       { id: "top", group: "Move to", label: "Top level (not inside any page)", run: () => movePage(moving, null) },
       ...pages
         .filter((page) => !blocked.has(page.id))
@@ -530,7 +669,7 @@ export function Shell() {
           run: () => movePage(moving, page.id),
         })),
     ];
-  }, [movePage, moving, pages]);
+  }, [movePage, movePageOrdered, moving, pages]);
 
   // One object for both screens; it only changes when something in it does, so
   // a toast or an overlay does not re-render them.
@@ -548,6 +687,10 @@ export function Shell() {
       chooseParent: setMoving,
       renamePage,
       pinPage,
+      movePageOrdered,
+      chooseIcon,
+      setIcon,
+      openTemplates,
       setPrivate,
       trashPage,
       reloadPages,
@@ -559,11 +702,15 @@ export function Shell() {
     }),
     [
       addProject,
+      chooseIcon,
       exportPage,
       loaded,
+      movePageOrdered,
       newPage,
       openPage,
+      openTemplates,
       pages,
+      setIcon,
       pinPage,
       projects,
       reloadPages,
@@ -667,6 +814,25 @@ export function Shell() {
           onClose={() => setOverlay(null)}
           onReport={report}
           onImported={openPage}
+        />
+      )}
+      {overlay === "templates" && (
+        <TemplatesPanel
+          parentId={templateParent}
+          selected={pages.find((page) => page.id === selected) ?? null}
+          onClose={() => setOverlay(null)}
+          onReport={report}
+          onCreated={(created) => {
+            setPages((current) => sortPages([...current, created]));
+            void reloadPages().then(() => openPage(created.id));
+          }}
+        />
+      )}
+      {iconPage && (
+        <IconPicker
+          value={pages.find((page) => page.id === iconPage)?.icon ?? null}
+          onPick={(icon) => setIcon(iconPage, icon)}
+          onClose={() => setIconPage(null)}
         />
       )}
       {overlay === "vault" && <VaultPanel onClose={() => setOverlay(null)} onAutoLockChange={setLockAfter} />}

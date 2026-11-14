@@ -2,8 +2,9 @@ import { lazy, memo, Suspense, useLayoutEffect, useRef, useState } from "react";
 import type { Workspace } from "../../app/Shell";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
-import { ipc, type Page } from "../../lib/ipc";
-import { treeRows } from "../../lib/pageTree";
+import { ipc, type Page, type TagSummary } from "../../lib/ipc";
+import { dropPlan, treeRows, type DropZone } from "../../lib/pageTree";
+import { PageIcon } from "./PageIcon";
 // The editor (Tiptap, ProseMirror, Yjs) is the heaviest part; load it on demand.
 const PageEditor = lazy(() => import("./PageEditor").then((m) => ({ default: m.PageEditor })));
 
@@ -30,13 +31,49 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
   const { pages, projects, loaded, selected, sidebarOpen, privateIds } = workspace;
   /** The trash, while its view is open. */
   const [trash, setTrash] = useState<Page[] | null>(null);
+  /** Every tag, while the Tags view is open. */
+  const [tags, setTags] = useState<TagSummary[] | null>(null);
+  /** One tag's pages, while they are being browsed. */
+  const [tagOpen, setTagOpen] = useState<{ tag: string; pages: Page[] } | null>(null);
+  /** The page being dragged in the sidebar. */
+  const [dragged, setDragged] = useState<string | null>(null);
+  /** Where a drop would land, for the indicator. */
+  const [drop, setDrop] = useState<{ targetId: string; zone: DropZone } | null>(null);
 
   const openTrash = async () => {
     try {
+      setTags(null);
+      setTagOpen(null);
       setTrash(await ipc.pageTrashList());
     } catch {
       workspace.report("The trash couldn't be opened.");
     }
+  };
+
+  const openTags = async () => {
+    try {
+      setTrash(null);
+      setTagOpen(null);
+      setTags(await ipc.tagList());
+    } catch {
+      workspace.report("The tags couldn't be read.");
+    }
+  };
+
+  const openTag = async (tag: string) => {
+    try {
+      setTagOpen({ tag, pages: await ipc.tagPages(tag) });
+    } catch {
+      workspace.report("That tag's pages couldn't be read.");
+    }
+  };
+
+  /** Which third of a row the pointer is over. */
+  const zoneAt = (element: HTMLElement, clientY: number): DropZone => {
+    const box = element.getBoundingClientRect();
+    if (clientY < box.top + box.height * 0.28) return "before";
+    if (clientY > box.bottom - box.height * 0.28) return "after";
+    return "inside";
   };
 
   const moveToTrash = async (pageId: string) => {
@@ -126,11 +163,53 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
       <aside className="sidebar" aria-label="Pages" inert={!sidebarOpen}>
         <div className="sidebar-inner">
           <header className="sidebar-head">
-            <h2 className="sidebar-title">{trash ? "Trash" : "Life"}</h2>
-            {loaded && <span className="sidebar-count">{trash ? trash.length : pages.length}</span>}
+            <h2 className="sidebar-title">{trash ? "Trash" : tags ? "Tags" : "Life"}</h2>
+            {loaded && (
+              <span className="sidebar-count">{trash ? trash.length : tags ? tags.length : pages.length}</span>
+            )}
           </header>
 
-          {trash ? (
+          {tags ? (
+            <>
+              <button
+                className="btn btn-quiet btn-wide"
+                onClick={() => (tagOpen ? setTagOpen(null) : setTags(null))}
+              >
+                {tagOpen ? "All tags" : "Back to pages"}
+              </button>
+              {tagOpen ? (
+                <>
+                  <p className="pages-label">#{tagOpen.tag}</p>
+                  <ul className="pages">
+                    {tagOpen.pages.map((item) => (
+                      <li key={item.id} className="pages-item">
+                        <button className="page-row" onClick={() => workspace.openPage(item.id)}>
+                          <PageIcon icon={item.icon} />
+                          <span className="page-name">{item.title || "Untitled"}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {tagOpen.pages.length === 0 && (
+                    <p className="sidebar-empty">No live page carries this tag now.</p>
+                  )}
+                </>
+              ) : tags.length === 0 ? (
+                <p className="sidebar-empty">No tags yet. Write #topic inside a page.</p>
+              ) : (
+                <ul className="pages">
+                  {tags.map((tag) => (
+                    <li key={tag.tag} className="pages-item">
+                      <button className="tag-row" onClick={() => void openTag(tag.tag)}>
+                        <span className="tag-name">#{tag.tag}</span>
+                        <span className="tag-count">{tag.pages}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          ) : trash ? (
             <>
               <button className="btn btn-quiet btn-wide" onClick={() => setTrash(null)}>
                 Back to pages
@@ -177,7 +256,35 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
                 </li>
                 {rows.map(({ page: item, depth, hasChildren }) => (
                   <li key={item.id} className="pages-item" style={{ paddingLeft: `${Math.min(depth, 6) * 0.85}rem` }}>
-                    <div className="page-row-wrap" data-tree>
+                    <div
+                      className="page-row-wrap"
+                      data-tree
+                      data-drop={drop?.targetId === item.id ? drop.zone : undefined}
+                      onDragOver={(event) => {
+                        if (!dragged || dragged === item.id) return;
+                        const zone = zoneAt(event.currentTarget, event.clientY);
+                        if (!dropPlan(pages, dragged, item.id, zone)) {
+                          setDrop(null);
+                          return;
+                        }
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = "move";
+                        setDrop({ targetId: item.id, zone });
+                      }}
+                      onDragLeave={(event) => {
+                        const next = event.relatedTarget;
+                        if (next instanceof Node && event.currentTarget.contains(next)) return;
+                        setDrop((current) => (current?.targetId === item.id ? null : current));
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        const zone = zoneAt(event.currentTarget, event.clientY);
+                        const plan = dragged ? dropPlan(pages, dragged, item.id, zone) : null;
+                        if (plan && dragged) workspace.movePageOrdered(dragged, plan.parentId, plan.beforeId);
+                        setDragged(null);
+                        setDrop(null);
+                      }}
+                    >
                       {hasChildren ? (
                         <button
                           className="twisty"
@@ -197,7 +304,19 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
                         data-pinned={item.pinned || undefined}
                         data-private={privateIds.has(item.id) || undefined}
                         className="page-row"
+                        draggable
+                        title="Drag to reorder or nest this page"
+                        onDragStart={(event) => {
+                          setDragged(item.id);
+                          event.dataTransfer.setData("text/plain", item.id);
+                          event.dataTransfer.effectAllowed = "move";
+                        }}
+                        onDragEnd={() => {
+                          setDragged(null);
+                          setDrop(null);
+                        }}
                       >
+                        <PageIcon icon={item.icon} />
                         <span className="page-name">{item.title || "Untitled"}</span>
                         {privateIds.has(item.id) && (
                           <span className="page-private" title={item.private ? "Private: no app can read it" : "Private through a parent page"}>
@@ -285,6 +404,10 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
                 <p className="sidebar-empty">No pages yet. Start one and give it a name.</p>
               )}
               <div className="sidebar-foot">
+                <button className="foot-btn" onClick={() => void openTags()}>
+                  <Icon name="search" />
+                  Tags
+                </button>
                 <button className="foot-btn" onClick={() => void openTrash()}>
                   <Icon name="trash" />
                   Trash
@@ -331,6 +454,7 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
                 onReport={workspace.report}
                 pageCount={pages.length}
                 onSetPrivate={(isPrivate) => workspace.setPrivate(page.id, isPrivate)}
+                onChooseIcon={() => workspace.chooseIcon(page.id)}
                 privateInherited={privateIds.has(page.id) && !page.private}
               />
             </Suspense>

@@ -119,6 +119,20 @@ test("an empty page is just its title, and unknown blocks keep their text", () =
   expect(toMarkdown("X", doc({ type: "mystery", content: [p(text("still here"))] }), titles)).toBe("# X\n\nstill here\n");
 });
 
+test("math keeps its source and is not escaped", () => {
+  const md = toMarkdown(
+    "Math",
+    doc(
+      p(text("Inline "), { type: "mathInline", attrs: { latex: "E = mc^2" } }, text(" and a lone $.")),
+      { type: "mathBlock", attrs: { latex: "\\frac{a}{b} = c" } },
+    ),
+    titles,
+  );
+  expect(md).toBe(
+    ["# Math", "", "Inline $E = mc^2$ and a lone $.", "", "$$", "\\frac{a}{b} = c", "$$", ""].join("\n"),
+  );
+});
+
 test("hard breaks use a backslash and no line ends in a space", () => {
   const md = toMarkdown(
     "Break",

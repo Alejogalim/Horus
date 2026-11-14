@@ -105,6 +105,9 @@ const PATHS: Record<IconName, ReactNode> = {
   ),
 };
 
+/** Every icon the app knows, for the page icon picker. */
+export const ICON_NAMES = Object.keys(PATHS) as IconName[];
+
 export function Icon({ name }: { name: IconName }) {
   return (
     <svg

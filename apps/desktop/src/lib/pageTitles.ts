@@ -6,16 +6,23 @@
 import type { Page } from "./ipc";
 
 let titles = new Map<string, string>();
+let icons = new Map<string, string | null>();
 const listeners = new Set<() => void>();
 
 export function setPageTitles(pages: Page[]): void {
   titles = new Map(pages.map((page) => [page.id, page.title || "Untitled"]));
+  icons = new Map(pages.map((page) => [page.id, page.icon]));
   for (const listener of listeners) listener();
 }
 
 /** The title of a live page, or undefined if it was deleted. */
 export function pageTitle(pageId: string): string | undefined {
   return titles.get(pageId);
+}
+
+/** The icon of a live page, for links drawn outside React. */
+export function pageIcon(pageId: string): string | null | undefined {
+  return icons.get(pageId);
 }
 
 export function allPageTitles(): { id: string; title: string }[] {
@@ -37,3 +44,6 @@ export function requestOpenPage(pageId: string): void {
 
 /** Asks the open editor to export its page as Markdown. */
 export const EXPORT_PAGE = "horus:export-page";
+
+/** Asks the shell to open the template picker. */
+export const TEMPLATE_EVENT = "horus:template";

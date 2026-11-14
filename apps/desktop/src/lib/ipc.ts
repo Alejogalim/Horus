@@ -38,6 +38,25 @@ export interface Page {
   parentId: string | null;
   /** Whether this page itself carries the Private mark. */
   private: boolean;
+  /** An emoji, or `icon:<name>` for one of the app's icons. */
+  icon: string | null;
+  /** Fractional index among the page's siblings. */
+  position: string;
+}
+
+/** One `#tag` and how many pages carry it. */
+export interface TagSummary {
+  tag: string;
+  pages: number;
+}
+
+/** A built-in template or one saved in this vault. */
+export interface TemplateSummary {
+  id: string;
+  name: string;
+  builtin: boolean;
+  /** How many pages one copy makes. */
+  pages: number;
 }
 
 /** A paired app, as the Connected apps screen shows it. */
@@ -171,6 +190,8 @@ function toPage(dto: PageDto_Serialize): Page {
     deletedAt: dto.deleted_at,
     parentId: dto.parent_id,
     private: dto.private,
+    icon: dto.icon ?? null,
+    position: dto.position,
   };
 }
 
@@ -273,6 +294,30 @@ export const ipc = {
   /** Puts a page inside another one, or at the top level with null. */
   pageMove: (pageId: string, parentId: string | null): Promise<void> =>
     call(commands.pageMove(pageId, parentId)).then(done),
+  /** Places a page before `beforeId` (or last) inside `parentId`. */
+  pageMoveOrdered: (
+    pageId: string,
+    parentId: string | null,
+    beforeId: string | null,
+  ): Promise<void> =>
+    call(commands.pageMoveOrdered(pageId, parentId, beforeId)).then(done),
+  /** Sets a page's emoji or `icon:<name>`, or clears it with null. */
+  pageSetIcon: (pageId: string, icon: string | null): Promise<void> =>
+    call(commands.pageSetIcon(pageId, icon)).then(done),
+  /** Every tag in the vault, with its page count. */
+  tagList: (): Promise<TagSummary[]> => call(commands.tagList()),
+  /** The pages that carry one tag. */
+  tagPages: async (tag: string): Promise<Page[]> =>
+    (await call(commands.tagPages(tag))).map(toPage),
+  templateList: (): Promise<TemplateSummary[]> => call(commands.templateList()),
+  templateSave: (pageId: string, name: string): Promise<TemplateSummary> =>
+    call(commands.templateSave(pageId, name)),
+  templateCreate: async (
+    templateId: string,
+    parentId: string | null = null,
+  ): Promise<Page> => toPage(await call(commands.templateCreate(templateId, parentId))),
+  templateDelete: (templateId: string): Promise<void> =>
+    call(commands.templateDelete(templateId)).then(done),
   search: async (query: string): Promise<SearchHit[]> =>
     (await call(commands.search(query))).map((hit) => ({
       page: toPage(hit.page),

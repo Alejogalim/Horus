@@ -29,12 +29,15 @@ import {
   Callout,
   Highlight,
   Image,
+  MathBlock,
+  MathInline,
   normalizeUrl,
   PageLink,
   pageLinkQuery,
   readImage,
   SmartText,
 } from "./extensions";
+import { PageIcon } from "./PageIcon";
 import { filterCommands, slashQuery, type SlashCommand } from "./slashCommands";
 import { SaveIndicator } from "./SaveIndicator";
 
@@ -52,6 +55,8 @@ interface Props {
   pageCount: number;
   /** Mark this page Private, or clear it, from the page's own menu. */
   onSetPrivate?: (isPrivate: boolean) => void;
+  /** Opens the icon picker beside the title. */
+  onChooseIcon?: () => void;
   /** True when a parent page carries the mark, so this page is hidden too. */
   privateInherited?: boolean;
 }
@@ -77,6 +82,7 @@ export const PageEditor = memo(function PageEditor({
   onReport,
   pageCount,
   onSetPrivate,
+  onChooseIcon,
   privateInherited,
 }: Props) {
   const pageId = page.id;
@@ -253,20 +259,31 @@ export const PageEditor = memo(function PageEditor({
             </button>
           )}
         </p>
-        <h1
-          ref={titleRef}
-          className="doc-title"
-          contentEditable="plaintext-only"
-          suppressContentEditableWarning
-          spellCheck={false}
-          role="textbox"
-          aria-label="Page title"
-          data-placeholder="Untitled"
-          onBlur={commitTitle}
-          onKeyDown={onTitleKey}
-        >
-          {page.title}
-        </h1>
+        <div className="doc-title-row">
+          <button
+            className="doc-icon"
+            data-empty={!page.icon || undefined}
+            onClick={onChooseIcon}
+            title={page.icon ? "Change the page icon" : "Add a page icon"}
+          >
+            {page.icon ? <PageIcon icon={page.icon} /> : <Icon name="plus" />}
+            <span className="sr-only">{page.icon ? "Change the page icon" : "Add a page icon"}</span>
+          </button>
+          <h1
+            ref={titleRef}
+            className="doc-title"
+            contentEditable="plaintext-only"
+            suppressContentEditableWarning
+            spellCheck={false}
+            role="textbox"
+            aria-label="Page title"
+            data-placeholder="Untitled"
+            onBlur={commitTitle}
+            onKeyDown={onTitleKey}
+          >
+            {page.title}
+          </h1>
+        </div>
       </header>
       {error && (
         <p role="alert" className="notice">
@@ -499,6 +516,8 @@ function Surface({
       SmartText,
       PageLink,
       Image,
+      MathInline,
+      MathBlock,
       TableKit.configure({ table: { resizable: false } }),
     ],
     // The production CSP forbids inline styles; editor CSS lives in index.css.

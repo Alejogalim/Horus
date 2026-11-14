@@ -32,6 +32,9 @@ function inline(nodes: DocNode[] | undefined, titles: TitleLookup): string {
       out += `[[${titles(id) ?? String(node.attrs?.label ?? "Untitled")}]]`;
     } else if (node.type === "image") {
       out += `![${escapeAlt(String(node.attrs?.name ?? "image"))}]()`;
+    } else if (node.type === "mathInline") {
+      // LaTeX is written exactly as typed, never escaped.
+      out += `$${String(node.attrs?.latex ?? "")}$`;
     } else if (node.type === "text") {
       const marks = node.marks ?? [];
       let text = node.text ?? "";
@@ -125,6 +128,8 @@ function block(node: DocNode, titles: TitleLookup): string {
       return table(node, titles);
     case "image":
       return `![${escapeAlt(String(node.attrs?.name ?? "image"))}]()`;
+    case "mathBlock":
+      return `$$\n${String(node.attrs?.latex ?? "")}\n$$`;
     default:
       return node.content ? blocks(node.content, titles) : inline([node], titles);
   }

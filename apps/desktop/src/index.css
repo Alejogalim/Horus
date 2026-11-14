@@ -3610,3 +3610,269 @@ button.twisty:hover {
   color: var(--faint);
   font-size: 0.7rem;
 }
+
+/* ---------- Life polish: icons, tags, drag, templates, math ---------- */
+
+.page-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  line-height: 1;
+  vertical-align: middle;
+}
+.page-icon .icon {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+.page-icon-emoji {
+  font-size: 0.95rem;
+}
+.page-row {
+  align-items: center;
+}
+.page-row .page-icon {
+  align-self: center;
+}
+.row-actions .page-icon {
+  width: 1rem;
+  height: 1rem;
+}
+.palette-icon {
+  margin-right: 0.45rem;
+}
+
+/* The title, with the icon picker beside it. */
+.doc-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+.doc-title-row .doc-title {
+  flex: 1;
+  min-width: 0;
+}
+.doc-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.6rem;
+  height: 2.6rem;
+  margin-top: 0.6rem;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 1.7rem;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    opacity 0.15s;
+}
+.doc-icon .page-icon {
+  width: 2rem;
+  height: 2rem;
+  font-size: 1.7rem;
+}
+.doc-icon .page-icon .icon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+.doc-icon:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.doc-icon[data-empty] {
+  opacity: 0;
+}
+.doc-head:hover .doc-icon[data-empty],
+.doc-icon[data-empty]:focus-visible {
+  opacity: 0.55;
+}
+
+/* Tags view. */
+.tag-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.38rem 0.5rem 0.38rem 0.75rem;
+  border-radius: 4px;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.tag-row:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.tag-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+}
+.tag-count {
+  flex: none;
+  padding: 0 0.35rem;
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+}
+
+/* Drag and drop: a line above or below, an outline for nesting. */
+.page-row-wrap[data-drop] {
+  position: relative;
+}
+.page-row-wrap[data-drop="before"]::before,
+.page-row-wrap[data-drop="after"]::after {
+  content: "";
+  position: absolute;
+  left: 0.4rem;
+  right: 0.3rem;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--red);
+  z-index: 2;
+}
+.page-row-wrap[data-drop="before"]::before {
+  top: -1px;
+}
+.page-row-wrap[data-drop="after"]::after {
+  bottom: -1px;
+}
+.page-row-wrap[data-drop="inside"] .page-row {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 60%, transparent);
+}
+.page-row[draggable="true"] {
+  cursor: grab;
+}
+.page-row[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+/* Templates and the icon picker. */
+.templates section + section {
+  margin-top: 1.25rem;
+}
+.template-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  list-style: none;
+}
+.template-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.template-use {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.45rem 0.5rem;
+  border-radius: 5px;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    background 0.15s;
+}
+.template-use:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--hover);
+}
+.template-use:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.template-name {
+  flex: 1;
+}
+.template-meta {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--faint);
+}
+.template-save {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.35rem 0;
+}
+.template-save .field-input {
+  flex: 1;
+}
+.icon-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  padding: 0.35rem 0;
+}
+.icon-choice {
+  display: grid;
+  place-items: center;
+  width: 2.15rem;
+  height: 2.15rem;
+  border-radius: 6px;
+  font-size: 1.15rem;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.icon-choice:hover,
+.icon-choice[aria-selected="true"] {
+  background: var(--raised);
+}
+.icon-choice[aria-selected="true"] {
+  box-shadow: inset 0 0 0 1px var(--red);
+}
+.icon-picker {
+  max-width: 30rem;
+}
+
+/* Math: KaTeX renders MathML, so no inline styles are needed. */
+.math {
+  border-radius: 5px;
+  cursor: text;
+  transition: background 0.15s;
+}
+.math-inline {
+  display: inline-block;
+  padding: 0 0.1em;
+}
+.math-block {
+  display: block;
+  margin: 0.7rem 0;
+  padding: 0.55rem 0.7rem;
+  text-align: center;
+  overflow-x: auto;
+}
+.math:hover {
+  background: var(--hover);
+}
+.math-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+}
+.math-input:focus {
+  outline: none;
+  border-color: var(--red);
+}
+.math-block .math-input {
+  text-align: left;
+  resize: vertical;
+}

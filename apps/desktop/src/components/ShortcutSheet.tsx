@@ -50,6 +50,8 @@ const GROUPS: { title: string; rows: [keys: string, what: string][] }[] = [
       ["*text*", "Italic"],
       ["`text`", "Inline code"],
       ["==text==", "Highlight"],
+      ["$x^2$", "Inline equation"],
+      ["$$x^2$$", "Displayed equation"],
       ["#tag", "Tag the page"],
       ["->", "Arrow →"],
     ],
