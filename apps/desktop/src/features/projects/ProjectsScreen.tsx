@@ -4,6 +4,8 @@ import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
 import { IpcCallError, ipc, type FileEntry, type PageGraph, type Project } from "../../lib/ipc";
 import { Graph, type FocusTarget } from "./Graph";
+import { ProjectCards } from "./ProjectCards";
+import { ProjectPage } from "./ProjectPage";
 import {
   buildGraph,
   firstMatch,
@@ -31,58 +33,12 @@ const failOpen = (error: unknown, name?: string) =>
     ? `The folder${name ? ` of ${name}` : ""} isn't on this device right now.`
     : "That couldn't be opened with another program.";
 
-/** A project's name, editable in place. Saves when it loses focus or Enter is pressed. */
-function NameField({ value, onSave }: { value: string; onSave: (name: string) => Promise<boolean> }) {
-  const [draft, setDraft] = useState(value);
-  // A rename from elsewhere (another window, a re-read of the project list)
-  // replaces the draft unless it is what was just typed.
-  const [shown, setShown] = useState(value);
-  /** Set by Escape, so blurring after it does not save the discarded text. */
-  const skip = useRef(false);
-  if (shown !== value) {
-    setShown(value);
-    if (draft.trim() === shown.trim()) setDraft(value);
-  }
-
-  const commit = () => {
-    if (skip.current) {
-      skip.current = false;
-      return;
-    }
-    const next = draft.replace(/\s+/g, " ").trim();
-    if (!next || next === value) {
-      setDraft(value);
-      return;
-    }
-    void onSave(next).then((saved) => {
-      if (!saved) setDraft(value);
-    });
-  };
-
-  return (
-    <input
-      className="inspector-name"
-      value={draft}
-      aria-label="Project name"
-      spellCheck={false}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          event.currentTarget.blur();
-        } else if (event.key === "Escape") {
-          skip.current = true;
-          setDraft(value);
-          event.currentTarget.blur();
-        }
-      }}
-    />
-  );
-}
-
 export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { workspace: Workspace }) {
   const { projects, pages, loaded, sidebarOpen, report } = workspace;
+  /** Projects (the cards) is the default; Map is the graph. */
+  const [view, setView] = useState<"projects" | "map">("projects");
+  /** The project whose page is open, by id. */
+  const [opened, setOpened] = useState<string | null>(null);
   /** Expanded projects and folders, by node id, with their contents. */
   const [open, setOpen] = useState<Map<string, FileEntry[]>>(new Map());
   const [selected, setSelected] = useState<string | null>(null);
@@ -94,6 +50,7 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
 
   const graph = useMemo(() => buildGraph(projects, pages, open, pageGraph, show), [projects, pages, open, pageGraph, show]);
   const target = selected ? graph.targets.get(selected) : undefined;
+  const openedProject = opened ? (projects.find((project) => project.id === opened) ?? null) : null;
 
   // Links and tags live in the page documents, so they are read back whenever
   // the page list changes (and once when the screen opens).
@@ -292,12 +249,13 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
     const project = await workspace.addProject();
     setAdding(false);
     if (!project) return;
-    setSelected(projectNode(project.id));
+    if (view === "map") setSelected(projectNode(project.id));
   };
 
   const remove = async (project: Project) => {
     collapse(projectNode(project.id));
     setSelected(null);
+    if (opened === project.id) setOpened(null);
     await workspace.removeProject(project.id);
   };
 
@@ -338,6 +296,14 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
 
   const notesOf = (project: Project) => pages.filter((page) => page.projectId === project.id);
 
+  /** Opens the Map view with this project in the middle of the canvas. */
+  const showOnMap = (project: Project) => {
+    const id = projectNode(project.id);
+    setView("map");
+    setSelected(id);
+    setFocus({ id, nonce: (focus?.nonce ?? 0) + 1 });
+  };
+
   const search = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") {
       const id = firstMatch(graph.nodes, query);
@@ -371,8 +337,10 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                 <li key={project.id} className="pages-item">
                   <button
                     className="page-row project-row"
-                    aria-current={selected === id ? "true" : undefined}
-                    onClick={() => setSelected(id)}
+                    aria-current={
+                      (view === "map" ? selected === id : opened === project.id) ? "true" : undefined
+                    }
+                    onClick={() => (view === "map" ? setSelected(id) : setOpened(project.id))}
                   >
                     <span className="project-dot" data-missing={!project.available || undefined} />
                     <span className="page-name">{project.name}</span>
@@ -383,7 +351,9 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
             })}
           </ul>
           {loaded && projects.length === 0 && (
-            <p className="sidebar-empty">A project is a folder on this computer. Horus draws it as a graph.</p>
+            <p className="sidebar-empty">
+              A project is a folder on this computer. Its card shows what is inside it.
+            </p>
           )}
         </div>
       </aside>
@@ -401,7 +371,7 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
           </button>
           <p className="crumbs">
             <span>projects</span>
-            {target && target.kind !== "note" && target.kind !== "tag" && (
+            {view === "map" && target && target.kind !== "note" && target.kind !== "tag" && (
               <>
                 <span className="crumbs-sep" aria-hidden="true">
                   /
@@ -412,44 +382,66 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                 </span>
               </>
             )}
+            {view === "projects" && openedProject && (
+              <>
+                <span className="crumbs-sep" aria-hidden="true">
+                  /
+                </span>
+                <span className="crumbs-here">{openedProject.name}</span>
+              </>
+            )}
           </p>
 
-          <div className="graph-tools">
-            <label className="search-field">
-              <Icon name="search" />
-              <input
-                type="text"
-                value={query}
-                placeholder="Find a node"
-                aria-label="Search the graph"
-                spellCheck={false}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={search}
-              />
-            </label>
-            {(["files", "notes", "tags"] as const).map((key) => (
-              <button
-                key={key}
-                className="toggle"
-                aria-pressed={show[key]}
-                onClick={() => toggleShow(key)}
-                // Tags join notes, so they need notes on screen to mean anything.
-                disabled={key === "tags" && !show.notes}
-                title={
-                  key === "tags" && !show.notes ? "Tags appear with notes" : `Show ${key}`
-                }
-              >
-                {key}
-              </button>
-            ))}
+          <div className="view-tabs" role="group" aria-label="Projects view">
+            <button className="view-tab" aria-pressed={view === "projects"} onClick={() => setView("projects")}>
+              Projects
+            </button>
+            <button className="view-tab" aria-pressed={view === "map"} onClick={() => setView("map")}>
+              Map
+            </button>
           </div>
 
+          {view === "map" && (
+            <div className="graph-tools">
+              <label className="search-field">
+                <Icon name="search" />
+                <input
+                  type="text"
+                  value={query}
+                  placeholder="Find a node"
+                  aria-label="Search the graph"
+                  spellCheck={false}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={search}
+                />
+              </label>
+              {(["files", "notes", "tags"] as const).map((key) => (
+                <button
+                  key={key}
+                  className="toggle"
+                  aria-pressed={show[key]}
+                  onClick={() => toggleShow(key)}
+                  // Tags join notes, so they need notes on screen to mean anything.
+                  disabled={key === "tags" && !show.notes}
+                  title={
+                    key === "tags" && !show.notes ? "Tags appear with notes" : `Show ${key}`
+                  }
+                >
+                  {key}
+                </button>
+              ))}
+            </div>
+          )}
+
           <p className="save">
-            {graph.nodes.length} {graph.nodes.length === 1 ? "node" : "nodes"}
+            {view === "map"
+              ? `${graph.nodes.length} ${graph.nodes.length === 1 ? "node" : "nodes"}`
+              : `${projects.length} ${projects.length === 1 ? "project" : "projects"}`}
           </p>
         </header>
 
-        {projects.length === 0 ? (
+        {view === "map" && (
+          projects.length === 0 ? (
           <div className="blank">
             <HorusMark />
             <h1 className="blank-title">Map your first project</h1>
@@ -522,26 +514,26 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
 
               {target?.kind === "project" && (
                 <>
-                  <NameField key={target.project.id} value={target.project.name} onSave={(name) => rename(target.project, name)} />
+                  <h3 className="inspector-title">{target.project.name}</h3>
                   <p className="inspector-path">{target.project.path ?? "No folder on this device"}</p>
-                  {target.project.available ? (
-                    <>
-                      <button className="btn btn-quiet btn-wide" onClick={() => void openInSystem(target.project, "")}>
-                        Open folder
-                      </button>
-                      <button className="btn btn-quiet btn-wide" onClick={() => void relink(target.project)}>
-                        Choose folder again
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <p className="inspector-missing">
-                        This folder can't be found right now, so its files aren't shown. Its notes are still here.
-                      </p>
-                      <button className="btn btn-primary btn-wide" onClick={() => void relink(target.project)}>
-                        Choose folder again
-                      </button>
-                    </>
+                  {!target.project.available && (
+                    <p className="inspector-missing">
+                      This folder can't be found right now, so its files aren't shown. Its notes are still here.
+                    </p>
+                  )}
+                  <button
+                    className="btn btn-quiet btn-wide"
+                    onClick={() => {
+                      setView("projects");
+                      setOpened(target.project.id);
+                    }}
+                  >
+                    Project page
+                  </button>
+                  {target.project.available && (
+                    <button className="btn btn-quiet btn-wide" onClick={() => void openInSystem(target.project, "")}>
+                      Open folder
+                    </button>
                   )}
                   <p className="inspector-label">Notes</p>
                   <ul className="inspector-list">
@@ -608,6 +600,32 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                 </>
               )}
             </aside>
+          </div>
+          ))}
+        {view === "projects" && (
+          <div className="dashboard-scroll">
+            {openedProject ? (
+              <ProjectPage
+                project={openedProject}
+                pages={pages}
+                onBack={() => setOpened(null)}
+                onMap={() => showOnMap(openedProject)}
+                onOpenFolder={() => void openInSystem(openedProject, "")}
+                onRelink={() => void relink(openedProject)}
+                onRename={(name) => rename(openedProject, name)}
+                onNewNote={() => void workspace.newPage(openedProject.id)}
+                onOpenPage={workspace.openPage}
+              />
+            ) : (
+              <ProjectCards
+                projects={projects}
+                pages={pages}
+                adding={adding}
+                onAdd={() => void add()}
+                onOpen={(project) => setOpened(project.id)}
+                onRelink={(project) => void relink(project)}
+              />
+            )}
           </div>
         )}
       </main>

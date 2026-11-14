@@ -2155,3 +2155,525 @@ button.twisty:hover {
     white-space: nowrap;
   }
 }
+
+/* ---------- Projects dashboard ---------- */
+
+.view-tabs {
+  display: flex;
+  flex: none;
+  gap: 0.15rem;
+  padding: 0.15rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.view-tab {
+  padding: 0.18rem 0.6rem;
+  border-radius: 4px;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.view-tab:hover {
+  color: var(--text);
+}
+.view-tab[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.dashboard-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.dashboard-scroll > .blank {
+  flex: 1;
+}
+.dashboard {
+  width: min(100% - 2.5rem, 68rem);
+  margin: 0 auto;
+  padding: 1.6rem 0 4rem;
+}
+.dashboard-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.9rem;
+}
+.dashboard-note {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--faint);
+}
+.sort-control {
+  display: flex;
+  flex: none;
+  gap: 0.15rem;
+  padding: 0.15rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.sort-btn {
+  padding: 0.18rem 0.55rem;
+  border-radius: 4px;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.sort-btn:hover {
+  color: var(--text);
+}
+.sort-btn[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.project-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16.5rem, 1fr));
+  gap: 0.9rem;
+}
+.project-cards > li {
+  display: flex;
+}
+.project-card {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 10.5rem;
+  padding: 0.95rem 1rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  animation: settle 0.3s var(--ease) both;
+  transition: border-color 0.2s;
+}
+.project-card:hover {
+  border-color: var(--faint);
+}
+.project-card:focus-within {
+  border-color: color-mix(in srgb, var(--red) 55%, var(--line));
+}
+.project-card[data-missing] {
+  border-style: dashed;
+}
+.project-card > * {
+  pointer-events: none;
+}
+.project-card > .card-open,
+.project-card > .card-action {
+  pointer-events: auto;
+}
+.card-open {
+  position: absolute;
+  inset: 0;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.card-open:focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 2px;
+}
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.card-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 1.02rem;
+  font-weight: 620;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.card-pin {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  margin: -0.2rem -0.3rem 0 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--faint);
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    color 0.15s;
+}
+.card-pin:hover {
+  border-color: var(--line);
+  color: var(--text);
+}
+.card-pin[aria-pressed="true"] {
+  color: var(--red);
+}
+.card-pin .icon {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+.card-path {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 0.7rem;
+  margin-top: auto;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.card-note {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--faint);
+}
+.card-git {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.6rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--faint);
+}
+.card-branch {
+  color: var(--red);
+}
+.card-badge {
+  padding: 0.05rem 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+  border-radius: 4px;
+  color: var(--red);
+  font-size: 0.68rem;
+}
+.card-action {
+  align-self: flex-start;
+}
+.card-skeleton {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.3rem;
+}
+.card-skeleton span {
+  height: 0.65rem;
+  border-radius: 3px;
+  background: var(--hover);
+  animation: shimmer 1.2s ease-in-out infinite alternate;
+}
+.card-skeleton span:nth-child(2) {
+  width: 72%;
+}
+.card-skeleton span:nth-child(3) {
+  width: 45%;
+}
+
+.lang-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.lang-bar svg {
+  display: block;
+  width: 100%;
+  height: 6px;
+}
+.lang-seg {
+  fill: var(--seg);
+}
+.lang-swatch {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 2px;
+  background: var(--seg);
+}
+.lang-0 {
+  --seg: var(--red);
+}
+.lang-1 {
+  --seg: var(--red-deep);
+}
+.lang-2 {
+  --seg: color-mix(in srgb, var(--red) 42%, var(--muted));
+}
+.lang-3 {
+  --seg: var(--muted);
+}
+.lang-4 {
+  --seg: color-mix(in srgb, var(--muted) 55%, var(--line));
+}
+.lang-5 {
+  --seg: var(--faint);
+}
+
+.project-page {
+  width: min(100% - 2.5rem, 60rem);
+  margin: 0 auto;
+  padding: 1.6rem 0 4rem;
+}
+.project-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+}
+.project-head .icon-btn {
+  margin-top: 0.25rem;
+}
+.project-heading {
+  flex: 1;
+  min-width: 0;
+}
+.project-name {
+  width: 100%;
+  padding: 0.1rem 0.3rem;
+  margin: 0 0 0 -0.3rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font-size: 1.7rem;
+  font-weight: 640;
+  letter-spacing: -0.03em;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.project-name:hover {
+  border-color: var(--line);
+}
+.project-name:focus {
+  outline: none;
+  border-color: var(--red);
+  background: var(--base);
+}
+.project-path {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--faint);
+  overflow-wrap: anywhere;
+}
+.project-note {
+  margin-top: 0.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.project-missing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  margin-top: 0.9rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  font-size: 0.9rem;
+}
+.project-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 1rem 0 1.2rem;
+}
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 0.9rem;
+  align-items: start;
+}
+.project-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.95rem 1rem 1.05rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+}
+.project-panel-wide {
+  grid-column: 1 / -1;
+}
+.project-panel-title {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.project-none,
+.project-foot {
+  font-size: 0.85rem;
+  color: var(--faint);
+}
+.project-foot {
+  margin-top: 0.35rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+.readme-text {
+  max-height: 22rem;
+  overflow: auto;
+  padding-right: 0.4rem;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.lang-list {
+  display: grid;
+  gap: 0.4rem;
+}
+.lang-row {
+  display: grid;
+  grid-template-columns: 0.55rem minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.84rem;
+}
+.lang-name {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lang-share {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.lang-size {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--faint);
+}
+.commit-list {
+  display: grid;
+  gap: 0.6rem;
+}
+.commit-item {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+.commit-top {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.commit-hash {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--red);
+}
+.commit-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.84rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.commit-meta {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--faint);
+}
+.changed-list {
+  display: grid;
+  gap: 0.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.changed-row {
+  display: flex;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.changed-status {
+  flex: none;
+  width: 1.3rem;
+  color: var(--red);
+}
+.changed-path {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-notes {
+  display: grid;
+  gap: 0.1rem;
+}
+.note-link {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.25rem 0.4rem;
+  border-radius: 4px;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+}
+.note-link:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.note-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.note-when {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--faint);
+}
+.project-note-btn {
+  align-self: flex-start;
+  margin-top: 0.3rem;
+}
+
+@media (max-width: 720px) {
+  .dashboard,
+  .project-page {
+    width: min(100% - 1.5rem, 60rem);
+  }
+}

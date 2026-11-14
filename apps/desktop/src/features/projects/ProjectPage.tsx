@@ -1,0 +1,256 @@
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { Icon } from "../../components/Icon";
+import type { Page, Project } from "../../lib/ipc";
+import { countLabel, formatBytes, percentOf, relativeTime } from "./dashboard";
+import { languageClass, LanguageBar } from "./LanguageBar";
+import { useProjectDetails } from "./projectData";
+
+interface Props {
+  project: Project;
+  pages: Page[];
+  onBack: () => void;
+  onMap: () => void;
+  onOpenFolder: () => void;
+  onRelink: () => void;
+  onRename: (name: string) => Promise<boolean>;
+  onNewNote: () => void;
+  onOpenPage: (pageId: string) => void;
+}
+
+/** A project's name, editable in place. Saves on blur or Enter. */
+function NameField({ value, onSave }: { value: string; onSave: (name: string) => Promise<boolean> }) {
+  const [draft, setDraft] = useState(value);
+  // A rename from elsewhere replaces the draft unless it is what was just typed.
+  const [shown, setShown] = useState(value);
+  /** Set by Escape, so blurring after it does not save the discarded text. */
+  const skip = useRef(false);
+  if (shown !== value) {
+    setShown(value);
+    if (draft.trim() === shown.trim()) setDraft(value);
+  }
+
+  const commit = () => {
+    if (skip.current) {
+      skip.current = false;
+      return;
+    }
+    const next = draft.replace(/\s+/g, " ").trim();
+    if (!next || next === value) {
+      setDraft(value);
+      return;
+    }
+    void onSave(next).then((saved) => {
+      if (!saved) setDraft(value);
+    });
+  };
+
+  return (
+    <input
+      className="project-name"
+      value={draft}
+      aria-label="Project name"
+      spellCheck={false}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
+        } else if (event.key === "Escape") {
+          skip.current = true;
+          setDraft(value);
+          event.currentTarget.blur();
+        }
+      }}
+    />
+  );
+}
+
+function Panel({ title, wide, children }: { title: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <section className={`project-panel${wide ? " project-panel-wide" : ""}`}>
+      <h4 className="project-panel-title">{title}</h4>
+      {children}
+    </section>
+  );
+}
+
+const MAX_CHANGES = 20;
+
+/** The full page of one project, opened from its card. */
+export function ProjectPage({
+  project,
+  pages,
+  onBack,
+  onMap,
+  onOpenFolder,
+  onRelink,
+  onRename,
+  onNewNote,
+  onOpenPage,
+}: Props) {
+  const list = useMemo(() => [project], [project]);
+  const details = useProjectDetails(list);
+  const summary = details.get(project.id)?.summary ?? null;
+  const git = details.get(project.id)?.git ?? null;
+  const loading = details.get(project.id) === undefined;
+  const missing = !project.available || details.get(project.id)?.unavailable === true;
+  const failed = details.get(project.id)?.failed === true;
+
+  const notes = useMemo(
+    () => pages.filter((page) => page.projectId === project.id).sort((a, b) => b.updatedAt - a.updatedAt),
+    [pages, project.id],
+  );
+
+  const languages = summary?.languages ?? [];
+  const languageTotal = languages.reduce((sum, language) => sum + language.bytes, 0);
+  /** Why there is nothing to show, while reading or if the folder failed. */
+  const noDisk = loading ? "Reading…" : failed ? "This folder couldn't be read." : null;
+
+  return (
+    <div className="project-page">
+      <header className="project-head">
+        <button className="icon-btn" onClick={onBack} title="Back to all projects">
+          <Icon name="back" />
+          <span className="sr-only">Back to all projects</span>
+        </button>
+        <div className="project-heading">
+          <NameField key={project.id} value={project.name} onSave={onRename} />
+          <p className="project-path">{project.path ?? "No folder on this device"}</p>
+          <p className="project-note">
+            {summary
+              ? `${countLabel(summary.files, "file", "files")} · ${countLabel(summary.dirs, "folder", "folders")} · ${formatBytes(summary.bytes)} · changed ${relativeTime(summary.modifiedAt)}`
+              : missing
+                ? "The folder is missing, so it can't be read."
+                : (noDisk ?? "No files counted yet.")}
+          </p>
+        </div>
+      </header>
+
+      {missing && (
+        <div className="project-missing">
+          <p>This folder can't be found right now, so its files aren't shown. Its notes are still here.</p>
+          <button className="btn btn-primary" onClick={onRelink}>
+            Choose folder again
+          </button>
+        </div>
+      )}
+
+      <div className="project-actions">
+        <button className="btn btn-primary" onClick={onOpenFolder} disabled={missing}>
+          <Icon name="folder" />
+          Open folder
+        </button>
+        <button className="btn btn-quiet" onClick={onMap}>
+          <Icon name="map" />
+          Map
+        </button>
+        {!missing && (
+          <button className="btn btn-quiet" onClick={onRelink}>
+            Choose folder again
+          </button>
+        )}
+      </div>
+
+      <div className="project-grid">
+        <Panel title={summary?.readme ? `README · ${summary.readme.name}` : "README"} wide>
+          {summary?.readme ? (
+            <pre className="readme-text">{summary.readme.excerpt}</pre>
+          ) : (
+            <p className="project-none">{noDisk ?? "This project has no README."}</p>
+          )}
+        </Panel>
+
+        <Panel title="Languages">
+          {languages.length === 0 ? (
+            <p className="project-none">{noDisk ?? "No files counted yet."}</p>
+          ) : (
+            <>
+              <LanguageBar languages={languages} />
+              <ul className="lang-list">
+                {languages.map((language, index) => (
+                  <li key={language.name} className="lang-row">
+                    <span className={`lang-swatch ${languageClass(index)}`} aria-hidden="true" />
+                    <span className="lang-name">{language.name}</span>
+                    <span className="lang-share">{percentOf(language.bytes, languageTotal)}%</span>
+                    <span className="lang-size">{formatBytes(language.bytes)}</span>
+                  </li>
+                ))}
+              </ul>
+              {summary?.truncated && (
+                <p className="project-foot">The folder is large: totals stop at 50,000 entries.</p>
+              )}
+            </>
+          )}
+        </Panel>
+
+        <Panel title="Recent commits">
+          {git === null ? (
+            <p className="project-none">{noDisk ?? "Not a git repository, or git isn't installed."}</p>
+          ) : git.commits.length === 0 ? (
+            <p className="project-none">No commits yet.</p>
+          ) : (
+            <ol className="commit-list">
+              {git.commits.map((commit) => (
+                <li key={commit.hash} className="commit-item">
+                  <span className="commit-top">
+                    <code className="commit-hash">{commit.hash}</code>
+                    <span className="commit-subject" title={commit.subject}>
+                      {commit.subject}
+                    </span>
+                  </span>
+                  <span className="commit-meta">
+                    {commit.author} · {relativeTime(commit.at)}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Panel>
+
+        <Panel title="Uncommitted changes">
+          {git === null ? (
+            <p className="project-none">{noDisk ?? "No changes to show without git."}</p>
+          ) : git.changed.length === 0 ? (
+            <p className="project-none">Nothing is uncommitted.</p>
+          ) : (
+            <ul className="changed-list">
+              {git.changed.slice(0, MAX_CHANGES).map((change) => (
+                <li key={change.path} className="changed-row">
+                  <code className="changed-status">{change.status.trim() || "?"}</code>
+                  <span className="changed-path" title={change.path}>
+                    {change.path}
+                  </span>
+                </li>
+              ))}
+              {git.changed.length > MAX_CHANGES && (
+                <li className="project-foot">and {git.changed.length - MAX_CHANGES} more</li>
+              )}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel title={`Notes · ${notes.length}`}>
+          {notes.length === 0 ? (
+            <p className="project-none">No notes for this project yet.</p>
+          ) : (
+            <ul className="project-notes">
+              {notes.map((page) => (
+                <li key={page.id}>
+                  <button className="note-link" onClick={() => onOpenPage(page.id)}>
+                    <span className="note-title">{page.title || "Untitled"}</span>
+                    <span className="note-when">{relativeTime(page.updatedAt)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <button className="btn btn-quiet project-note-btn" onClick={onNewNote}>
+            <Icon name="plus" />
+            New note
+          </button>
+        </Panel>
+      </div>
+    </div>
+  );
+}
