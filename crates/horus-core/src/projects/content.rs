@@ -16,6 +16,12 @@ use crate::{Error, Result};
 pub const MAX_NOTE_BYTES: usize = 256 * 1024;
 /// Longest note title, in characters.
 pub const MAX_NOTE_TITLE_CHARS: usize = 200;
+/// Most plain notes one project may hold, and in total.
+pub const MAX_NOTES_PER_PROJECT: i64 = 2_000;
+pub const MAX_NOTES_TOTAL: i64 = 20_000;
+/// Most tours one project may hold, and in total.
+pub const MAX_TOURS_PER_PROJECT: i64 = 100;
+pub const MAX_TOURS_TOTAL: i64 = 1_000;
 /// Most tags one project may carry.
 pub const MAX_TAGS_PER_PROJECT: usize = 2_000;
 /// Most hand-made links one project may carry.
@@ -280,6 +286,24 @@ impl ProjectStore {
                 MAX_NOTE_BYTES / 1024
             )));
         }
+        let mine: i64 = self.conn.query_row(
+            "SELECT count(*) FROM project_notes WHERE project_id = ?1",
+            [project_id.to_string()],
+            |r| r.get(0),
+        )?;
+        if mine >= MAX_NOTES_PER_PROJECT {
+            return Err(Error::ProjectFull(format!(
+                "this project already holds {MAX_NOTES_PER_PROJECT} notes; delete one before adding another"
+            )));
+        }
+        let total: i64 = self
+            .conn
+            .query_row("SELECT count(*) FROM project_notes", [], |r| r.get(0))?;
+        if total >= MAX_NOTES_TOTAL {
+            return Err(Error::ProjectFull(format!(
+                "Horus is holding {MAX_NOTES_TOTAL} project notes in total; delete some before adding another"
+            )));
+        }
         let title = note_title(markdown);
         let id = Uuid::now_v7();
         let now = now_ms();
@@ -506,6 +530,7 @@ impl ProjectStore {
         origin: Option<Origin<'_>>,
     ) -> Result<Tour> {
         super::folders::ensure_project(self.conn(), project_id)?;
+        self.check_tour_caps(project_id)?;
         if steps.len() > MAX_TOUR_STEPS {
             return Err(Error::ProjectFull(format!(
                 "a tour carries at most {MAX_TOUR_STEPS} steps"
@@ -517,55 +542,52 @@ impl ProjectStore {
             // only the syntax check.
             self.resolve_any_inside(project_id, &step.path)?;
         }
-        let id = Uuid::now_v7();
         let now = now_ms();
         let tx = self.conn.transaction()?;
-        tx.execute(
-            "INSERT INTO tours (id, project_id, title, origin_app, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-            params![
-                id.to_string(),
-                project_id.to_string(),
-                title,
-                origin.map(|origin| origin.name),
-                now
-            ],
-        )?;
-        for (position, step) in steps.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO tour_steps (tour_id, position, path, note, origin_app, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    id.to_string(),
-                    position as i64,
-                    step.path,
-                    step.text,
-                    origin.map(|origin| origin.name),
-                    now
-                ],
-            )?;
-        }
-        tx.commit()?;
-        self.record_write(project_id, origin, "tour", &format!("tr:{id}"), &title, now)?;
-        Ok(Tour {
-            id,
+        let tour = insert_tour(
+            &tx,
             project_id,
-            title,
-            origin_app: origin.map(|origin| origin.name.to_owned()),
-            created_at: now,
-            updated_at: now,
-            steps: steps
-                .into_iter()
-                .enumerate()
-                .map(|(position, step)| TourStep {
-                    position: position as i64,
-                    path: step.path,
-                    note: step.text,
-                    origin_app: origin.map(|origin| origin.name.to_owned()),
-                    created_at: now,
-                })
-                .collect(),
-        })
+            &title,
+            &steps,
+            origin.map(|origin| origin.name),
+            now,
+        )?;
+        tx.commit()?;
+        self.record_write(
+            project_id,
+            origin,
+            "tour",
+            &format!("tr:{}", tour.id),
+            &tour.title,
+            now,
+        )?;
+        Ok(tour)
+    }
+
+    /// A project holds at most [`MAX_TOURS_PER_PROJECT`] tours, and Horus at
+    /// most [`MAX_TOURS_TOTAL`]; beyond that the owner must remove one.
+    fn check_tour_caps(&self, project_id: Uuid) -> Result<()> {
+        let mine: i64 = self.conn.query_row(
+            "SELECT count(*) FROM tours WHERE project_id = ?1 AND deleted_at IS NULL",
+            [project_id.to_string()],
+            |r| r.get(0),
+        )?;
+        if mine >= MAX_TOURS_PER_PROJECT {
+            return Err(Error::ProjectFull(format!(
+                "this project already holds {MAX_TOURS_PER_PROJECT} tours; delete one before adding another"
+            )));
+        }
+        let total: i64 = self.conn.query_row(
+            "SELECT count(*) FROM tours WHERE deleted_at IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        if total >= MAX_TOURS_TOTAL {
+            return Err(Error::ProjectFull(format!(
+                "Horus is holding {MAX_TOURS_TOTAL} tours in total; delete some before adding another"
+            )));
+        }
+        Ok(())
     }
 
     /// Find a tour by id or by title, within one project.
@@ -767,16 +789,33 @@ impl ProjectStore {
         })
     }
 
-    /// Turn a draft into a real tour the owner can play.
+    /// Turn a draft into a real tour the owner can play. The tour is inserted
+    /// and the draft is removed in one transaction, so a failure leaves the
+    /// draft waiting instead of creating a tour twice. The draft's app stays on
+    /// the accepted tour.
     pub fn accept_pending_tour(&mut self, id: Uuid) -> Result<Tour> {
         let pending = self
             .pending_tours(None)?
             .into_iter()
             .find(|pending| pending.id == id)
             .ok_or(Error::InvalidInput("no such draft tour".into()))?;
-        let tour = self.add_tour(pending.project_id, &pending.title, pending.steps, None)?;
-        self.conn
-            .execute("DELETE FROM pending_tours WHERE id = ?1", [id.to_string()])?;
+        super::folders::ensure_project(self.conn(), pending.project_id)?;
+        self.check_tour_caps(pending.project_id)?;
+        let now = now_ms();
+        let tx = self.conn.transaction()?;
+        let tour = insert_tour(
+            &tx,
+            pending.project_id,
+            &pending.title,
+            &pending.steps,
+            Some(&pending.origin_app),
+            now,
+        )?;
+        let removed = tx.execute("DELETE FROM pending_tours WHERE id = ?1", [id.to_string()])?;
+        if removed == 0 {
+            return Err(Error::InvalidInput("no such draft tour".into()));
+        }
+        tx.commit()?;
         Ok(tour)
     }
 
@@ -894,6 +933,62 @@ impl ProjectStore {
             .conn
             .query_row("SELECT count(*) FROM pending_tours", [], |r| r.get(0))?)
     }
+}
+
+/// Insert one tour and its ordered steps inside an existing transaction.
+fn insert_tour(
+    tx: &rusqlite::Transaction<'_>,
+    project_id: Uuid,
+    title: &str,
+    steps: &[TourStop],
+    origin_app: Option<&str>,
+    now: i64,
+) -> Result<Tour> {
+    let id = Uuid::now_v7();
+    tx.execute(
+        "INSERT INTO tours (id, project_id, title, origin_app, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        params![
+            id.to_string(),
+            project_id.to_string(),
+            title,
+            origin_app,
+            now
+        ],
+    )?;
+    for (position, step) in steps.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO tour_steps (tour_id, position, path, note, origin_app, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                id.to_string(),
+                position as i64,
+                step.path,
+                step.text,
+                origin_app,
+                now
+            ],
+        )?;
+    }
+    Ok(Tour {
+        id,
+        project_id,
+        title: title.to_owned(),
+        origin_app: origin_app.map(str::to_owned),
+        created_at: now,
+        updated_at: now,
+        steps: steps
+            .iter()
+            .enumerate()
+            .map(|(position, step)| TourStep {
+                position: position as i64,
+                path: step.path.clone(),
+                note: step.text.clone(),
+                origin_app: origin_app.map(str::to_owned),
+                created_at: now,
+            })
+            .collect(),
+    })
 }
 
 /// The stored activity of the last 24 hours, as node ids, for graph marks.
@@ -1099,5 +1194,163 @@ mod tests {
         let summaries = store.app_summaries(project).unwrap();
         assert_eq!(summaries[0].notes, 1);
         assert_eq!(summaries[0].tags, 1);
+    }
+
+    /// Fill `table`-style rows with a recursive CTE, so a cap test does not
+    /// spend its time in a Rust loop.
+    fn bulk_notes(store: &ProjectStore, project: Uuid, count: i64) {
+        store
+            .conn()
+            .execute(
+                "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < ?2)
+                 INSERT INTO project_notes
+                 (id, project_id, title, markdown, created_at, updated_at)
+                 SELECT printf('n-%s-%d', ?1, x), ?1, 'n', 'm', 1, 1 FROM n",
+                rusqlite::params![project.to_string(), count],
+            )
+            .unwrap();
+    }
+
+    fn bulk_tours(store: &ProjectStore, project: Uuid, count: i64) {
+        store
+            .conn()
+            .execute(
+                "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < ?2)
+                 INSERT INTO tours (id, project_id, title, created_at, updated_at)
+                 SELECT printf('t-%s-%d', ?1, x), ?1, 'T', 1, 1 FROM n",
+                rusqlite::params![project.to_string(), count],
+            )
+            .unwrap();
+    }
+
+    /// Another project row, for the total caps.
+    fn empty_project(store: &ProjectStore, index: usize) -> Uuid {
+        let id = Uuid::now_v7();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?1, ?2, 1, 1)",
+                rusqlite::params![id.to_string(), format!("P{index}")],
+            )
+            .unwrap();
+        id
+    }
+
+    #[test]
+    fn notes_are_capped_per_project_and_in_total() {
+        let (_data, _code, mut store, project) = setup();
+        bulk_notes(&store, project, MAX_NOTES_PER_PROJECT);
+        let error = store.add_note(project, "One too many", None).unwrap_err();
+        assert!(matches!(error, Error::ProjectFull(_)));
+        assert!(error.to_string().contains("notes"), "{error}");
+
+        // Move the full project out of the way: ten more projects fill the
+        // total, and a fresh project still refuses the next note.
+        let mut filled = vec![project];
+        for index in 0..9 {
+            let extra = empty_project(&store, index);
+            bulk_notes(&store, extra, MAX_NOTES_PER_PROJECT);
+            filled.push(extra);
+        }
+        let fresh = empty_project(&store, 99);
+        let error = store.add_note(fresh, "Any note", None).unwrap_err();
+        assert!(matches!(error, Error::ProjectFull(_)));
+        assert!(error.to_string().contains("total"), "{error}");
+    }
+
+    #[test]
+    fn tours_are_capped_per_project_and_in_total() {
+        let (_data, _code, mut store, project) = setup();
+        bulk_tours(&store, project, MAX_TOURS_PER_PROJECT);
+        let steps = vec![TourStop {
+            path: "src/main.rs".into(),
+            text: "Here.".into(),
+        }];
+        let error = store
+            .add_tour(project, "One too many", steps.clone(), None)
+            .unwrap_err();
+        assert!(matches!(error, Error::ProjectFull(_)));
+        assert!(error.to_string().contains("100 tours"), "{error}");
+
+        // Ten filled projects reach the total cap; a fresh project is refused.
+        for index in 0..10 {
+            let extra = empty_project(&store, index);
+            bulk_tours(&store, extra, MAX_TOURS_PER_PROJECT);
+        }
+        let fresh = empty_project(&store, 99);
+        let error = store.add_tour(fresh, "Any tour", steps, None).unwrap_err();
+        assert!(matches!(error, Error::ProjectFull(_)));
+        assert!(error.to_string().contains("total"), "{error}");
+    }
+
+    #[test]
+    fn a_tour_holds_at_most_two_hundred_steps() {
+        let (_data, _code, mut store, project) = setup();
+        let tour = store
+            .add_tour(
+                project,
+                "Long walk",
+                vec![TourStop {
+                    path: "src/main.rs".into(),
+                    text: "First.".into(),
+                }],
+                None,
+            )
+            .unwrap();
+        store
+            .conn()
+            .execute(
+                "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 199)
+                 INSERT INTO tour_steps (tour_id, position, path, note, created_at)
+                 SELECT ?1, x + 1, 'src/main.rs', 'step', 1 FROM n",
+                [tour.id.to_string()],
+            )
+            .unwrap();
+        let error = store
+            .add_tour_step(project, "Long walk", "src/main.rs", "One more.", None)
+            .unwrap_err();
+        assert!(matches!(error, Error::ProjectFull(_)));
+    }
+
+    #[test]
+    fn accepting_a_draft_is_one_transaction_and_keeps_the_app() {
+        let (_data, _code, mut store, project) = setup();
+        let draft = store
+            .draft_tour(
+                project,
+                "Drafted walk",
+                vec![TourStop {
+                    path: "src/main.rs".into(),
+                    text: "Start here.".into(),
+                }],
+                origin(),
+            )
+            .unwrap();
+
+        // Make the second half of the insert fail: the draft must survive and
+        // no tour may exist, because both steps share one transaction.
+        store
+            .conn()
+            .execute_batch(
+                "CREATE TRIGGER refuse_steps BEFORE INSERT ON tour_steps
+                 BEGIN SELECT RAISE(ABORT, 'the steps could not be written'); END;",
+            )
+            .unwrap();
+        assert!(store.accept_pending_tour(draft.id).is_err());
+        assert_eq!(store.pending_tour_count().unwrap(), 1);
+        assert!(store.tours(project).unwrap().is_empty());
+
+        // With the failure gone it accepts once, keeps the drafting app, and
+        // removes the draft.
+        store
+            .conn()
+            .execute_batch("DROP TRIGGER refuse_steps;")
+            .unwrap();
+        let tour = store.accept_pending_tour(draft.id).unwrap();
+        assert_eq!(tour.origin_app.as_deref(), Some("Claude Code"));
+        assert_eq!(tour.steps[0].origin_app.as_deref(), Some("Claude Code"));
+        assert_eq!(tour.stops(), draft.steps);
+        assert_eq!(store.pending_tour_count().unwrap(), 0);
+        assert_eq!(store.tours(project).unwrap().len(), 1);
     }
 }

@@ -622,7 +622,9 @@ and `depth` never exceeds 4. Tags and links beyond the depth are kept as nodes.
 
 Write a plain Markdown note into a project. The note records the app and the
 time, appears in the graph at once, and is logged. `markdown` is at most 256 KB;
-the title is the first useful line, at most 200 characters. Optionally name a
+the title is the first useful line, at most 200 characters. A project holds at
+most **2000** plain notes and Horus at most **20000** in total; past either, the
+call answers `rate_limited` with a message saying to delete one. Optionally name a
 `path` inside the project the note is about; a link from the note to it is
 added.
 
@@ -676,7 +678,8 @@ checked against the project root. A project holds at most 2000 links.
 Append one step to a tour, creating the tour when it does not exist. `tour` is
 a title or an id. A step is a path inside the project and the sentence shown
 while the Map is centred on it. At most 200 steps per tour and 2000 characters
-per sentence.
+per sentence. Creating a tour counts against the project's **100** tours and
+Horus's **1000** in total; a full project answers `rate_limited`.
 
 ```json
 {"project": "0192…", "tour": "The walk", "path": "src/main.rs", "note": "Start at the entry point."}
