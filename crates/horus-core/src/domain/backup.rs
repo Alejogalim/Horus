@@ -732,6 +732,8 @@ pub fn copy_backup_from_second(second: &Path, vault_dir: &Path, name: &str) -> R
             fs::remove_dir_all(&target)?;
         }
         fs::rename(&temp, &target)?;
+        // The record described the copy that was just replaced, not this one.
+        let _ = fs::remove_file(manifest_path(&root, name));
         Ok(())
     })();
     if let Err(error) = result {
