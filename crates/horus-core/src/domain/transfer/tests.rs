@@ -44,6 +44,26 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
 }
 
+/// The one folder an export created inside the folder the person picked.
+fn exported_folder(root: &Path) -> std::path::PathBuf {
+    let mut folders: Vec<_> = std::fs::read_dir(root)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false))
+        .map(|entry| entry.path())
+        .collect();
+    folders.sort();
+    assert_eq!(folders.len(), 1, "export folders: {folders:?}");
+    folders.pop().unwrap()
+}
+
+/// The one-pixel PNG used by the picture tests.
+fn pixel_png() -> Vec<u8> {
+    base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+        .unwrap()
+}
+
 #[test]
 fn export_mirrors_the_page_tree_with_relative_links() {
     let dir = tempfile::tempdir().unwrap();
@@ -75,8 +95,10 @@ fn export_mirrors_the_page_tree_with_relative_links() {
     assert_eq!(summary.pages, 3);
     assert_eq!(summary.skipped, 0);
 
+    // A single-tree export goes into a folder named after the page.
+    let export = out.path().join("School");
     // A page with subpages is a folder holding index.md.
-    let school_md = read(&out.path().join("School/index.md"));
+    let school_md = read(&export.join("School/index.md"));
     assert!(school_md.starts_with("# School\n"));
     // Its links are paths from its own folder.
     assert!(
@@ -86,11 +108,11 @@ fn export_mirrors_the_page_tree_with_relative_links() {
     // A link to a page outside the exported tree stays a wiki link: there is
     // no file for it to point at.
     assert!(school_md.contains("[[Other]]"), "{school_md}");
-    assert!(!out.path().join("Other.md").exists());
+    assert!(!export.join("Other.md").exists());
 
     // The deepest page is a plain file.
-    assert!(out.path().join("School/Chemistry IA/Lab 1.md").is_file());
-    assert!(read(&out.path().join("School/Chemistry IA/Lab 1.md")).contains("The lab notes."));
+    assert!(export.join("School/Chemistry IA/Lab 1.md").is_file());
+    assert!(read(&export.join("School/Chemistry IA/Lab 1.md")).contains("The lab notes."));
 }
 
 #[test]
@@ -105,9 +127,10 @@ fn export_everything_writes_one_file_per_page() {
     let out = tempfile::tempdir().unwrap();
     let summary = ws.export_markdown(out.path(), None).unwrap();
     assert_eq!(summary.pages, 2, "the page in the trash is left out");
-    assert!(out.path().join("Alpha/index.md").is_file());
-    assert!(out.path().join("Alpha/Beta.md").is_file());
-    assert!(!out.path().join("Trashed/index.md").exists());
+    let export = exported_folder(out.path());
+    assert!(export.join("Alpha/index.md").is_file());
+    assert!(export.join("Alpha/Beta.md").is_file());
+    assert!(!export.join("Trashed/index.md").exists());
 }
 
 #[test]
@@ -124,12 +147,13 @@ fn export_pictures_go_to_assets_and_are_referenced_relatively() {
     let summary = ws.export_markdown(out.path(), None).unwrap();
     assert_eq!(summary.pictures, 1, "the same picture is written once");
 
-    let md = read(&out.path().join("Pictures.md"));
+    let export = exported_folder(out.path());
+    let md = read(&export.join("Pictures.md"));
     assert!(
         md.contains("![shot.png](assets/shot-") && md.contains(".png)"),
         "{md}"
     );
-    let assets = out.path().join("assets");
+    let assets = export.join("assets");
     let files: Vec<_> = std::fs::read_dir(&assets)
         .unwrap()
         .filter_map(|entry| entry.ok())
@@ -286,7 +310,9 @@ fn an_exported_folder_imports_into_a_new_vault() {
     // A second, empty vault takes the folder back in.
     let second = tempfile::tempdir().unwrap();
     let mut target = workspace(second.path());
-    let imported = target.import_markdown(out.path()).unwrap();
+    let imported = target
+        .import_markdown(&exported_folder(out.path()))
+        .unwrap();
     // Root + Plan folder + Chemistry folder + Lab file.
     assert_eq!(imported.pages, 4);
     assert_eq!(
@@ -316,5 +342,161 @@ fn an_exported_folder_imports_into_a_new_vault() {
     assert_eq!(
         title_of(lab.parent_id.unwrap()).as_deref(),
         Some("Chemistry")
+    );
+}
+
+/// A picture whose name has a space is written percent-encoded, so the
+/// Markdown is valid and the picture comes back on import.
+#[test]
+fn a_picture_path_with_a_space_is_encoded_and_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = workspace(dir.path());
+    let page = ws.create_page("Photos", None, None).unwrap();
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    fill_with_pictures(&mut ws, page.id, "![My photo.png](local.png)\n", png);
+
+    let out = tempfile::tempdir().unwrap();
+    ws.export_markdown(out.path(), None).unwrap();
+    let export = exported_folder(out.path());
+    let md = read(&export.join("Photos.md"));
+    assert!(md.contains("My%20photo"), "{md}");
+
+    // A fresh vault reads it back as the editor's image node.
+    let second = tempfile::tempdir().unwrap();
+    let mut target = workspace(second.path());
+    let summary = target.import_markdown(&export).unwrap();
+    assert_eq!(summary.pictures, 1);
+
+    let pages = target.list_pages().unwrap();
+    let photos = pages.iter().find(|page| page.title == "Photos").unwrap();
+    let loaded = target.load_page(photos.id).unwrap();
+    let body = markdown::page_to_markdown(&loaded.state, &MarkdownOptions::default()).unwrap();
+    assert!(body.contains("![My photo.png]()"), "{body}");
+}
+
+/// Two pages with the same title are two folders, not one merged tree.
+#[test]
+fn two_pages_with_the_same_title_get_their_own_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = workspace(dir.path());
+    let first = ws.create_page("Foo", None, None).unwrap();
+    let first_child = ws.create_page("First child", None, Some(first.id)).unwrap();
+    let second = ws.create_page("Foo", None, None).unwrap();
+    let second_child = ws
+        .create_page("Second child", None, Some(second.id))
+        .unwrap();
+    fill(&mut ws, first_child.id, "First body.", &|_| None);
+    fill(&mut ws, second_child.id, "Second body.", &|_| None);
+
+    let out = tempfile::tempdir().unwrap();
+    let summary = ws.export_markdown(out.path(), None).unwrap();
+    assert_eq!(summary.pages, 4);
+
+    let export = exported_folder(out.path());
+    let one = export.join("Foo");
+    let two = export.join("Foo 2");
+    assert!(one.join("index.md").is_file());
+    assert!(two.join("index.md").is_file());
+
+    // Each folder holds exactly one child, whichever page got which name.
+    let mut children: Vec<String> = Vec::new();
+    for folder in [&one, &two] {
+        for entry in std::fs::read_dir(folder)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+        {
+            children.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    assert!(
+        children.iter().any(|name| name == "First child.md"),
+        "{children:?}"
+    );
+    assert!(
+        children.iter().any(|name| name == "Second child.md"),
+        "{children:?}"
+    );
+}
+
+/// Obsidian writes embeds as `![[picture.png]]`; they become pictures, found
+/// beside the note, at the root or in an attachment folder.
+#[test]
+fn obsidian_embeds_become_pictures() {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(source.path().join("attachments")).unwrap();
+    std::fs::write(source.path().join("attachments/pic.png"), pixel_png()).unwrap();
+    std::fs::write(
+        source.path().join("Note.md"),
+        "Inline ![[pic.png]] and sized ![[attachments/pic.png|300]].\n\nMissing ![[gone.png]].\n",
+    )
+    .unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = workspace(dir.path());
+    let summary = ws.import_markdown(source.path()).unwrap();
+    assert_eq!(summary.pictures, 2, "both embeds found the attachment");
+
+    let pages = ws.list_pages().unwrap();
+    let note = pages.iter().find(|page| page.title == "Note").unwrap();
+    let loaded = ws.load_page(note.id).unwrap();
+    let body = markdown::page_to_markdown(&loaded.state, &MarkdownOptions::default()).unwrap();
+    assert!(!body.contains("![["), "{body}");
+    assert_eq!(body.matches("![pic.png]()").count(), 2, "{body}");
+    assert!(body.contains("![gone.png]()"), "{body}");
+}
+
+/// A symlinked picture is never read, so an import cannot pull in a file from
+/// outside the chosen folder.
+#[cfg(unix)]
+#[test]
+fn a_symlinked_picture_is_not_imported() {
+    use std::os::unix::fs::symlink;
+
+    let source = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("real.png"), pixel_png()).unwrap();
+    symlink(
+        outside.path().join("real.png"),
+        source.path().join("linked.png"),
+    )
+    .unwrap();
+    std::fs::write(
+        source.path().join("Note.md"),
+        "![[linked.png]]\n\n![Linked](linked.png)\n",
+    )
+    .unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = workspace(dir.path());
+    let summary = ws.import_markdown(source.path()).unwrap();
+    assert_eq!(summary.pictures, 0);
+}
+
+/// Exporting twice into the same folder leaves the first export untouched.
+#[test]
+fn exporting_twice_leaves_the_first_export_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = workspace(dir.path());
+    let page = ws.create_page("Alpha", None, None).unwrap();
+    fill(&mut ws, page.id, "The first body.", &|_| None);
+
+    let out = tempfile::tempdir().unwrap();
+    ws.export_markdown(out.path(), None).unwrap();
+    let first = exported_folder(out.path());
+    let first_file = first.join("Alpha.md");
+    let first_bytes = std::fs::read(&first_file).unwrap();
+
+    ws.export_markdown(out.path(), None).unwrap();
+    let folders: Vec<_> = std::fs::read_dir(out.path())
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false))
+        .map(|entry| entry.path())
+        .collect();
+    assert_eq!(folders.len(), 2, "a second folder, not an overwrite");
+    assert_eq!(
+        std::fs::read(&first_file).unwrap(),
+        first_bytes,
+        "the first export is untouched"
     );
 }

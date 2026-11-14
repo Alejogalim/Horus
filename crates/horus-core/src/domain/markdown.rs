@@ -480,10 +480,66 @@ fn image(node: &Node, options: &MarkdownOptions) -> String {
     let name = node.attr("name").and_then(Value::as_str).unwrap_or("image");
     let src = node.attr("src").and_then(Value::as_str).unwrap_or("");
     let path = options.image_src.and_then(|resolve| resolve(src, name));
+    // A destination with a space is not a valid link at all, so the path is
+    // percent-encoded; the importer decodes it again. Brackets in the alt text
+    // would end it early, so they are escaped.
+    let alt = escape_alt(name);
     match path {
-        Some(path) => format!("![{name}]({path})"),
-        None => format!("![{name}]()"),
+        Some(path) => format!("![{alt}]({})", encode_path(&path)),
+        None => format!("![{alt}]()"),
     }
+}
+
+/// Escape what would end an image's alt text early.
+fn escape_alt(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if matches!(ch, '\\' | '[' | ']') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Percent-encode the bytes of a link or picture destination that would
+/// otherwise end it or break it: spaces, `#`, `?`, `%` and the brackets.
+pub(crate) fn encode_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for byte in path.bytes() {
+        match byte {
+            b' ' => out.push_str("%20"),
+            b'#' => out.push_str("%23"),
+            b'?' => out.push_str("%3F"),
+            b'%' => out.push_str("%25"),
+            b'[' => out.push_str("%5B"),
+            b']' => out.push_str("%5D"),
+            b'(' => out.push_str("%28"),
+            b')' => out.push_str("%29"),
+            _ => out.push(byte as char),
+        }
+    }
+    out
+}
+
+/// Undo the percent-encoding an export puts in a destination.
+pub(crate) fn decode_path(dest: &str) -> String {
+    let bytes = dest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok();
+            if let Some(value) = hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+                out.push(value);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| dest.to_owned())
 }
 
 /// Prefixes every line; blank lines get `blank` (nothing, or a bare ">").
@@ -763,19 +819,25 @@ impl Mark {
 /// back where the placeholder lands.
 const LINK_TAG: &str = "horus-page-link";
 
+/// An Obsidian-style `![[picture.png]]` embed, swapped for a placeholder the
+/// same way and turned back into an image node.
+const IMAGE_TAG: &str = "horus-image-embed";
+
 fn parse(markdown: &str, resolvers: Resolvers<'_>) -> Vec<Block> {
-    // `[[Page]]` is not CommonMark, so it is carved out first: each link
-    // becomes an inline HTML placeholder that the builder turns back into a
-    // page link. The placeholder holds the index into this list.
+    // `[[Page]]` and `![[picture]]` are not CommonMark, so they are carved out
+    // first: each becomes an inline HTML placeholder that the builder turns
+    // back into a page link or a picture. The placeholder holds the index into
+    // these lists.
     let mut links: Vec<(String, Option<Uuid>)> = Vec::new();
-    let replaced = replace_page_links(markdown, resolvers.link, &mut links);
+    let mut embeds: Vec<String> = Vec::new();
+    let replaced = replace_links(markdown, resolvers.link, &mut links, &mut embeds);
 
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_STRIKETHROUGH);
 
-    let mut builder = Builder::new(links, resolvers);
+    let mut builder = Builder::new(links, embeds, resolvers);
     for event in Parser::new_ext(&replaced, options) {
         builder.event(event);
     }
@@ -783,11 +845,13 @@ fn parse(markdown: &str, resolvers: Resolvers<'_>) -> Vec<Block> {
 }
 
 /// Swap `[[target]]` and `[[target|alias]]` for a placeholder tag, recording
-/// what each one resolves to.
-fn replace_page_links(
+/// what each one resolves to; `![[target]]` and `![[target|300]]` become
+/// embedded-picture placeholders.
+fn replace_links(
     markdown: &str,
     resolve_link: Option<LinkResolver<'_>>,
     links: &mut Vec<(String, Option<Uuid>)>,
+    embeds: &mut Vec<String>,
 ) -> String {
     let mut out = String::with_capacity(markdown.len());
     let mut rest = markdown;
@@ -812,14 +876,26 @@ fn replace_page_links(
             rest = after;
             continue;
         }
-        let label = if alias.is_empty() { target } else { alias };
-        let index = links.len();
-        links.push((
-            label.to_owned(),
-            resolve_link.and_then(|resolve| resolve(target)),
-        ));
-        out.push_str(&rest[..start]);
-        out.push_str(&format!("<{LINK_TAG}-{index}>"));
+        // A `!` right before the brackets embeds the target, as Obsidian
+        // writes a picture; an escaped `\!` stays literal text.
+        let embedded = start > 0
+            && rest.as_bytes()[start - 1] == b'!'
+            && (start < 2 || rest.as_bytes()[start - 2] != b'\\');
+        if embedded {
+            out.push_str(&rest[..start - 1]);
+            let index = embeds.len();
+            embeds.push(target.to_owned());
+            out.push_str(&format!("<{IMAGE_TAG}-{index}>"));
+        } else {
+            let label = if alias.is_empty() { target } else { alias };
+            let index = links.len();
+            links.push((
+                label.to_owned(),
+                resolve_link.and_then(|resolve| resolve(target)),
+            ));
+            out.push_str(&rest[..start]);
+            out.push_str(&format!("<{LINK_TAG}-{index}>"));
+        }
         rest = &after[end + 2..];
     }
     out.push_str(rest);
@@ -868,12 +944,18 @@ struct Builder<'a> {
     /// used by its end.
     pending_page_link: Option<Uuid>,
     links: Vec<(String, Option<Uuid>)>,
+    /// The picture each `![[embed]]` placeholder stands for.
+    embeds: Vec<String>,
     /// Reads a picture this page refers to into the page.
     resolvers: Resolvers<'a>,
 }
 
 impl<'a> Builder<'a> {
-    fn new(links: Vec<(String, Option<Uuid>)>, resolvers: Resolvers<'a>) -> Self {
+    fn new(
+        links: Vec<(String, Option<Uuid>)>,
+        embeds: Vec<String>,
+        resolvers: Resolvers<'a>,
+    ) -> Self {
         Builder {
             stack: vec![Frame::Blocks(Vec::new())],
             inlines: Vec::new(),
@@ -885,6 +967,7 @@ impl<'a> Builder<'a> {
             in_highlight: false,
             pending_page_link: None,
             links,
+            embeds,
             resolvers,
         }
     }
@@ -1243,6 +1326,20 @@ impl<'a> Builder<'a> {
                         .cloned()
                         .unwrap_or_else(|| (String::new(), None));
                     self.inlines.push(Inline::PageLink { page_id, label });
+                } else if let Some(index) = inner
+                    .strip_prefix(IMAGE_TAG)
+                    .and_then(|rest| rest.strip_prefix('-'))
+                    .and_then(|digits| digits.parse::<usize>().ok())
+                {
+                    let target = self.embeds.get(index).cloned().unwrap_or_default();
+                    let name = file_name(&target).unwrap_or_else(|| "image".to_owned());
+                    // A local picture is read into the page; one that cannot be
+                    // found keeps its name with an empty address.
+                    let src = match self.resolvers.image {
+                        Some(resolve) => resolve(&target, &name).unwrap_or_default(),
+                        None => String::new(),
+                    };
+                    self.inlines.push(Inline::Picture { src, name });
                 }
             }
         }

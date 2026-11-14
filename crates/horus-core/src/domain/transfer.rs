@@ -118,6 +118,25 @@ impl Workspace {
         // A name is used once per folder; later pages get a number.
         dedupe_paths(&mut layout);
 
+        // Never write loose files into the folder the person picked: make a
+        // fresh folder inside it, so a second export cannot touch the first.
+        let folder_name = match only {
+            Some(page_id) => {
+                let title = pages
+                    .iter()
+                    .find(|page| page.id == page_id)
+                    .map(|page| page.title.as_str())
+                    .unwrap_or("");
+                safe_name(if title.trim().is_empty() {
+                    "Untitled"
+                } else {
+                    title
+                })
+            }
+            None => format!("Horus export {}", civil_date(now_seconds())),
+        };
+        let export_root = new_export_folder(root, &folder_name)?;
+
         let titles: HashMap<Uuid, String> = pages
             .iter()
             .map(|page| {
@@ -134,7 +153,7 @@ impl Workspace {
         let by_id: BTreeMap<Uuid, &ExportPage> =
             layout.iter().map(|entry| (entry.id, entry)).collect();
 
-        let writer = PictureWriter::new(root);
+        let writer = PictureWriter::new(&export_root);
         let mut summary = ExportSummary {
             pages: 0,
             pictures: 0,
@@ -150,14 +169,13 @@ impl Workspace {
                 }
             };
             let dir = entry.dir.clone();
-            let page_path = entry.path();
             // A page link becomes a path from this page's folder to the
             // target's file.
             let link = |target: Uuid| -> Option<String> {
                 let other = by_id.get(&target)?;
                 // A Markdown destination cannot hold a space, so the path is
                 // percent-encoded; readers (and Obsidian) decode it again.
-                Some(encode_path(&relative_path(&dir, &other.path())))
+                Some(markdown::encode_path(&relative_path(&dir, &other.path())))
             };
             let image = |src: &str, name: &str| writer.reference(&dir, src, name);
             let options = MarkdownOptions {
@@ -172,13 +190,12 @@ impl Workspace {
                     continue;
                 }
             };
-            let path = root.join(&entry.dir).join(&entry.file);
+            let path = export_root.join(&entry.dir).join(&entry.file);
             if write_file(&path, markdown.as_bytes()).is_err() {
                 summary.skipped += 1;
                 continue;
             }
             summary.pages += 1;
-            let _ = page_path;
         }
 
         summary.pictures = writer.pictures.get();
@@ -275,6 +292,8 @@ impl Workspace {
         }
 
         let folder_owned = folder.to_path_buf();
+        // Where attachment-style tools keep their pictures, looked up once.
+        let attachments = attachment_dirs(&folder_owned);
         for (path, id, _) in &files {
             let Some(source) = read_text(&folder_owned.join(path)) else {
                 summary.skipped += 1;
@@ -285,6 +304,7 @@ impl Workspace {
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or_default();
+            let base_dir = folder_owned.join(&base);
             let resolved = Cell::new(0usize);
             let unresolved = Cell::new(0usize);
             let resolve = |label: &str| -> Option<Uuid> {
@@ -302,7 +322,7 @@ impl Workspace {
             // A relative link to another `.md` file (as an export writes) is
             // resolved by the file it names, including `index.md`.
             let resolve_path = |dest: &str| -> Option<Uuid> {
-                let target = decode_path(dest);
+                let target = markdown::decode_path(dest);
                 let joined = if base.as_os_str().is_empty() {
                     target
                 } else {
@@ -321,8 +341,12 @@ impl Workspace {
                 }
             };
             let pictures = Cell::new(0usize);
-            let read_image = |src: &str, name: &str| -> Option<String> {
-                let data = read_local_image(&folder_owned.join(&base), src, name)?;
+            let read_image = |src: &str, _name: &str| -> Option<String> {
+                // A plain picture is a relative path; `![[embed]]` is a file
+                // name looked up beside the note, at the root and in the
+                // attachment folders.
+                let data = read_local_image(&folder_owned, &base_dir, src)
+                    .or_else(|| read_embedded_image(&folder_owned, &base_dir, src, &attachments))?;
                 pictures.set(pictures.get() + 1);
                 Some(data)
             };
@@ -352,11 +376,45 @@ pub fn checked_root(root: &Path) -> Result<PathBuf> {
 }
 
 fn import_root_title() -> String {
-    let now = std::time::SystemTime::now()
+    format!("Imported {}", civil_date(now_seconds()))
+}
+
+/// Seconds since the Unix epoch; the clock errors become 1970 rather than a
+/// failed transfer.
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    format!("Imported {}", civil_date(now as i64))
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// A fresh folder under `root` for one export, so an earlier export is never
+/// touched: `Horus export 2026-01-01`, then `... 2`.
+fn new_export_folder(root: &Path, name: &str) -> Result<PathBuf> {
+    // The person picked this folder; if it is a link, writing through it would
+    // put the files somewhere else entirely.
+    if std::fs::symlink_metadata(root)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(Error::InvalidInput(
+            "refusing to export into a symlinked folder".into(),
+        ));
+    }
+    std::fs::create_dir_all(root)?;
+    let existing: std::collections::HashSet<String> = std::fs::read_dir(root)?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().to_lowercase())
+        .collect();
+    let mut candidate = name.to_owned();
+    let mut n = 2;
+    while existing.contains(&candidate.to_lowercase()) {
+        candidate = format!("{name} {n}");
+        n += 1;
+    }
+    let path = root.join(&candidate);
+    std::fs::create_dir(&path)?;
+    Ok(path)
 }
 
 /// `YYYY-MM-DD` from a Unix time, so the page name needs no locale.
@@ -418,6 +476,9 @@ fn layout_export(pages: &[PageSummary], selected: &[&PageSummary]) -> Vec<Export
     }
 
     let mut out = Vec::new();
+    // Folder names are unique per parent folder, case-insensitively, so two
+    // pages with the same title get two folders instead of merging.
+    let mut used_folders: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
     // Depth-first, so a parent's folder is known before its children's.
     let mut stack: Vec<(Option<Uuid>, String)> = vec![(None, String::new())];
     while let Some((parent, dir)) = stack.pop() {
@@ -433,10 +494,11 @@ fn layout_export(pages: &[PageSummary], selected: &[&PageSummary]) -> Vec<Export
                 &page.title
             });
             if has_children.contains(&page.id) {
+                let folder = unique_folder_name(&mut used_folders, &dir, &name);
                 let sub = if dir.is_empty() {
-                    name.clone()
+                    folder
                 } else {
-                    format!("{dir}/{name}")
+                    format!("{dir}/{folder}")
                 };
                 out.push(ExportPage {
                     id: page.id,
@@ -459,6 +521,23 @@ fn layout_export(pages: &[PageSummary], selected: &[&PageSummary]) -> Vec<Export
         }
     }
     out
+}
+
+/// A folder name no sibling in `parent` uses yet, case-insensitively: `Foo`,
+/// then `Foo 2`.
+fn unique_folder_name(
+    used: &mut HashMap<String, std::collections::HashSet<String>>,
+    parent: &str,
+    name: &str,
+) -> String {
+    let taken = used.entry(parent.to_owned()).or_default();
+    let mut candidate = name.to_owned();
+    let mut n = 2;
+    while !taken.insert(candidate.to_lowercase()) {
+        candidate = format!("{name} {n}");
+        n += 1;
+    }
+    candidate
 }
 
 /// Make each file name unique within its folder, keeping the order stable.
@@ -517,26 +596,6 @@ fn relative_path(from: &str, to: &str) -> String {
     parts.join("/")
 }
 
-/// Undo the percent-encoding an export puts in a link destination.
-fn decode_path(dest: &str) -> String {
-    let bytes = dest.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok();
-            if let Some(value) = hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
-                out.push(value);
-                index += 3;
-                continue;
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| dest.to_owned())
-}
-
 /// A relative path in one comparable form: `/` separated, no `.` parts, and
 /// nothing that climbs out of the folder.
 fn normalise_rel(path: &str) -> Option<String> {
@@ -551,26 +610,6 @@ fn normalise_rel(path: &str) -> Option<String> {
         }
     }
     (!parts.is_empty()).then(|| parts.join("/"))
-}
-
-/// Percent-encode the bytes of a link destination that would otherwise end it
-/// or break it: spaces, `#`, `?`, `%` and the brackets.
-fn encode_path(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    for byte in path.bytes() {
-        match byte {
-            b' ' => out.push_str("%20"),
-            b'#' => out.push_str("%23"),
-            b'?' => out.push_str("%3F"),
-            b'%' => out.push_str("%25"),
-            b'[' => out.push_str("%5B"),
-            b']' => out.push_str("%5D"),
-            b'(' => out.push_str("%28"),
-            b')' => out.push_str("%29"),
-            _ => out.push(byte as char),
-        }
-    }
-    out
 }
 
 /// Writes pictures into `assets/` once each, and hands back the relative path
@@ -787,26 +826,155 @@ fn read_text(path: &Path) -> Option<String> {
 }
 
 /// Read a picture named by a relative path into a `data:` URL, if it is one of
-/// the pictures Horus shows and small enough to carry.
-fn read_local_image(base: &Path, src: &str, _name: &str) -> Option<String> {
+/// the pictures Horus shows and small enough to carry. The path is decoded
+/// first (an export percent-encodes spaces) and may climb, as long as it stays
+/// inside the import root.
+fn read_local_image(root: &Path, base: &Path, src: &str) -> Option<String> {
     // Only a relative path inside the folder: never a URL or a remote file.
     if src.is_empty() || src.contains("://") || src.starts_with("data:") {
         return None;
     }
-    if Path::new(src).components().any(|component| {
-        matches!(component, Component::ParentDir | Component::RootDir) || {
-            // Any prefix that is not a plain name.
-            !matches!(component, Component::Normal(_) | Component::CurDir)
+    let decoded = markdown::decode_path(src);
+    let path = resolve_within(root, &base.join(decoded))?;
+    read_image_file(&path)
+}
+
+/// An Obsidian embed looked up the way Obsidian does: beside the note, then at
+/// the import root, then in attachment-style folders, all by file name.
+fn read_embedded_image(
+    root: &Path,
+    base: &Path,
+    target: &str,
+    attachments: &[PathBuf],
+) -> Option<String> {
+    // No climbing out of the vault: an embed is a file name, not a path.
+    let target = embed_target(target)?;
+    let name = target.rsplit('/').next()?.to_owned();
+    let mut candidates = vec![base.join(&target), root.join(&target)];
+    for dir in attachments {
+        candidates.push(dir.join(&name));
+    }
+    for candidate in candidates {
+        if let Some(path) = resolve_within(root, &candidate) {
+            if let Some(data) = read_image_file(&path) {
+                return Some(data);
+            }
         }
-    }) {
+    }
+    None
+}
+
+/// An embed target with no climbing or empty parts: `pic.png`, or
+/// `attachments/pic.png`.
+fn embed_target(target: &str) -> Option<String> {
+    let target = target.trim();
+    if target.is_empty() || target.contains('\\') {
         return None;
     }
-    let path = base.join(src);
-    let size = std::fs::metadata(&path).ok()?.len();
-    if size == 0 || size > MAX_IMPORT_IMAGE_BYTES {
+    let parts: Vec<&str> = target.split('/').collect();
+    if parts
+        .iter()
+        .any(|part| part.is_empty() || *part == "." || *part == "..")
+    {
         return None;
     }
-    let bytes = std::fs::read(&path).ok()?;
+    Some(parts.join("/"))
+}
+
+/// Folders attachment-style tools keep their pictures in.
+const ATTACHMENT_DIRS: [&str; 5] = ["attachments", "attachment", "assets", "images", "media"];
+
+/// Every attachment-style folder under the root, so an embed finds its file
+/// wherever the notes app put it. Links are never followed.
+fn attachment_dirs(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(|entry| entry.ok()) {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() || !kind.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if name.starts_with('.') {
+                continue;
+            }
+            if ATTACHMENT_DIRS.contains(&name.as_str()) {
+                found.push(entry.path());
+            } else {
+                stack.push(entry.path());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A path lexically inside `root`, with `.`/`..` resolved and no escape.
+fn resolve_within(root: &Path, candidate: &Path) -> Option<PathBuf> {
+    let path = lexical_normalise(candidate)?;
+    let inside = path.strip_prefix(root).ok()?;
+    // Do not pass through a symlinked directory on the way to the file; the
+    // file itself is checked when it is read.
+    let mut current = root.to_path_buf();
+    let mut components = inside.components().peekable();
+    while let Some(component) = components.next() {
+        if components.peek().is_none() {
+            break;
+        }
+        current.push(component.as_os_str());
+        let link = std::fs::symlink_metadata(&current)
+            .map(|meta| meta.file_type().is_symlink())
+            .unwrap_or(false);
+        if link {
+            return None;
+        }
+    }
+    Some(path)
+}
+
+/// Remove `.` and `..` without touching the disk; nothing may climb above the
+/// filesystem root.
+fn lexical_normalise(path: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    let mut normals = 0usize;
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if normals == 0 {
+                    return None;
+                }
+                out.pop();
+                normals -= 1;
+            }
+            other => {
+                if matches!(other, Component::Normal(_)) {
+                    normals += 1;
+                }
+                out.push(other.as_os_str());
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The bytes of a picture file as a `data:` URL, never following a link.
+fn read_image_file(path: &Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    // A symlink could point anywhere: refuse it rather than read through it.
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return None;
+    }
+    if meta.len() == 0 || meta.len() > MAX_IMPORT_IMAGE_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
     let mime = super::image_mime(&bytes)?;
     Some(format!("data:{mime};base64,{}", B64.encode(&bytes)))
 }
