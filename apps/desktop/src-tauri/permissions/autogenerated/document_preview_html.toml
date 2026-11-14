@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-document-preview-html"
+description = "Enables the document_preview_html command without any pre-configured scope."
+commands.allow = ["document_preview_html"]
+
+[[permission]]
+identifier = "deny-document-preview-html"
+description = "Denies the document_preview_html command without any pre-configured scope."
+commands.deny = ["document_preview_html"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-document-restore-version"
+description = "Enables the document_restore_version command without any pre-configured scope."
+commands.allow = ["document_restore_version"]
+
+[[permission]]
+identifier = "deny-document-restore-version"
+description = "Denies the document_restore_version command without any pre-configured scope."
+commands.deny = ["document_restore_version"]

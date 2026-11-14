@@ -1,5 +1,6 @@
 mod collection_commands;
 mod commands;
+mod document_commands;
 mod door_backend;
 mod door_commands;
 mod door_server;
@@ -136,6 +137,37 @@ fn specta_builder() -> Builder<tauri::Wry> {
         keys_commands::key_search,
         keys_commands::key_generate,
         keys_commands::key_check_breach,
+        document_commands::document_list,
+        document_commands::document_all,
+        document_commands::document_folder_list,
+        document_commands::document_create_folder,
+        document_commands::document_rename_folder,
+        document_commands::document_move_folder,
+        document_commands::document_delete_folder,
+        document_commands::document_get,
+        document_commands::document_import,
+        document_commands::document_export,
+        document_commands::document_rename,
+        document_commands::document_move,
+        document_commands::document_set_private,
+        document_commands::document_tag,
+        document_commands::document_untag,
+        document_commands::document_trash,
+        document_commands::document_restore,
+        document_commands::document_purge,
+        document_commands::document_trash_list,
+        document_commands::document_versions,
+        document_commands::document_restore_version,
+        document_commands::document_preview_bytes,
+        document_commands::document_preview_html,
+        document_commands::document_preview_table,
+        document_commands::document_open_external,
+        document_commands::document_done_editing,
+        document_commands::document_sessions,
+        document_commands::document_set_drop_target,
+        document_commands::document_search,
+        document_commands::document_semantic_search,
+        document_commands::document_embed_batch,
     ])
 }
 
@@ -153,6 +185,9 @@ pub fn run() {
         .on_window_event(on_window_event)
         .setup(|app| {
             let data_dir = data_dir(app)?;
+            // A crash or a forced quit must not leave a decrypted copy from a
+            // previous run on disk.
+            horus_core::domain::cleanup_open_directories(&data_dir);
             app.manage(AppState::new(data_dir, Some(app.handle().clone()))?);
             // Start the door at launch if a mirrored app may use Projects, so
             // an agent can read them before the vault is ever unlocked.
@@ -165,7 +200,11 @@ pub fn run() {
                 // The app is really going away: leave no listening socket or
                 // port file behind. (A window that closes is not the app.)
                 if let tauri::RunEvent::Exit = event {
-                    handle.state::<AppState>().stop_door_transports();
+                    // Closing the app ends every editing session and deletes
+                    // its temporary copy before anything else.
+                    let state = handle.state::<AppState>();
+                    document_commands::sync_and_stop_sessions(&state);
+                    state.stop_door_transports();
                 }
             });
         });
@@ -241,6 +280,15 @@ fn on_drag_drop(window: &tauri::Window, event: &tauri::DragDropEvent) {
         DragDropEvent::Drop { paths, position } => {
             js.push_str("window.__horusDrag?.(false);");
             let state = window.state::<AppState>();
+            // While the Documents section is on top, files become documents.
+            // The webview sent only a boolean; the paths come from the OS.
+            if state.documents_drop_target() {
+                if let Some(imported) = state.import_dropped_documents(paths) {
+                    js.push_str(&format!("window.__horusDocumentsDropped?.({imported});"));
+                }
+                let _ = webview.eval(&js);
+                return;
+            }
             let mut folders_added = None;
             if paths.iter().any(|path| path.is_dir()) {
                 folders_added = state.add_dropped_folders(paths);
@@ -285,6 +333,67 @@ fn data_dir(app: &tauri::App) -> Result<std::path::PathBuf, Box<dyn std::error::
 
 #[cfg(test)]
 mod tests {
+    /// Every command the app registers has exactly one generated permission,
+    /// the capability grants it, and `build.rs` lists it. A command without a
+    /// permission would be unreachable; a permission without a command would
+    /// grant nothing.
+    #[test]
+    fn every_command_has_exactly_one_permission() {
+        let manifest = env!("CARGO_MANIFEST_DIR");
+        let build = std::fs::read_to_string(format!("{manifest}/build.rs")).unwrap();
+        let start = build.find("const COMMANDS: &[&str] = &[").unwrap();
+        let rest = &build[start..];
+        let end = rest.find("];").unwrap();
+        let commands: Vec<&str> = rest[..end]
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                line.strip_prefix('"')
+                    .and_then(|line| line.strip_suffix("\","))
+            })
+            .collect();
+        assert!(commands.len() > 100, "the list looks truncated");
+        let mut unique = commands.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), commands.len(), "a command is listed twice");
+
+        let capability =
+            std::fs::read_to_string(format!("{manifest}/capabilities/default.json")).unwrap();
+        let lib = std::fs::read_to_string(format!("{manifest}/src/lib.rs")).unwrap();
+        for command in &commands {
+            let permission = format!("{manifest}/permissions/autogenerated/{command}.toml");
+            let contents = std::fs::read_to_string(&permission)
+                .unwrap_or_else(|_| panic!("{command} has no permission file"));
+            assert_eq!(
+                contents.matches("[[permission]]").count(),
+                2,
+                "{command} must have one allow and one deny"
+            );
+            assert!(contents.contains(&format!("commands.allow = [\"{command}\"]")));
+            let allowed = format!("allow-{}", command.replace('_', "-"));
+            assert!(
+                capability.contains(&format!("\"{allowed}\"")),
+                "{command} is not granted in capabilities/default.json"
+            );
+            assert!(
+                lib.contains(&format!("::{}", command)),
+                "{command} is not registered in lib.rs"
+            );
+        }
+        // And no generated permission is orphaned.
+        let directory = format!("{manifest}/permissions/autogenerated");
+        for entry in std::fs::read_dir(&directory).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let stem = name.trim_end_matches(".toml");
+            assert!(
+                commands.contains(&stem),
+                "permission {stem} names no command"
+            );
+        }
+    }
+
     /// Regenerates `src/lib/bindings.ts` (committed). Run with
     /// `cargo test -p horus-desktop`; CI fails if the file then differs.
     #[test]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-document-all"
+description = "Enables the document_all command without any pre-configured scope."
+commands.allow = ["document_all"]
+
+[[permission]]
+identifier = "deny-document-all"
+description = "Denies the document_all command without any pre-configured scope."
+commands.deny = ["document_all"]

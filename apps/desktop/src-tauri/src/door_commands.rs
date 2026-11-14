@@ -68,6 +68,8 @@ pub struct ScopeInput {
     pub subtrees: Vec<String>,
     #[serde(default)]
     pub collections: Vec<String>,
+    #[serde(default)]
+    pub document_folders: Vec<String>,
 }
 
 impl From<&App> for AppDto {
@@ -137,6 +139,7 @@ fn parse_scopes(input: ScopeInput) -> IpcResult<AppScopes> {
         tags: input.tags.into_iter().collect(),
         subtrees,
         collections: input.collections.into_iter().collect(),
+        document_folders: input.document_folders.into_iter().collect(),
     })
 }
 
