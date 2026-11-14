@@ -4,6 +4,7 @@ mod door_commands;
 mod door_server;
 mod error;
 mod session;
+mod transfer_commands;
 
 use tauri::Manager;
 use tauri_specta::{collect_commands, Builder};
@@ -53,6 +54,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::project_rename,
         commands::project_relink,
         commands::export_markdown,
+        transfer_commands::export_pages_markdown,
+        transfer_commands::import_markdown_folder,
         commands::app_close_ready,
         commands::page_set_private,
         door_commands::door_paired_apps,

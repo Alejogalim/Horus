@@ -4,6 +4,7 @@ import { HorusMark } from "../components/HorusMark";
 import { Icon } from "../components/Icon";
 import { ShortcutSheet } from "../components/ShortcutSheet";
 import { LifeScreen } from "../features/life/LifeScreen";
+import { TransferPanel } from "../features/life/TransferPanel";
 import { ProjectsScreen } from "../features/projects/ProjectsScreen";
 import { sameProjects } from "../features/projects/graphModel";
 import { ConnectedAppsPanel } from "../features/apps/ConnectedAppsPanel";
@@ -28,6 +29,8 @@ export interface Workspace {
   toggleSidebar: () => void;
   /** Opens a page in Life, from anywhere. */
   openPage: (pageId: string) => void;
+  /** Opens the Markdown dialog for this page and its subpages. */
+  exportPage: (pageId: string) => void;
   newPage: (projectId?: string | null, parentId?: string | null) => Promise<void>;
   /** Opens the picker for choosing which page this one goes inside. */
   chooseParent: (pageId: string) => void;
@@ -66,7 +69,7 @@ export function Shell() {
   const [theme, setThemeState] = useState<Theme>(currentTheme);
   const [locking, setLocking] = useState(false);
   const [overlay, setOverlay] = useState<
-    "palette" | "shortcuts" | "vault" | "apps" | "close-blocked" | null
+    "palette" | "shortcuts" | "vault" | "apps" | "transfer" | "close-blocked" | null
   >(null);
   /** Pages that are Private themselves or under a Private page, for the sidebar mark. */
   const [privateIds, setPrivateIds] = useState<ReadonlySet<string>>(new Set());
@@ -101,6 +104,12 @@ export function Shell() {
   const openPage = useCallback((pageId: string) => {
     setSection("life");
     setSelected(pageId);
+  }, []);
+
+  const exportPage = useCallback((pageId: string) => {
+    setSection("life");
+    setSelected(pageId);
+    setOverlay("transfer");
   }, []);
 
   const newPage = useCallback(
@@ -424,6 +433,18 @@ export function Shell() {
         run: () => setSection("projects"),
       },
       {
+        id: "export-all",
+        group: "Actions",
+        label: "Export everything as Markdown",
+        run: () => setOverlay("transfer"),
+      },
+      {
+        id: "import-markdown",
+        group: "Actions",
+        label: "Import a folder of Markdown",
+        run: () => setOverlay("transfer"),
+      },
+      {
         id: "add-project",
         group: "Actions",
         label: "Add a project folder",
@@ -446,6 +467,12 @@ export function Shell() {
               label: "Export this page as Markdown",
               keys: "Ctrl Shift E",
               run: () => window.dispatchEvent(new Event(EXPORT_PAGE)),
+            },
+            {
+              id: "export-page-tree",
+              group: "Actions",
+              label: "Export this page and its subpages as Markdown",
+              run: () => setOverlay("transfer"),
             },
             {
               id: "subpage",
@@ -516,6 +543,7 @@ export function Shell() {
       sidebarOpen,
       toggleSidebar,
       openPage,
+      exportPage,
       newPage,
       chooseParent: setMoving,
       renamePage,
@@ -531,6 +559,7 @@ export function Shell() {
     }),
     [
       addProject,
+      exportPage,
       loaded,
       newPage,
       openPage,
@@ -632,6 +661,14 @@ export function Shell() {
         />
       )}
       {overlay === "shortcuts" && <ShortcutSheet onClose={() => setOverlay(null)} />}
+      {overlay === "transfer" && (
+        <TransferPanel
+          page={pages.find((page) => page.id === selected) ?? null}
+          onClose={() => setOverlay(null)}
+          onReport={report}
+          onImported={openPage}
+        />
+      )}
       {overlay === "vault" && <VaultPanel onClose={() => setOverlay(null)} onAutoLockChange={setLockAfter} />}
       {overlay === "apps" && (
         <ConnectedAppsPanel

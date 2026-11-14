@@ -121,6 +121,16 @@ export const commands = {
 	 */
 	exportMarkdown: (suggestedName: string, markdown: string) => __TAURI_INVOKE<boolean>("export_markdown", { suggestedName, markdown }),
 	/**
+	 *  Export a page and its subpages (`pageId`) or every page (`null`) as a
+	 *  folder of Markdown files. Resolves to `null` when the dialog was cancelled.
+	 */
+	exportPagesMarkdown: (pageId: string | null, folderName: string) => __TAURI_INVOKE<ExportSummaryDto | null>("export_pages_markdown", { pageId, folderName }),
+	/**
+	 *  Import a folder of Markdown as pages under one new "Imported" page.
+	 *  Resolves to `null` when the dialog was cancelled.
+	 */
+	importMarkdownFolder: () => __TAURI_INVOKE<ImportSummaryDto | null>("import_markdown_folder"),
+	/**
 	 *  The webview's answer to a window close request: `saved` is false if its
 	 *  edits could not be saved, in which case the window stays open.
 	 */
@@ -232,6 +242,13 @@ export type ErrorCode = "locked" | "wrong_passphrase" | "passphrase_too_short" |
 /**  No application is set to open the file; its folder was opened instead. */
 "no_app" | "recovery_key_invalid" | "no_recovery_key" | "corrupt" | "busy" | "internal";
 
+/**  What an export wrote, for the confirmation. */
+export type ExportSummaryDto = {
+	pages: number,
+	pictures: number,
+	skipped: number,
+};
+
 export type FileEntryDto = {
 	name: string,
 	/**  Relative to the project folder, `/` separated. */
@@ -255,6 +272,16 @@ export type GitInfoDto_Serialize = {
 	/**  Newest first, at most 10. */
 	commits: CommitDto[],
 	changed: ChangedFileDto[],
+};
+
+/**  What an import created, for the summary the person is shown. */
+export type ImportSummaryDto = {
+	root_page_id: string,
+	pages: number,
+	links_resolved: number,
+	links_unresolved: number,
+	pictures: number,
+	skipped: number,
 };
 
 /**  The single error type that crosses the IPC boundary. */

@@ -195,7 +195,7 @@ impl AppState {
     }
 
     /// Run `f` against the unlocked workspace, or fail with `Locked`.
-    fn with_workspace<T>(
+    pub(crate) fn with_workspace<T>(
         &self,
         f: impl FnOnce(&mut Workspace) -> horus_core::Result<T>,
     ) -> IpcResult<T> {
