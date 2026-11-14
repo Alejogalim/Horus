@@ -72,6 +72,11 @@ pub fn life_snapshot(
     conn: &rusqlite::Connection,
     scopes: super::scopes::AppScopes,
 ) -> crate::Result<LifeSnapshot> {
+    // Life pages are Life data. An app without `life:read` must not see them
+    // through a Projects answer, whatever Projects scopes it holds.
+    if !scopes.allows_life() {
+        return Ok(LifeSnapshot::default());
+    }
     use std::collections::HashSet;
     let visibility = super::visibility::Visibility::load(conn, scopes)?;
     let mut snapshot = LifeSnapshot::default();
@@ -354,7 +359,6 @@ pub fn respond(
     };
     // A logging failure must not turn a good answer into an error.
     let _ = record_log(store.conn(), &app, now, kind, tool_name, count, code);
-    let _ = mirror::touch(store.conn(), app.id, now);
     if result.is_ok() && super::registry::find(tool_name).is_some_and(|tool| tool.writes) {
         changed();
     }
@@ -796,7 +800,7 @@ fn draft_tour(context: &mut ProjectContext, input: Value) -> DoorResult<ToolOutp
 mod tests {
     use super::*;
     use crate::door::apps;
-    use crate::door::scopes::AppScopes;
+    use crate::door::scopes::{AppScopes, LIFE_READ};
     use crate::store::Store;
     use crate::vault::DatabaseKey;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -965,6 +969,89 @@ mod tests {
         assert_eq!(draft.value["title"], "The walk");
         assert_eq!(draft.value["origin_app"], "Claude Code");
         assert_eq!(fixture.store.pending_tour_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_projects_only_app_gets_no_life_notes_even_when_unlocked() {
+        use crate::vault::KdfParams;
+        use secrecy::SecretString;
+        use std::collections::BTreeSet;
+
+        let data = tempfile::tempdir().unwrap();
+        let code = tempfile::tempdir().unwrap();
+        let vault_dir = tempfile::tempdir().unwrap();
+        std::fs::write(code.path().join("README.md"), "hi").unwrap();
+        let mut store = ProjectStore::open(data.path()).unwrap();
+        let project = store.add_project(code.path()).unwrap();
+        let mut workspace = crate::domain::Workspace::create_with_params(
+            vault_dir.path(),
+            &SecretString::from("correct horse battery".to_owned()),
+            KdfParams::OWASP_MIN,
+        )
+        .unwrap();
+        let page = workspace
+            .create_page("Life note", Some(project.id), None)
+            .unwrap();
+
+        // A Projects-only app holds no life scope, so the snapshot is empty
+        // even though the vault is open and the page belongs to the project.
+        let projects_only = AppScopes {
+            sections: BTreeSet::from([PROJECTS_READ.to_owned()]),
+            ..Default::default()
+        };
+        let empty = life_snapshot(workspace.store().conn(), projects_only).unwrap();
+        assert!(empty.notes.is_empty());
+        assert!(empty.links.is_empty());
+        assert!(empty.tags.is_empty());
+
+        // With life:read the same page is part of the project graph.
+        let with_life = AppScopes {
+            sections: BTreeSet::from([PROJECTS_READ.to_owned(), LIFE_READ.to_owned()]),
+            ..Default::default()
+        };
+        let seen = life_snapshot(workspace.store().conn(), with_life).unwrap();
+        assert_eq!(seen.notes, [(page.id, project.id, "Life note".to_owned())]);
+    }
+
+    #[test]
+    fn the_graph_takes_life_notes_only_from_a_life_snapshot() {
+        let mut fixture = fixture(false);
+        let page = Uuid::now_v7();
+        let snapshot = LifeSnapshot {
+            notes: vec![(page, fixture.project, "Design notes".to_owned())],
+            links: Vec::new(),
+            tags: Vec::new(),
+        };
+        let id = fixture.project.to_string();
+        let input = json!({"id": id});
+        let changed = fixture.changed.clone();
+        let callback = move || {
+            changed.fetch_add(1, Ordering::SeqCst);
+        };
+        // A Projects-only app: the backend passes no snapshot.
+        let without = respond(
+            &mut fixture.store,
+            &fixture.token,
+            "project_graph",
+            input.clone(),
+            "tool",
+            &callback,
+            None,
+        )
+        .unwrap();
+        assert!(!without.value.to_string().contains(&page.to_string()));
+        // An app with life:read: the backend passes the filtered snapshot.
+        let with = respond(
+            &mut fixture.store,
+            &fixture.token,
+            "project_graph",
+            input,
+            "tool",
+            &callback,
+            Some(&snapshot),
+        )
+        .unwrap();
+        assert!(with.value.to_string().contains(&page.to_string()));
     }
 
     #[test]
