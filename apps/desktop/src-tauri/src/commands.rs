@@ -116,36 +116,26 @@ impl AppState {
         plain_projects::mirror_active_count(self.projects().conn()).unwrap_or(0)
     }
 
-    /// Copy one app's row into the Projects mirror after pair, update or
-    /// revoke. An app without a Projects scope is removed from the mirror.
-    pub(crate) fn sync_app_mirror(&self, app_id: Uuid) {
+    /// Copy one app's row into the Projects mirror. Called with the vault
+    /// session already held, so the mirror update happens in the same critical
+    /// section as the vault write. Errors are returned, never swallowed: a
+    /// mirror that fell behind would leave a revoked token working while the
+    /// vault is locked.
+    pub(crate) fn mirror_app(
+        &self,
+        workspace: &Workspace,
+        app: &horus_core::door::App,
+    ) -> horus_core::Result<()> {
         let store = self.projects();
-        let Some(result) = self.session.with(|workspace| {
-            horus_core::door::apps::get(workspace.store().conn(), app_id).map(|app| match app {
-                Some(app) => {
-                    let _ = plain_projects::mirror_put_with_hash(
-                        store.conn(),
-                        &app,
-                        workspace.store().conn(),
-                    );
-                }
-                None => {
-                    let _ = store
-                        .conn()
-                        .execute("DELETE FROM apps WHERE id = ?1", [app_id.to_string()]);
-                }
-            })
-        }) else {
-            return;
-        };
-        let _ = result;
+        plain_projects::mirror_put_with_hash(store.conn(), app, workspace.store().conn())
     }
 
     /// Resync the Projects mirror and move projects out of the vault the first
-    /// time. Runs right after an unlock.
+    /// time. Runs right after an unlock. Takes the session first and the plain
+    /// store second, the order every other path uses.
     pub(crate) fn prepare_projects_after_unlock(&self) -> IpcResult<()> {
-        let mut projects = self.projects();
         let outcome = self.session.with(|ws| {
+            let mut projects = self.projects();
             plain_projects::mirror_sync(projects.conn_mut(), ws.store().conn())
                 .and_then(|()| plain_projects::migrate_from_vault(ws, &mut projects))
         });
@@ -1783,15 +1773,10 @@ mod tests {
         assert!(!socket.exists(), "the socket is gone after the last revoke");
     }
 
-    #[test]
-    fn the_projects_mirror_follows_pair_and_lock_and_keeps_the_door_up() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = unlocked_state(dir.path());
-        let (socket, _port) = crate::door_server::paths(dir.path());
-
-        // Pair an app that may use Projects, then copy it into the mirror the
-        // way the pairing command does.
-        let app = state
+    /// Pair an app that may use Projects, the way the pairing command does:
+    /// the vault row and the mirror row in one session-held closure.
+    fn pair_projects_app(state: &AppState, name: &str) -> (horus_core::door::App, String) {
+        state
             .door_workspace(|ws| {
                 let scopes = horus_core::door::AppScopes {
                     sections: std::collections::BTreeSet::from([
@@ -1799,12 +1784,21 @@ mod tests {
                     ]),
                     ..Default::default()
                 };
-                let (app, _token) =
-                    horus_core::door::apps::create(ws.store().conn(), "Agent", scopes, false, 1)?;
-                Ok(app)
+                let (app, token) =
+                    horus_core::door::apps::create(ws.store().conn(), name, scopes, false, 1)?;
+                state.mirror_app(ws, &app)?;
+                Ok((app, token))
             })
-            .unwrap();
-        state.sync_app_mirror(app.id);
+            .unwrap()
+    }
+
+    #[test]
+    fn the_projects_mirror_follows_pair_and_lock_and_keeps_the_door_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        let (socket, _port) = crate::door_server::paths(dir.path());
+
+        let _paired = pair_projects_app(&state, "Agent");
         assert_eq!(state.mirror_app_count(), 1);
 
         // Lock: the vault is closed, the mirror remains, and the door keeps
@@ -1819,6 +1813,32 @@ mod tests {
         }
         assert!(socket.exists(), "the door stays up while locked");
         state.stop_door_transports();
+    }
+
+    #[test]
+    fn a_revoke_that_lands_before_a_lock_is_never_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        let (app, token) = pair_projects_app(&state, "Agent");
+        assert_eq!(state.mirror_app_count(), 1);
+
+        // Revoke exactly as the command does: the vault write and the mirror
+        // write share the session-held closure.
+        state
+            .door_workspace(|ws| {
+                horus_core::door::apps::revoke(ws.store().conn(), app.id, 2)?;
+                let revoked = horus_core::door::apps::get(ws.store().conn(), app.id)?
+                    .ok_or_else(|| horus_core::Error::InvalidInput("no such app".into()))?;
+                state.mirror_app(ws, &revoked)
+            })
+            .unwrap();
+        assert_eq!(state.mirror_app_count(), 0);
+
+        // Lock now. The token must not come back to life from a stale mirror.
+        state.session().lock();
+        let store = state.projects();
+        let error = horus_core::projects::mirror::authenticate(store.conn(), &token).unwrap_err();
+        assert_eq!(error.code, horus_core::door::DoorErrorCode::Unauthorized);
     }
 
     #[test]

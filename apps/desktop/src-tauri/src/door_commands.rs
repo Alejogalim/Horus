@@ -175,11 +175,13 @@ pub async fn door_pair_app(
 ) -> IpcResult<PairedAppDto> {
     let scopes = parse_scopes(scopes)?;
     let now = horus_core::door::now_ms();
-    let (app, token) = state
-        .door_workspace(|ws| apps::create(ws.store().conn(), &name, scopes, cloud_allowed, now))?;
-    // Copy the new app into the Projects mirror first, then open the door, so
-    // a Projects token works at once.
-    state.sync_app_mirror(app.id);
+    // The vault write and the mirror write happen in the same session-held
+    // closure, so a lock cannot slip between them and leave the mirror behind.
+    let (app, token) = state.door_workspace(|ws| {
+        let (app, token) = apps::create(ws.store().conn(), &name, scopes, cloud_allowed, now)?;
+        state.mirror_app(ws, &app)?;
+        Ok((app, token))
+    })?;
     state.sync_door_transports();
     let mcp_command = format!(
         "claude mcp add horus -- {} --token {token}",
@@ -216,15 +218,16 @@ pub async fn door_update_app(
     let id = parse_app_id(&app_id)?;
     let scopes = parse_scopes(scopes)?;
     let app = state.door_workspace(|ws| {
-        apps::update(
+        let app = apps::update(
             ws.store().conn(),
             id,
             Some(&name),
             Some(scopes),
             Some(cloud_allowed),
-        )
+        )?;
+        state.mirror_app(ws, &app)?;
+        Ok(app)
     })?;
-    state.sync_app_mirror(app.id);
     Ok(AppDto::from(&app))
 }
 
@@ -235,8 +238,14 @@ pub async fn door_update_app(
 pub async fn door_revoke_app(state: State<'_, AppState>, app_id: String) -> IpcResult<()> {
     let id = parse_app_id(&app_id)?;
     let now = horus_core::door::now_ms();
-    state.door_workspace(|ws| apps::revoke(ws.store().conn(), id, now))?;
-    state.sync_app_mirror(id);
+    // Revoke and mirror in one session-held closure: if the vault locks in
+    // between, the call fails instead of leaving a live token in the mirror.
+    state.door_workspace(|ws| {
+        apps::revoke(ws.store().conn(), id, now)?;
+        let revoked = apps::get(ws.store().conn(), id)?
+            .ok_or_else(|| horus_core::Error::InvalidInput("no such app".into()))?;
+        state.mirror_app(ws, &revoked)
+    })?;
     // The transports stop when the last app goes.
     state.sync_door_transports();
     Ok(())

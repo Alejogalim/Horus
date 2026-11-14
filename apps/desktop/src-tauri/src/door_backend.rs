@@ -96,22 +96,32 @@ impl Backend for SessionBackend {
         input: Value,
         kind: &'static str,
     ) -> Option<DoorResult<ToolOutput>> {
-        let mut store = self.projects();
-        if mirror::mirror_row_count(store.conn()).ok()? == 0 {
-            return None;
-        }
-        // While unlocked, Life notes are part of the project graph, filtered by
-        // what this app may see.
+        // Lock order is always session then projects, so a command that holds
+        // the session and copies the mirror cannot deadlock with this.
+        //
+        // Life notes are part of the project graph only while unlocked and only
+        // for an app with `life:read`; `life_snapshot` enforces the scope.
         let life: Option<LifeSnapshot> = self
             .session
             .with(|workspace| {
-                mirror::authenticate(store.conn(), token)
+                apps::authenticate(workspace.store().conn(), token)
                     .ok()
                     .and_then(|app| {
                         project_tools::life_snapshot(workspace.store().conn(), app.scopes).ok()
                     })
             })
             .flatten();
+        let mut store = self.projects();
+        if mirror::mirror_row_count(store.conn()).ok()? == 0 {
+            return None;
+        }
+        // A lock may have arrived while the snapshot was being built; never
+        // hand Life data out after it.
+        let life = if self.session.is_unlocked() {
+            life
+        } else {
+            None
+        };
         let changed = self.changed.clone();
         let callback: &(dyn Fn() + Send + Sync) = changed.as_ref();
         Some(project_tools::respond(
