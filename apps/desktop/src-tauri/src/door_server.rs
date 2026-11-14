@@ -51,11 +51,25 @@ pub struct Door {
 impl Door {
     /// Ask both servers to stop, and wait for them. Called on lock, on quit and
     /// when the last app is revoked.
-    pub fn stop(self) {
+    pub fn stop(mut self) {
+        self.halt();
+    }
+
+    fn halt(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        for handle in self.handles {
+        for handle in self.handles.drain(..) {
             let _ = handle.join();
         }
+    }
+}
+
+impl Drop for Door {
+    /// A door that is dropped without an explicit [`Door::stop`] still stops and
+    /// joins its threads. Otherwise a transport thread could touch the vault
+    /// (and its SQLCipher connection) after the test or app that owned it has
+    /// gone, which is undefined at process exit.
+    fn drop(&mut self) {
+        self.halt();
     }
 }
 
@@ -138,17 +152,20 @@ fn run_socket(
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
 
-    let connections: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>> =
-        Arc::new(Mutex::new(Vec::new()));
+    // A connection is remembered with a clone of its stream: the clone is used
+    // to shut the connection down when the door stops, which wakes a blocking
+    // read so the connection's thread can be joined rather than left running.
+    type Connection = (std::thread::JoinHandle<()>, std::os::unix::net::UnixStream);
+    let connections: Arc<Mutex<Vec<Connection>>> = Arc::new(Mutex::new(Vec::new()));
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, _)) => {
                 // One thread per connection, so a silent or slow client never
                 // holds up another app (or a lock).
+                let control = stream.try_clone()?;
                 let backend = backend.clone();
                 let stop = stop.clone();
                 let limiter = limiter.clone();
-                let connections = connections.clone();
                 let join = std::thread::spawn(move || {
                     handle_socket_connection(stream, backend.as_ref(), &stop, &limiter);
                 });
@@ -157,15 +174,15 @@ fn run_socket(
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     // Take the finished ones out, then remember this connection.
-                    let finished: Vec<_> = live
+                    let (finished, running): (Vec<_>, Vec<_>) = live
                         .drain(..)
-                        .filter(|connection| connection.is_finished())
-                        .collect();
-                    live.push(join);
+                        .partition(|(connection, _)| connection.is_finished());
+                    live.extend(running);
+                    live.push((join, control));
                     finished
                 };
                 // Join outside the lock; a finished thread returns at once.
-                for connection in finished {
+                for (connection, _) in finished {
                     let _ = connection.join();
                 }
             }
@@ -180,34 +197,20 @@ fn run_socket(
     // that is gone.
     let _ = std::fs::remove_file(&path);
 
-    // Connection threads check the stop flag between reads and again at each
-    // read timeout, so most exit at once. Wait a short, bounded moment for them
-    // and leave any that are mid-request to finish on their own: they hold no
-    // vault lock outside a request, so a lock stays prompt either way.
-    let deadline = Instant::now() + Duration::from_millis(500);
-    loop {
-        let finished = {
-            let mut live = connections
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let (finished, running): (Vec<_>, Vec<_>) = live
-                .drain(..)
-                .partition(|connection| connection.is_finished());
-            live.extend(running);
-            finished
-        };
-        for connection in finished {
-            let _ = connection.join();
-        }
-        // What is still running, after joining the ones that just finished.
-        let remaining = connections
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len();
-        if remaining == 0 || Instant::now() >= deadline {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    // Shut every live connection down before joining it: a connection thread is
+    // usually parked in a read with a multi-second timeout, and shutdown wakes
+    // that read at once. Every thread is joined, so no connection can touch the
+    // backend (and the vault behind it) after this function returns.
+    let live: Vec<Connection> = connections
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .drain(..)
+        .collect();
+    for (_, control) in &live {
+        let _ = control.shutdown(std::net::Shutdown::Both);
+    }
+    for (connection, _) in live {
+        let _ = connection.join();
     }
     Ok(())
 }
@@ -731,12 +734,22 @@ mod tests {
     use horus_core::door::{apps, scopes::AppScopes};
     use horus_core::vault::KdfParams;
     use secrecy::SecretString;
+    use std::sync::atomic::AtomicBool;
     use std::sync::Mutex;
 
     /// `Backend` is `Send + Sync`, so the test backend shares its workspace the
     /// same way the real one does: behind a mutex.
     struct TestBackend {
         workspace: Mutex<Option<Workspace>>,
+        /// Set when the last clone is dropped, so a test can tell that every
+        /// thread which held the backend (and the vault behind it) has ended.
+        dropped: std::sync::Arc<AtomicBool>,
+    }
+
+    impl Drop for TestBackend {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::SeqCst);
+        }
     }
 
     impl TestBackend {
@@ -749,12 +762,14 @@ mod tests {
             .unwrap();
             Self {
                 workspace: Mutex::new(Some(workspace)),
+                dropped: std::sync::Arc::new(AtomicBool::new(false)),
             }
         }
 
         fn locked() -> Self {
             Self {
                 workspace: Mutex::new(None),
+                dropped: std::sync::Arc::new(AtomicBool::new(false)),
             }
         }
 
@@ -1108,6 +1123,58 @@ mod tests {
         assert!(response["result"]["tools"].is_array(), "{response}");
 
         door.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_the_door_joins_every_connection_before_it_returns() {
+        use std::io::{BufRead, BufReader, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(TestBackend::unlocked(dir.path()));
+        let dropped = backend.dropped.clone();
+        let token = paired(backend.as_ref(), AppScopes::life_read());
+        let shared: Arc<dyn Backend> = backend.clone();
+        // From here on only the door's own threads hold the backend, so the
+        // sentinel says whether all of them have ended.
+        drop(backend);
+        let door = start(dir.path().to_path_buf(), shared);
+
+        let socket = wire::socket_path(dir.path());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !socket.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // One connection is answered and one sits silent: the silent one used to
+        // outlive the door, and with it the vault it held.
+        let mut answered = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        writeln!(answered, r#"{{"token":"{token}","op":"tools/list"}}"#).unwrap();
+        answered.flush().unwrap();
+        let mut reader = BufReader::new(answered);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains("\"ok\":true"), "{line}");
+
+        let idle = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            !dropped.load(Ordering::SeqCst),
+            "a running door's connection threads hold the backend"
+        );
+
+        let started = Instant::now();
+        door.stop();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(1200),
+            "stop took {elapsed:?}; a silent client must not hold it"
+        );
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "stop must join every connection thread, so none touches the vault afterwards"
+        );
+
+        drop(idle);
     }
 
     #[test]
