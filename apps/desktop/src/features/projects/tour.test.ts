@@ -78,3 +78,26 @@ test("the note's Yjs state gives one stop per list item", () => {
   ]);
   expect(parseTourState(tourState([]))).toEqual([]);
 });
+
+test("a path in code or bold is read without its formatting tags", () => {
+  const doc = new Y.Doc();
+  const fragment = doc.getXmlFragment("default");
+  const list = new Y.XmlElement("bulletList");
+  fragment.insert(0, [list]);
+
+  const item = new Y.XmlElement("listItem");
+  const paragraph = new Y.XmlElement("paragraph");
+  const body = new Y.XmlText();
+  body.insert(0, "src/main.rs: Rust starts here");
+  // The path in code, the sentence in bold: the formatting must not leak into
+  // the parsed stop.
+  body.format(0, "src/main.rs".length, { code: true });
+  body.format("src/main.rs: ".length, "Rust starts here".length, { bold: true });
+  paragraph.insert(0, [body]);
+  item.insert(0, [paragraph]);
+  list.insert(0, [item]);
+
+  const state = Y.encodeStateAsUpdate(doc);
+  doc.destroy();
+  expect(parseTourState(state)).toEqual([{ path: "src/main.rs", text: "Rust starts here" }]);
+});

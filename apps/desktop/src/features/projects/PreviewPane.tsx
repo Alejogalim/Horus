@@ -4,7 +4,7 @@
  * sees a path outside the project: `readText` and `readImage` resolve it in
  * Rust and refuse anything that escapes the folder.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { IpcCallError } from "../../lib/ipc";
 import { projectInfo, type TextPreview } from "../../lib/projectInfo";
@@ -36,9 +36,15 @@ const describe = (error: unknown): string => {
   return "This file couldn't be read.";
 };
 
+/** Above this size the file is shown as plain text: colouring it costs a stall. */
+const HIGHLIGHT_LIMIT = 100 * 1024;
+
 /** Line numbers, sized to the same rows as the code, hidden from readers. */
 function Gutter({ lines }: { lines: number }) {
-  const numbers = Array.from({ length: lines }, (_, index) => index + 1).join("\n");
+  const numbers = useMemo(
+    () => Array.from({ length: lines }, (_, index) => index + 1).join("\n"),
+    [lines],
+  );
   return (
     <pre className="preview-lines" aria-hidden="true">
       {numbers}
@@ -122,8 +128,16 @@ export function PreviewPane({ projectId, relPath, onOpen, onError }: Props) {
 
 function TextBody({ preview, relPath }: { preview: TextPreview; relPath: string }) {
   const language = languageFor(relPath);
-  const html = language ? highlight(preview.text, language) : null;
-  const lines = preview.text === "" ? 0 : preview.text.split("\n").length - (preview.text.endsWith("\n") ? 1 : 0);
+  const lines = useMemo(
+    () => (preview.text === "" ? 0 : preview.text.split("\n").length - (preview.text.endsWith("\n") ? 1 : 0)),
+    [preview.text],
+  );
+  // Colouring a big file stalls the UI thread, so it stays plain text; and the
+  // result is kept per text and language, so a parent re-render costs nothing.
+  const html = useMemo(() => {
+    if (!language || preview.text.length > HIGHLIGHT_LIMIT) return null;
+    return highlight(preview.text, language);
+  }, [preview.text, language]);
 
   return (
     <>

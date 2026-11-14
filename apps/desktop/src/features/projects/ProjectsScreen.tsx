@@ -154,8 +154,11 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
     });
   };
 
-  /** The project's whole file list, for quick open and recent files. */
+  /** The project's whole file list, for quick open and recent files; null while unread. */
   const openedId = openedProject?.id ?? null;
+  // The folder behind the id: "Choose folder again" keeps the id and moves the
+  // path, so the list has to be read again when either changes.
+  const openedPath = openedProject?.path ?? null;
   useEffect(() => {
     setPreview(null);
     setFiles(null);
@@ -172,7 +175,26 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
     return () => {
       live = false;
     };
-  }, [openedId]);
+  }, [openedId, openedPath]);
+
+  // Coming back to the window: the files may have changed on disk meanwhile
+  // (the preview and the panels follow the list, so the last read is redone).
+  useEffect(() => {
+    if (!openedId) return;
+    const onFocus = () => {
+      projectInfo.files(openedId).then(setFiles, () => undefined);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [openedId, openedPath]);
+
+  // A previewed file that is no longer in the folder is dropped, so the pane
+  // does not keep showing a file that has gone. An empty list may just be a
+  // failed read, so it does not clear a file picked in the tree.
+  useEffect(() => {
+    if (preview === null || files === null || files.length === 0) return;
+    if (!files.some((file) => file.path === preview)) setPreview(null);
+  }, [files, preview]);
 
   // The tree needs the project's root, even for a project that was not among
   // the few opened on load.

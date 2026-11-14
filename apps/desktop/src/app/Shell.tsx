@@ -258,7 +258,9 @@ export function Shell() {
   }, []);
 
   // Folders dropped on the window are added as projects by the Rust side,
-  // which then calls these.
+  // which then calls these. A picture dropped with no page open has no editor
+  // to go to, so the fallback says where it can go instead of losing it.
+  // (An open editor overrides `__horusDropImage` while it is mounted.)
   useEffect(() => {
     window.__horusDrag = setDragging;
     window.__horusDropped = (added) => {
@@ -270,9 +272,15 @@ export function Shell() {
       setSection("projects");
       ipc.projectList().then(setProjects, () => report("The new project couldn't be shown. Lock and unlock the vault."));
     };
+    // Only the fallback: an editor that is already open keeps its own handler
+    // (its effect runs before this one) and restores this on unmount.
+    if (!window.__horusDropImage) {
+      window.__horusDropImage = () => report("Open a page to drop a picture into it.");
+    }
     return () => {
       delete window.__horusDrag;
       delete window.__horusDropped;
+      delete window.__horusDropImage;
     };
   }, [report]);
 
