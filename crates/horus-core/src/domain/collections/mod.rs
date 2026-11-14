@@ -15,6 +15,7 @@
 mod builtins;
 mod csv;
 mod entries;
+mod relations;
 mod schema;
 mod values;
 mod views;
@@ -23,7 +24,8 @@ pub use csv::{
     collection_csv, guess_field_type, import_csv, parse_csv, CsvImportSummary, ImportMapping,
     ImportTarget, ParsedCsv, MAX_CSV_BYTES,
 };
-pub use entries::{CollectionEntry, Relation};
+pub use entries::CollectionEntry;
+pub use relations::Relation;
 pub use schema::{
     parse_field_type, Choice, Collection, CollectionField, CollectionView, FieldOptions, FieldType,
     ViewOptions,
