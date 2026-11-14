@@ -88,6 +88,18 @@ impl<'a> DoorContext<'a> {
         self.visibility.tags_of(page_id)
     }
 
+    /// Whether the app may read a collection. Private collections and ones
+    /// outside the app's allow-list are refused.
+    pub fn can_read_collection(&self, collection_id: Uuid) -> bool {
+        self.visibility.can_read_collection(collection_id)
+    }
+
+    /// The collection that governs a page, if the page is an entry or inside
+    /// one. Used so a relation value cannot name an entry of a hidden list.
+    pub fn collection_of_page(&self, page_id: Uuid) -> Option<Uuid> {
+        self.visibility.collection_of_page(page_id)
+    }
+
     /// The visibility rule itself, for tools that walk the tree.
     pub fn visibility(&self) -> &Visibility {
         &self.visibility

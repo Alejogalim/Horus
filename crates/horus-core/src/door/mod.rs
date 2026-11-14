@@ -20,6 +20,7 @@
 //! | [`context`] | What a tool handler receives |
 //! | [`log`] | The access log |
 //! | [`life`] | The Life tools |
+//! | [`collections`] | The collection and entry tools |
 //!
 //! # Adding a tool from another part of Horus
 //!
@@ -29,6 +30,7 @@
 //! That is all: both transports and the whole permission pipeline apply to it.
 
 pub mod apps;
+pub mod collections;
 pub mod context;
 pub mod error;
 pub mod life;
