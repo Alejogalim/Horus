@@ -23,6 +23,7 @@ mod daily;
 mod git;
 mod inbox;
 mod index;
+mod keys;
 mod markdown;
 #[cfg(test)]
 mod markdown_test;
@@ -48,6 +49,11 @@ pub use inbox::{
     MAX_INBOX_BODY_BYTES, MAX_INBOX_WAITING, MAX_INBOX_WAITING_PER_APP,
 };
 pub use index::{PageGraph, SearchHit, INDEX_BATCH, MAX_SEARCH_RESULTS};
+pub use keys::{
+    check_secret, generate_passphrase, generate_password, BreachClient, BreachError, BreachResult,
+    Clipboard, ClipboardGuard, KeyInput, KeyKind, KeySummary, KeyUpdate, PassphraseOptions,
+    PasswordOptions, Secret, UreqBreachClient, CLIPBOARD_CLEAR_MS,
+};
 pub use markdown::{
     markdown_to_page, page_markdown, page_markdown_doc, page_plain_text, page_to_markdown,
     replace_page_markdown, MarkdownOptions, FRAGMENT as MARKDOWN_FRAGMENT, HIDDEN_PAGE_TEXT,
@@ -265,6 +271,7 @@ impl Workspace {
             embedder: None,
         };
         workspace.purge_expired_trash(now_ms())?;
+        workspace.purge_expired_key_trash(now_ms())?;
         // Tasks, People, Journal, Reading and Money are ready from the first
         // minute. The method is idempotent, so a reopen adds nothing.
         workspace.ensure_builtin_collections()?;
