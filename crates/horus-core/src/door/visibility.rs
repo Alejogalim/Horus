@@ -7,7 +7,9 @@
 //!    invisible to every app, whatever its scopes.
 //! 2. **Scopes** — an app with tag filters only sees pages carrying one of its
 //!    tags, and an app with subtree filters only sees pages inside one of those
-//!    subtrees (or the subtree roots themselves).
+//!    subtrees (or the subtree roots themselves). Collection entries are pages
+//!    too, so they additionally require the `collections:read` scope: an app
+//!    that may read Life must not read a list through `get_page` or `search`.
 //!
 //! A handler loads one [`Visibility`] per request and funnels every page it is
 //! about to return through [`Visibility::can_read`] or
@@ -19,8 +21,15 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::Connection;
 use uuid::Uuid;
 
-use super::scopes::AppScopes;
+use super::scopes::{AppScopes, COLLECTIONS_READ};
 use crate::Result;
+
+/// What the rule needs to know about one collection.
+#[derive(Debug, Clone)]
+struct CollectionFacts {
+    name: String,
+    private: bool,
+}
 
 /// The page facts that decide visibility for one app, loaded once per request.
 #[derive(Debug, Clone)]
@@ -36,25 +45,64 @@ pub struct Visibility {
     in_subtree: HashSet<Uuid>,
     /// Whether the app's scopes restrict by subtrees.
     subtree_restricted: bool,
+    /// Pages that are entries, and the collection each belongs to.
+    page_collection: HashMap<Uuid, Uuid>,
+    /// Every live collection, for its name and Private mark.
+    collections: HashMap<Uuid, CollectionFacts>,
+    /// Whether the app's scopes restrict it to some collections.
+    collection_restricted: bool,
 }
 
 impl Visibility {
     /// Load the live page tree, private marks, tags and the app's subtrees once.
     pub fn load(conn: &Connection, scopes: AppScopes) -> Result<Self> {
         let mut parents = HashMap::new();
+        let mut page_collection = HashMap::new();
         {
-            let mut stmt =
-                conn.prepare("SELECT id, parent_id FROM pages WHERE deleted_at IS NULL")?;
+            let mut stmt = conn.prepare(
+                "SELECT id, parent_id, collection_id FROM pages WHERE deleted_at IS NULL",
+            )?;
             let rows = stmt.query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
             })?;
             for row in rows {
-                let (id, parent) = row?;
+                let (id, parent, collection) = row?;
                 let Ok(id) = Uuid::parse_str(&id) else {
                     continue;
                 };
                 let parent = parent.and_then(|p| Uuid::parse_str(&p).ok());
                 parents.insert(id, parent);
+                if let Some(collection) = collection.and_then(|c| Uuid::parse_str(&c).ok()) {
+                    page_collection.insert(id, collection);
+                }
+            }
+        }
+        let mut collections = HashMap::new();
+        {
+            let mut stmt =
+                conn.prepare("SELECT id, name, private FROM collections WHERE deleted_at IS NULL")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, name, private) = row?;
+                if let Ok(id) = Uuid::parse_str(&id) {
+                    collections.insert(
+                        id,
+                        CollectionFacts {
+                            name: name.to_lowercase(),
+                            private: private != 0,
+                        },
+                    );
+                }
             }
         }
         let mut private = HashSet::new();
@@ -80,6 +128,7 @@ impl Visibility {
             }
         }
         let subtree_restricted = scopes.subtree_restricted();
+        let collection_restricted = scopes.collection_restricted();
         let mut visibility = Self {
             scopes,
             parents,
@@ -87,6 +136,9 @@ impl Visibility {
             tags,
             in_subtree: HashSet::new(),
             subtree_restricted,
+            page_collection,
+            collections,
+            collection_restricted,
         };
         if subtree_restricted {
             let roots: Vec<Uuid> = visibility.scopes.subtrees.iter().copied().collect();
@@ -145,6 +197,43 @@ impl Visibility {
         self.parents.contains_key(&page_id)
     }
 
+    /// The collection that governs a page: its own, or an ancestor's when the
+    /// page sits inside an entry. A child of an entry inherits the collection's
+    /// Private mark and its allow-list, just as it inherits a Private page.
+    pub fn collection_of_page(&self, page_id: Uuid) -> Option<Uuid> {
+        let mut at = Some(page_id);
+        let mut seen = 0usize;
+        while let Some(id) = at {
+            if let Some(collection) = self.page_collection.get(&id) {
+                return Some(*collection);
+            }
+            seen += 1;
+            if seen > self.parents.len() + 1 {
+                return None;
+            }
+            at = self.parents.get(&id).copied().flatten();
+        }
+        None
+    }
+
+    /// Whether the app may read a collection at all. A Private collection is
+    /// invisible to every app, whatever its scopes; an allow-list narrows the
+    /// rest by id or name.
+    pub fn can_read_collection(&self, collection_id: Uuid) -> bool {
+        let Some(facts) = self.collections.get(&collection_id) else {
+            return false;
+        };
+        if facts.private {
+            return false;
+        }
+        if self.collection_restricted {
+            let id = collection_id.to_string();
+            return self.scopes.collections.contains(&id)
+                || self.scopes.collections.contains(&facts.name);
+        }
+        true
+    }
+
     /// Whether the app may see this page at all. A page that is not live (a
     /// trashed page, or an id that never existed) is never readable.
     pub fn can_read(&self, page_id: Uuid) -> bool {
@@ -153,6 +242,17 @@ impl Visibility {
         }
         if self.is_private(page_id) {
             return false;
+        }
+        if let Some(collection) = self.collection_of_page(page_id) {
+            // An entry is a page, but it belongs to a collection. Reading Life
+            // alone must never open a list: the collections scope is required
+            // as well as the Private and allow-list checks below.
+            if !self.scopes.allows(COLLECTIONS_READ) {
+                return false;
+            }
+            if !self.can_read_collection(collection) {
+                return false;
+            }
         }
         if self.subtree_restricted && !self.in_subtree.contains(&page_id) {
             return false;
@@ -301,6 +401,90 @@ mod tests {
         let unknown = Uuid::now_v7();
         assert!(!vis.is_live(unknown));
         assert!(!vis.can_read(unknown));
+    }
+
+    #[test]
+    fn a_private_collection_hides_its_entries_and_their_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let diary = ws.create_collection("Diary", None, None, true).unwrap();
+        let entry = ws.create_entry(diary.id, "A quiet day").unwrap();
+        let child = ws.create_page("Morning", None, Some(entry.id)).unwrap();
+        let public = ws.create_collection("Books", None, None, false).unwrap();
+        let book = ws.create_entry(public.id, "Dune").unwrap();
+
+        let entries_scope = AppScopes {
+            sections: BTreeSet::from([COLLECTIONS_READ.to_owned()]),
+            ..Default::default()
+        };
+        let vis = visibility(&ws, entries_scope);
+        assert!(!vis.can_read_collection(diary.id));
+        assert!(!vis.can_read(entry.id));
+        assert!(
+            !vis.can_read(child.id),
+            "a child of an entry is private too"
+        );
+        assert!(vis.can_read_collection(public.id));
+        assert!(vis.can_read(book.id));
+    }
+
+    #[test]
+    fn a_collection_allow_list_limits_which_entries_are_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let books = ws.create_collection("Books", None, None, false).unwrap();
+        let films = ws.create_collection("Films", None, None, false).unwrap();
+        let book = ws.create_entry(books.id, "Dune").unwrap();
+        let film = ws.create_entry(films.id, "Arrival").unwrap();
+        let ordinary = ws.create_page("Notes", None, None).unwrap();
+
+        // An allow-list may name the collection by id or by name.
+        let entries_scope = |collections: BTreeSet<String>| AppScopes {
+            sections: BTreeSet::from([COLLECTIONS_READ.to_owned()]),
+            collections,
+            ..Default::default()
+        };
+        let by_name = visibility(&ws, entries_scope(BTreeSet::from(["books".to_owned()])));
+        assert!(by_name.can_read(book.id));
+        assert!(!by_name.can_read(film.id));
+
+        let by_id = visibility(&ws, entries_scope(BTreeSet::from([films.id.to_string()])));
+        assert!(by_id.can_read(film.id));
+        assert!(!by_id.can_read(book.id));
+        // An ordinary page is not an entry, so the allow-list leaves it alone.
+        assert!(by_id.can_read(ordinary.id));
+    }
+
+    #[test]
+    fn entries_need_the_collections_scope_even_when_the_collection_is_public() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let books = ws.create_collection("Books", None, None, false).unwrap();
+        let entry = ws.create_entry(books.id, "Dune").unwrap();
+
+        // Life alone never opens a list, whatever the collection's privacy.
+        let life_only = visibility(&ws, AppScopes::life_read());
+        assert!(!life_only.can_read(entry.id));
+        assert!(life_only.can_read_collection(books.id));
+
+        // The collections scope opens it, and its allow-list still applies.
+        let collections = visibility(
+            &ws,
+            AppScopes {
+                sections: BTreeSet::from([COLLECTIONS_READ.to_owned()]),
+                ..Default::default()
+            },
+        );
+        assert!(collections.can_read(entry.id));
+        let elsewhere = visibility(
+            &ws,
+            AppScopes {
+                sections: BTreeSet::from([COLLECTIONS_READ.to_owned()]),
+                collections: BTreeSet::from(["films".to_owned()]),
+                ..Default::default()
+            },
+        );
+        assert!(!elsewhere.can_read(entry.id));
     }
 
     #[test]

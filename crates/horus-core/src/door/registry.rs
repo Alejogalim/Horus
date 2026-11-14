@@ -168,6 +168,7 @@ pub fn tools() -> Vec<Tool> {
     let mut all = Vec::new();
     all.extend(super::life::tools());
     all.extend(super::inbox::tools());
+    all.extend(super::collections::tools());
     all
 }
 
@@ -176,6 +177,7 @@ pub fn routes() -> Vec<HttpRoute> {
     let mut all = Vec::new();
     all.extend(super::life::routes());
     all.extend(super::inbox::routes());
+    all.extend(super::collections::routes());
     all
 }
 

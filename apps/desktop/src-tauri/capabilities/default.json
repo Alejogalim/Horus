@@ -2,7 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Main window: the Horus vault, page and project commands only. No plugin, shell or file system permissions.",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "allow-vault-status",
     "allow-vault-create",
@@ -62,6 +64,28 @@
     "allow-inbox-origins",
     "allow-inbox-suggestions",
     "allow-inbox-accept-suggestion",
-    "allow-inbox-reject-suggestion"
+    "allow-inbox-reject-suggestion",
+    "allow-collection-list",
+    "allow-collection-create",
+    "allow-collection-update",
+    "allow-collection-delete",
+    "allow-collection-field-list",
+    "allow-collection-field-create",
+    "allow-collection-field-update",
+    "allow-collection-field-reorder",
+    "allow-collection-field-delete",
+    "allow-collection-entry-create",
+    "allow-collection-entry-list",
+    "allow-collection-entry-get",
+    "allow-collection-entry-set-value",
+    "allow-collection-entry-set-values",
+    "allow-collection-entry-delete",
+    "allow-collection-relations",
+    "allow-collection-view-list",
+    "allow-collection-view-create",
+    "allow-collection-view-update",
+    "allow-collection-view-delete",
+    "allow-collection-csv-pick",
+    "allow-collection-csv-import"
   ]
 }

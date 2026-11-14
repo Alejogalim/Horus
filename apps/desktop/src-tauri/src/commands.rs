@@ -305,6 +305,8 @@ pub struct PageDto {
     pub parent_id: Option<String>,
     /// Whether this page itself carries the Private mark.
     pub private: bool,
+    /// Set when the page is an entry of a collection.
+    pub collection_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, Type)]
@@ -433,6 +435,7 @@ impl From<PageSummary> for PageDto {
             deleted_at: p.deleted_at.map(|ms| ms as f64),
             parent_id: p.parent_id.map(|id| id.to_string()),
             private: p.private,
+            collection_id: p.collection_id.map(|id| id.to_string()),
         }
     }
 }
@@ -679,6 +682,8 @@ pub async fn vault_unlock(
 pub async fn vault_lock(state: State<'_, AppState>) -> IpcResult<()> {
     // Cut every paired app off before the keys leave memory.
     state.stop_door_transports();
+    // A CSV preview holds file text in memory; it must not outlive the lock.
+    crate::collection_commands::clear_csv_cache();
     state.session.lock();
     // Cached folder walks hold README text: do not keep it while locked.
     state.forget_summaries();

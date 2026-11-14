@@ -18,6 +18,7 @@ use crate::vault::{self, KdfParams, RecoveryKey, UnlockedVault};
 use crate::{Error, Result};
 
 mod backup;
+mod collections;
 mod git;
 mod inbox;
 mod index;
@@ -29,6 +30,13 @@ mod projects;
 mod summary;
 mod transfer;
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
+pub use collections::{
+    apply as apply_view, collection_csv, guess_field_type, import_csv, matches as entry_matches,
+    parse_csv, parse_field_type, validate_value, Choice, Collection, CollectionEntry,
+    CollectionField, CollectionView, CsvImportSummary, FieldOptions, FieldType, Filter,
+    FilterCondition, FilterMatch, ImportMapping, ImportTarget, ParsedCsv, Relation, SortDirection,
+    SortKey, ViewKind, ViewOptions, MAX_CSV_BYTES, MAX_TEXT_CHARS,
+};
 pub use git::{git_info, ChangedFile, Commit, GitInfo};
 pub use inbox::{
     InboxNote, InboxSuggestion, PageOrigin, SuggestionAccept, INBOX_TITLE, MAX_INBOX_APP_CHARS,
@@ -59,8 +67,8 @@ pub const MAX_TITLE_CHARS: usize = 200;
 /// Trashed pages are removed for good after this long.
 pub const TRASH_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
-const PAGE_COLUMNS: &str =
-    "id, title, created_at, updated_at, pinned, project_id, deleted_at, parent_id, private";
+const PAGE_COLUMNS: &str = "id, title, created_at, updated_at, pinned, project_id, deleted_at, \
+     parent_id, private, collection_id";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PageSummary {
@@ -77,6 +85,9 @@ pub struct PageSummary {
     /// Whether this page itself carries the Private mark. Its subpages inherit
     /// it, which is worked out from the tree rather than stored per row.
     pub private: bool,
+    /// Set when this page is an entry of a collection. Such pages are shown
+    /// under their collection instead of in the ordinary page tree.
+    pub collection_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -208,6 +219,9 @@ impl Workspace {
             recovery_key: None,
         };
         workspace.purge_expired_trash(now_ms())?;
+        // Tasks, People, Journal, Reading and Money are ready from the first
+        // minute. The method is idempotent, so a reopen adds nothing.
+        workspace.ensure_builtin_collections()?;
         Ok(workspace)
     }
 
@@ -255,6 +269,7 @@ impl Workspace {
             deleted_at: None,
             parent_id,
             private: false,
+            collection_id: None,
         })
     }
 
@@ -684,6 +699,11 @@ fn summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PageSummary> {
             .map(|p| parse_uuid(7, p))
             .transpose()?,
         private: r.get::<_, i64>(8)? != 0,
+        collection_id: r
+            .get::<_, Option<String>>(9)?
+            .as_deref()
+            .map(|id| parse_uuid(9, id))
+            .transpose()?,
     })
 }
 

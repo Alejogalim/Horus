@@ -3,7 +3,7 @@ import type { Page } from "./ipc";
 import { treeRows, withDescendants } from "./pageTree";
 
 function page(id: string, parentId: string | null = null): Page {
-  return { id, title: id, createdAt: 0, updatedAt: 0, pinned: false, projectId: null, deletedAt: null, parentId, private: false };
+  return { id, title: id, createdAt: 0, updatedAt: 0, pinned: false, projectId: null, deletedAt: null, parentId, private: false, collectionId: null };
 }
 
 const pages = [page("a"), page("a1", "a"), page("a1x", "a1"), page("b"), page("a2", "a"), page("lost", "gone")];

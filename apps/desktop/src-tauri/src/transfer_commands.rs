@@ -22,6 +22,7 @@ type IpcResult<T> = Result<T, IpcError>;
 pub struct ExportSummaryDto {
     pub pages: u32,
     pub pictures: u32,
+    pub collections: u32,
     pub skipped: u32,
 }
 
@@ -41,6 +42,7 @@ impl From<ExportSummary> for ExportSummaryDto {
         Self {
             pages: summary.pages as u32,
             pictures: summary.pictures as u32,
+            collections: summary.collections as u32,
             skipped: summary.skipped as u32,
         }
     }

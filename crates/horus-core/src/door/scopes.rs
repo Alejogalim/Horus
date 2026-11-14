@@ -32,6 +32,8 @@ pub const KNOWN_SCOPES: &[&str] = &[LIFE_READ, LIFE_INBOX, COLLECTIONS_READ, SEM
 pub const MAX_TAG_CHARS: usize = 40;
 const MAX_SCOPES: usize = 64;
 const MAX_SUBTREES: usize = 256;
+const MAX_COLLECTION_FILTERS: usize = 256;
+const MAX_COLLECTION_FILTER_CHARS: usize = 200;
 
 fn default_sections() -> BTreeSet<String> {
     BTreeSet::from([LIFE_READ.to_owned()])
@@ -49,6 +51,12 @@ pub struct AppScopes {
     /// Page ids whose subtrees this app may read. Empty means the whole tree.
     #[serde(default)]
     pub subtrees: BTreeSet<Uuid>,
+    /// Collection ids or names whose entries this app may read. Empty (the
+    /// default) means every collection its scopes open, minus Private ones.
+    /// An id matches one collection; a name matches every collection with that
+    /// name, so an id is the precise choice.
+    #[serde(default)]
+    pub collections: BTreeSet<String>,
 }
 
 impl Default for AppScopes {
@@ -57,6 +65,7 @@ impl Default for AppScopes {
             sections: default_sections(),
             tags: BTreeSet::new(),
             subtrees: BTreeSet::new(),
+            collections: BTreeSet::new(),
         }
     }
 }
@@ -85,6 +94,11 @@ impl AppScopes {
         !self.subtrees.is_empty()
     }
 
+    /// Whether a collection allow-list restricts this app.
+    pub fn collection_restricted(&self) -> bool {
+        !self.collections.is_empty()
+    }
+
     /// Check the shape, so a pairing cannot store nonsense. Whether the
     /// subtrees exist is checked against the vault by [`super::apps::create`].
     pub fn validate(&self) -> Result<()> {
@@ -110,6 +124,19 @@ impl AppScopes {
         if self.subtrees.len() > MAX_SUBTREES {
             return Err(Error::InvalidInput("too many subtree filters".into()));
         }
+        if self.collections.len() > MAX_COLLECTION_FILTERS {
+            return Err(Error::InvalidInput("too many collection filters".into()));
+        }
+        for filter in &self.collections {
+            if filter.is_empty()
+                || filter.chars().count() > MAX_COLLECTION_FILTER_CHARS
+                || filter.chars().any(char::is_control)
+            {
+                return Err(Error::InvalidInput(format!(
+                    "invalid collection filter: {filter}"
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -120,6 +147,14 @@ impl AppScopes {
             .into_iter()
             .map(|tag| tag.trim().trim_start_matches('#').to_lowercase())
             .filter(|tag| !tag.is_empty())
+            .collect();
+        // A collection allow-list may name an id or a name; both are compared
+        // without case, and ids are already lower-case.
+        self.collections = self
+            .collections
+            .into_iter()
+            .map(|value| value.trim().to_lowercase())
+            .filter(|value| !value.is_empty())
             .collect();
         self
     }
@@ -193,6 +228,7 @@ mod tests {
             sections: BTreeSet::from([LIFE_READ.to_owned(), LIFE_INBOX.to_owned()]),
             tags: BTreeSet::from(["chem".to_owned()]),
             subtrees: BTreeSet::from([Uuid::now_v7()]),
+            collections: BTreeSet::from(["books".to_owned()]),
         };
         let parsed = AppScopes::from_json(&scopes.to_json()).unwrap();
         assert_eq!(parsed, scopes);

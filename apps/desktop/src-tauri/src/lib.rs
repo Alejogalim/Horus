@@ -1,3 +1,4 @@
+mod collection_commands;
 mod commands;
 mod door_backend;
 mod door_commands;
@@ -73,6 +74,28 @@ fn specta_builder() -> Builder<tauri::Wry> {
         inbox_commands::inbox_suggestions,
         inbox_commands::inbox_accept_suggestion,
         inbox_commands::inbox_reject_suggestion,
+        collection_commands::collection_list,
+        collection_commands::collection_create,
+        collection_commands::collection_update,
+        collection_commands::collection_delete,
+        collection_commands::collection_field_list,
+        collection_commands::collection_field_create,
+        collection_commands::collection_field_update,
+        collection_commands::collection_field_reorder,
+        collection_commands::collection_field_delete,
+        collection_commands::collection_entry_create,
+        collection_commands::collection_entry_list,
+        collection_commands::collection_entry_get,
+        collection_commands::collection_entry_set_value,
+        collection_commands::collection_entry_set_values,
+        collection_commands::collection_entry_delete,
+        collection_commands::collection_relations,
+        collection_commands::collection_view_list,
+        collection_commands::collection_view_create,
+        collection_commands::collection_view_update,
+        collection_commands::collection_view_delete,
+        collection_commands::collection_csv_pick,
+        collection_commands::collection_csv_import,
     ])
 }
 

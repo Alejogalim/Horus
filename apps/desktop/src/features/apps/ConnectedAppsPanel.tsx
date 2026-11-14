@@ -102,6 +102,7 @@ function AppForm({
     sections: string[];
     tags: string[];
     subtrees: string[];
+    collections: string[];
     cloudAllowed: boolean;
   }) => void;
   onCancel: () => void;
@@ -110,6 +111,9 @@ function AppForm({
   const [sections, setSections] = useState<string[]>(editing?.scopes.sections ?? DEFAULT_SCOPES);
   const [tagsText, setTagsText] = useState(editing?.scopes.tags.join(", ") ?? "");
   const [subtrees, setSubtrees] = useState<string[]>(editing?.scopes.subtrees ?? []);
+  const [collectionsText, setCollectionsText] = useState(
+    editing?.scopes.collections.join(", ") ?? "",
+  );
   const [cloudAllowed, setCloudAllowed] = useState(editing?.cloudAllowed ?? false);
 
   // Pages a subtree filter can name: any live page, at any depth.
@@ -118,7 +122,14 @@ function AppForm({
   const submit: SubmitEventHandler<HTMLFormElement> = (event) => {
     event.preventDefault();
     if (!canPair(name, sections)) return;
-    onSubmit({ name, sections, tags: parseTagList(tagsText), subtrees, cloudAllowed });
+    onSubmit({
+      name,
+      sections,
+      tags: parseTagList(tagsText),
+      subtrees,
+      collections: parseTagList(collectionsText),
+      cloudAllowed,
+    });
   };
 
   return (
@@ -163,6 +174,20 @@ function AppForm({
           spellCheck={false}
         />
         <span className="field-hint">Comma separated. A page needs one of these tags, unless no tag is set.</span>
+      </label>
+
+      <label className="field">
+        <span className="field-label">Only these collections</span>
+        <input
+          className="field-input"
+          value={collectionsText}
+          onChange={(event) => setCollectionsText(event.target.value)}
+          placeholder="Leave empty for every collection"
+          spellCheck={false}
+        />
+        <span className="field-hint">
+          Comma separated names or ids. Applies to collections and their entries; Private collections stay hidden.
+        </span>
       </label>
 
       <div className="field">
@@ -335,6 +360,7 @@ export function ConnectedAppsPanel({ onClose, pages, onReport, onPrivateChange }
     sections: string[];
     tags: string[];
     subtrees: string[];
+    collections: string[];
     cloudAllowed: boolean;
   }) => {
     setBusy(true);
@@ -343,6 +369,7 @@ export function ConnectedAppsPanel({ onClose, pages, onReport, onPrivateChange }
       sections: input.sections,
       tags: input.tags,
       subtrees: input.subtrees,
+      collections: input.collections,
     };
     try {
       if (editing) {
@@ -487,6 +514,12 @@ export function ConnectedAppsPanel({ onClose, pages, onReport, onPrivateChange }
                     {app.scopes.subtrees.length > 0 && (
                       <span className="app-scope">
                         {app.scopes.subtrees.length} {app.scopes.subtrees.length === 1 ? "subtree" : "subtrees"}
+                      </span>
+                    )}
+                    {app.scopes.collections.length > 0 && (
+                      <span className="app-scope" title={app.scopes.collections.join(", ")}>
+                        {app.scopes.collections.length}{" "}
+                        {app.scopes.collections.length === 1 ? "collection" : "collections"}
                       </span>
                     )}
                   </div>

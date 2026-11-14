@@ -118,11 +118,15 @@ impl Workspace {
              WHERE inbox_pending = 1 AND deleted_at IS NULL
              ORDER BY created_at, id"
         ))?;
+        // `origin_app` is selected right after PAGE_COLUMNS, so its index follows
+        // however many columns that list has.
+        let origin_index = PAGE_COLUMNS.split(", ").count();
         let rows = stmt.query_map([], |r| {
             Ok(InboxNote {
                 page: summary_from_row(r)?,
-                // `origin_app` follows PAGE_COLUMNS; keep this in step with it.
-                origin_app: r.get::<_, Option<String>>(9)?.unwrap_or_default(),
+                origin_app: r
+                    .get::<_, Option<String>>(origin_index)?
+                    .unwrap_or_default(),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

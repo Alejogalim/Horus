@@ -38,7 +38,8 @@ function ExportResult({ summary }: { summary: ExportSummary }) {
       <p className="panel-ok">
         <Icon name="check" />
         Exported {count(summary.pages, "page", "pages")}
-        {summary.pictures > 0 ? ` and ${count(summary.pictures, "picture", "pictures")}` : ""}.
+        {summary.pictures > 0 ? ` and ${count(summary.pictures, "picture", "pictures")}` : ""}
+        {summary.collections > 0 ? `, with ${count(summary.collections, "collection", "collections")} as CSV` : ""}.
       </p>
       {summary.skipped > 0 && (
         <p className="notice">
