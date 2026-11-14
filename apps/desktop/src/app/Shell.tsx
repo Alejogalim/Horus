@@ -4,6 +4,7 @@ import { HorusMark } from "../components/HorusMark";
 import { Icon } from "../components/Icon";
 import { ShortcutSheet } from "../components/ShortcutSheet";
 import { LifeScreen } from "../features/life/LifeScreen";
+import { TransferPanel } from "../features/life/TransferPanel";
 import { ProjectsScreen } from "../features/projects/ProjectsScreen";
 import { sameProjects } from "../features/projects/graphModel";
 import { VaultPanel } from "../features/vault/VaultPanel";
@@ -60,7 +61,9 @@ export function Shell() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [theme, setThemeState] = useState<Theme>(currentTheme);
   const [locking, setLocking] = useState(false);
-  const [overlay, setOverlay] = useState<"palette" | "shortcuts" | "vault" | "close-blocked" | null>(null);
+  const [overlay, setOverlay] = useState<
+    "palette" | "shortcuts" | "vault" | "transfer" | "close-blocked" | null
+  >(null);
   const [dragging, setDragging] = useState(false);
   /** The page being moved, while the "move inside" picker is open. */
   const [moving, setMoving] = useState<string | null>(null);
@@ -402,6 +405,18 @@ export function Shell() {
         run: () => setSection("projects"),
       },
       {
+        id: "export-all",
+        group: "Actions",
+        label: "Export everything as Markdown",
+        run: () => setOverlay("transfer"),
+      },
+      {
+        id: "import-markdown",
+        group: "Actions",
+        label: "Import a folder of Markdown",
+        run: () => setOverlay("transfer"),
+      },
+      {
         id: "add-project",
         group: "Actions",
         label: "Add a project folder",
@@ -424,6 +439,12 @@ export function Shell() {
               label: "Export this page as Markdown",
               keys: "Ctrl Shift E",
               run: () => window.dispatchEvent(new Event(EXPORT_PAGE)),
+            },
+            {
+              id: "export-page-tree",
+              group: "Actions",
+              label: "Export this page and its subpages as Markdown",
+              run: () => setOverlay("transfer"),
             },
             {
               id: "subpage",
@@ -596,6 +617,14 @@ export function Shell() {
         />
       )}
       {overlay === "shortcuts" && <ShortcutSheet onClose={() => setOverlay(null)} />}
+      {overlay === "transfer" && (
+        <TransferPanel
+          page={pages.find((page) => page.id === selected) ?? null}
+          onClose={() => setOverlay(null)}
+          onReport={report}
+          onImported={openPage}
+        />
+      )}
       {overlay === "vault" && <VaultPanel onClose={() => setOverlay(null)} onAutoLockChange={setLockAfter} />}
       {overlay === "close-blocked" && (
         <div className="overlay">

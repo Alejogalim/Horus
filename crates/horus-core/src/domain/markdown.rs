@@ -52,6 +52,24 @@ const MARK_ORDER: [&str; 7] = [
 /// the picture's source and its name.
 pub type ImageResolver<'a> = &'a dyn Fn(&str, &str) -> Option<String>;
 
+/// What a link's target means: the page a `[[wiki link]]` or a relative `.md`
+/// path stands for, if one exists.
+pub type LinkResolver<'a> = &'a dyn Fn(&str) -> Option<Uuid>;
+
+/// The ways an import can turn something it reads into a page or a picture.
+/// Every one of them is optional: without them, `[[links]]` stay unresolved
+/// and pictures keep an empty address, which is what the simple entry point
+/// does.
+#[derive(Default, Clone, Copy)]
+pub struct Resolvers<'a> {
+    /// A `[[wiki link]]` target to the page it means.
+    pub link: Option<LinkResolver<'a>>,
+    /// A relative `.md` link destination (as an export writes) to its page.
+    pub path: Option<LinkResolver<'a>>,
+    /// A picture named by a local path, read into the page.
+    pub image: Option<ImageResolver<'a>>,
+}
+
 /// How page links and pictures come out. The defaults reproduce
 /// `lib/markdown.ts` exactly; an export passes resolvers that turn them into
 /// links to the files it wrote.
@@ -633,7 +651,21 @@ pub fn markdown_to_page(
     markdown: &str,
     resolve_link: &dyn Fn(&str) -> Option<Uuid>,
 ) -> Result<Vec<u8>> {
-    let blocks = parse(markdown, resolve_link);
+    markdown_to_page_with(
+        markdown,
+        &Resolvers {
+            link: Some(resolve_link),
+            ..Resolvers::default()
+        },
+    )
+}
+
+/// The same as [`markdown_to_page`], with a way to read a picture a page
+/// refers to into the page itself. The resolver takes the address as written
+/// and the file name, and returns a `data:` URL (or nothing, which leaves the
+/// picture with an empty address).
+pub fn markdown_to_page_with(markdown: &str, resolvers: &Resolvers<'_>) -> Result<Vec<u8>> {
+    let blocks = parse(markdown, *resolvers);
     let doc = Doc::new();
     write_blocks(&doc, &blocks);
     let txn = doc.transact();
@@ -731,19 +763,19 @@ impl Mark {
 /// back where the placeholder lands.
 const LINK_TAG: &str = "horus-page-link";
 
-fn parse(markdown: &str, resolve_link: &dyn Fn(&str) -> Option<Uuid>) -> Vec<Block> {
+fn parse(markdown: &str, resolvers: Resolvers<'_>) -> Vec<Block> {
     // `[[Page]]` is not CommonMark, so it is carved out first: each link
     // becomes an inline HTML placeholder that the builder turns back into a
     // page link. The placeholder holds the index into this list.
     let mut links: Vec<(String, Option<Uuid>)> = Vec::new();
-    let replaced = replace_page_links(markdown, resolve_link, &mut links);
+    let replaced = replace_page_links(markdown, resolvers.link, &mut links);
 
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_STRIKETHROUGH);
 
-    let mut builder = Builder::new(links);
+    let mut builder = Builder::new(links, resolvers);
     for event in Parser::new_ext(&replaced, options) {
         builder.event(event);
     }
@@ -754,7 +786,7 @@ fn parse(markdown: &str, resolve_link: &dyn Fn(&str) -> Option<Uuid>) -> Vec<Blo
 /// what each one resolves to.
 fn replace_page_links(
     markdown: &str,
-    resolve_link: &dyn Fn(&str) -> Option<Uuid>,
+    resolve_link: Option<LinkResolver<'_>>,
     links: &mut Vec<(String, Option<Uuid>)>,
 ) -> String {
     let mut out = String::with_capacity(markdown.len());
@@ -782,7 +814,10 @@ fn replace_page_links(
         }
         let label = if alias.is_empty() { target } else { alias };
         let index = links.len();
-        links.push((label.to_owned(), resolve_link(target)));
+        links.push((
+            label.to_owned(),
+            resolve_link.and_then(|resolve| resolve(target)),
+        ));
         out.push_str(&rest[..start]);
         out.push_str(&format!("<{LINK_TAG}-{index}>"));
         rest = &after[end + 2..];
@@ -813,7 +848,7 @@ enum Frame {
     Cell(Vec<Inline>),
 }
 
-struct Builder {
+struct Builder<'a> {
     stack: Vec<Frame>,
     /// The block being filled with inline runs, if any.
     inlines: Vec<Inline>,
@@ -829,11 +864,16 @@ struct Builder {
     /// Whether the run being read sits between two `==` markers. It carries
     /// over between text events, so `**==x==**` keeps its one highlight.
     in_highlight: bool,
+    /// The page a local `.md` link resolved to, filled by its start event and
+    /// used by its end.
+    pending_page_link: Option<Uuid>,
     links: Vec<(String, Option<Uuid>)>,
+    /// Reads a picture this page refers to into the page.
+    resolvers: Resolvers<'a>,
 }
 
-impl Builder {
-    fn new(links: Vec<(String, Option<Uuid>)>) -> Self {
+impl<'a> Builder<'a> {
+    fn new(links: Vec<(String, Option<Uuid>)>, resolvers: Resolvers<'a>) -> Self {
         Builder {
             stack: vec![Frame::Blocks(Vec::new())],
             inlines: Vec::new(),
@@ -843,7 +883,9 @@ impl Builder {
             heading: None,
             picture: None,
             in_highlight: false,
+            pending_page_link: None,
             links,
+            resolvers,
         }
     }
 
@@ -953,8 +995,16 @@ impl Builder {
             Tag::Strong => self.marks.push(Mark::Bold),
             Tag::Strikethrough => self.marks.push(Mark::Strike),
             Tag::Link { dest_url, .. } => {
-                self.marks.push(Mark::Link);
-                self.link_dest = Some(dest_url.to_string());
+                // A link to a local `.md` file is how an export points at
+                // another page; when it resolves, it becomes a page link
+                // rather than a web-style link.
+                let dest = dest_url.to_string();
+                if let Some(page) = self.resolvers.path.and_then(|resolve| resolve(&dest)) {
+                    self.pending_page_link = Some(page);
+                } else {
+                    self.marks.push(Mark::Link);
+                    self.link_dest = Some(dest);
+                }
             }
             Tag::Image { dest_url, .. } => {
                 self.picture = Some((dest_url.to_string(), String::new()));
@@ -1068,14 +1118,28 @@ impl Builder {
             TagEnd::Strong => self.pop_mark(Mark::Bold),
             TagEnd::Strikethrough => self.pop_mark(Mark::Strike),
             TagEnd::Link => {
-                self.pop_mark(Mark::Link);
-                self.link_dest = None;
+                if let Some(page) = self.pending_page_link.take() {
+                    let label = self.take_last_text();
+                    self.inlines.push(Inline::PageLink {
+                        page_id: Some(page),
+                        label,
+                    });
+                } else {
+                    self.pop_mark(Mark::Link);
+                    self.link_dest = None;
+                }
             }
             TagEnd::Image => {
                 if let Some((src, alt)) = self.picture.take() {
                     let name = file_name(&alt)
                         .or_else(|| file_name(&src))
                         .unwrap_or_else(|| "image".to_owned());
+                    // A local picture is read into the page; anything else is
+                    // left with the address it was written with.
+                    let src = match self.resolvers.image {
+                        Some(resolve) => resolve(&src, &name).unwrap_or_default(),
+                        None => String::new(),
+                    };
                     self.inlines.push(Inline::Picture { src, name });
                 }
             }
@@ -1087,6 +1151,17 @@ impl Builder {
         if let Some(index) = self.marks.iter().rposition(|existing| *existing == mark) {
             self.marks.remove(index);
         }
+    }
+
+    /// The text of the runs a link wrapped, pulled back out so it can become
+    /// a page link's label.
+    fn take_last_text(&mut self) -> String {
+        let mut label = String::new();
+        while let Some(Inline::Text { text, .. }) = self.inlines.last() {
+            label.insert_str(0, text);
+            self.inlines.pop();
+        }
+        label
     }
 
     /// A tight list item or a table cell has no paragraph of its own in the

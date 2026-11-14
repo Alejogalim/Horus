@@ -26,6 +26,7 @@ mod markdown_test;
 mod preview;
 mod projects;
 mod summary;
+mod transfer;
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
 pub use git::{git_info, ChangedFile, Commit, GitInfo};
 pub use index::{PageGraph, SearchHit, INDEX_BATCH, MAX_SEARCH_RESULTS};
@@ -40,6 +41,9 @@ pub use projects::{FileEntry, ProjectSummary, MAX_DIR_ENTRIES};
 pub use summary::{
     folder_modified_ms, folder_summary, FileInfo, FolderSummary, LanguageInfo, ReadmeExcerpt,
     MAX_WALK_ENTRIES,
+};
+pub use transfer::{
+    checked_root, ExportSummary, ImportSummary, ASSETS_DIR, INDEX_FILE, MAX_IMPORT_PAGES,
 };
 
 /// Pending updates are folded into `page_docs` once a page reaches this many.

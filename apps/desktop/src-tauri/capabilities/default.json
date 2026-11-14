@@ -45,6 +45,8 @@
     "allow-project-rename",
     "allow-project-relink",
     "allow-export-markdown",
+    "allow-export-pages-markdown",
+    "allow-import-markdown-folder",
     "allow-app-close-ready"
   ]
 }

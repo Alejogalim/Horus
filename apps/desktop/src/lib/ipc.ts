@@ -13,6 +13,8 @@ import {
   type ProjectFileDto_Serialize,
   type TextPreviewDto,
   type VaultStatus,
+  type ExportSummaryDto,
+  type ImportSummaryDto,
 } from "./bindings";
 import { base64ToBytes, bytesToBase64 } from "./base64";
 
@@ -64,6 +66,21 @@ export interface FileEntry {
   /** Relative to the project folder, `/` separated. */
   relPath: string;
   isDir: boolean;
+}
+
+export interface ExportSummary {
+  pages: number;
+  pictures: number;
+  skipped: number;
+}
+
+export interface ImportSummary {
+  rootPageId: string;
+  pages: number;
+  linksResolved: number;
+  linksUnresolved: number;
+  pictures: number;
+  skipped: number;
 }
 
 export interface PageState {
@@ -133,6 +150,21 @@ function toSnippet(raw: string): SearchHit["snippet"] {
   return pieces;
 }
 
+function toExportSummary(dto: ExportSummaryDto): ExportSummary {
+  return { pages: dto.pages, pictures: dto.pictures, skipped: dto.skipped };
+}
+
+function toImportSummary(dto: ImportSummaryDto): ImportSummary {
+  return {
+    rootPageId: dto.root_page_id,
+    pages: dto.pages,
+    linksResolved: dto.links_resolved,
+    linksUnresolved: dto.links_unresolved,
+    pictures: dto.pictures,
+    skipped: dto.skipped,
+  };
+}
+
 const done = (): undefined => undefined;
 
 export const ipc = {
@@ -189,6 +221,22 @@ export const ipc = {
   /** Opens the system save dialog. Resolves to false if it was cancelled. */
   exportMarkdown: (suggestedName: string, markdown: string): Promise<boolean> =>
     call(commands.exportMarkdown(suggestedName, markdown)),
+  /**
+   * Writes a page tree (with `pageId`) or every page (with null) as a folder
+   * of Markdown files. Resolves to null if the folder dialog was cancelled.
+   */
+  exportPagesMarkdown: async (
+    pageId: string | null,
+    folderName: string,
+  ): Promise<ExportSummary | null> => {
+    const summary = await call(commands.exportPagesMarkdown(pageId, folderName));
+    return summary && toExportSummary(summary);
+  },
+  /** Imports a folder of Markdown. Resolves to null if the dialog was cancelled. */
+  importMarkdownFolder: async (): Promise<ImportSummary | null> => {
+    const summary = await call(commands.importMarkdownFolder());
+    return summary && toImportSummary(summary);
+  },
   pageRename: (pageId: string, title: string): Promise<void> =>
     call(commands.pageRename(pageId, title)).then(done),
   pageSetPinned: (pageId: string, pinned: boolean): Promise<void> =>
