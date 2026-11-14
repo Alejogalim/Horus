@@ -37,10 +37,10 @@ mod templates;
 mod transfer;
 pub use crate::projects::{FileEntry, ProjectSummary, MAX_DIR_ENTRIES};
 pub use backup::{
-    apply_retention, copy_backup_to, list_backups, list_backups_everywhere, read_manifest,
-    restore_backup, restore_backup_from, second_backups_root, BackupEntry, BackupInfo,
-    BackupLocation, VerificationManifest, BACKUP_DIR, BACKUP_INTERVAL_MS, DAILY_KEPT_MS,
-    SECOND_BACKUP_SUBDIR, VERIFY_STEP_BUDGET, WEEKLY_KEPT_MS,
+    apply_retention, copy_backup_from_second, copy_backup_to, list_backups,
+    list_backups_everywhere, read_manifest, restore_backup, restore_backup_from,
+    second_backups_root, BackupEntry, BackupInfo, BackupLocation, VerificationManifest, BACKUP_DIR,
+    BACKUP_INTERVAL_MS, DAILY_KEPT_MS, SECOND_BACKUP_SUBDIR, VERIFY_STEP_BUDGET, WEEKLY_KEPT_MS,
 };
 pub use collections::{
     apply as apply_view, collection_csv, guess_field_type, import_csv, matches as entry_matches,

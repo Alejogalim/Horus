@@ -92,7 +92,7 @@ export const commands = {
 	 *  Replace the vault with a backup. Only while locked; the files replaced are
 	 *  kept in `backups/replaced-<time>/`.
 	 */
-	backupRestore: (name: string) => __TAURI_INVOKE<null>("backup_restore", { name }),
+	backupRestore: (name: string, source: string) => __TAURI_INVOKE<null>("backup_restore", { name, source }),
 	hardeningStatus: () => __TAURI_INVOKE<HardeningStatusDto_Serialize>("hardening_status"),
 	/**
 	 *  Change the idle limit. The choices are the ones the panel offers; anything

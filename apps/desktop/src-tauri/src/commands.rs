@@ -839,7 +839,11 @@ pub async fn backup_now(app: tauri::AppHandle, state: State<'_, AppState>) -> Ip
 /// kept in `backups/replaced-<time>/`.
 #[tauri::command]
 #[specta::specta]
-pub async fn backup_restore(state: State<'_, AppState>, name: String) -> IpcResult<()> {
+pub async fn backup_restore(
+    state: State<'_, AppState>,
+    name: String,
+    source: String,
+) -> IpcResult<()> {
     // Holding the unlock slot keeps an unlock from opening the database
     // while its files are being swapped.
     let ticket = match state.session.begin() {
@@ -852,12 +856,28 @@ pub async fn backup_restore(state: State<'_, AppState>, name: String) -> IpcResu
         }
         _ => return Err(IpcError::new(ErrorCode::Busy, "an unlock is in progress")),
     };
+    if source != "local" && source != "second" {
+        state.session.finish(ticket, None);
+        return Err(IpcError::new(
+            ErrorCode::InvalidInput,
+            "that is not a backup location",
+        ));
+    }
     let dir = state.data_dir.clone();
-    // A backup that lives only in the second folder is copied into the data
-    // folder first, so the restore itself always works on local files.
+    // The copy the person chose is the one that gets used. A second-folder
+    // backup is copied into the data folder first, replacing a local copy of
+    // the same name, so the restore itself always runs on local files.
     let second = state.hardening_settings().second_folder;
     let result = tauri::async_runtime::spawn_blocking(move || {
-        domain::restore_backup_from(&dir, second.as_deref(), &name)
+        if source == "second" {
+            let second = second
+                .as_deref()
+                .ok_or(horus_core::Error::BackupNotFound(name.clone()))?;
+            domain::copy_backup_from_second(second, &dir, &name)?;
+            domain::restore_backup(&dir, &name)
+        } else {
+            domain::restore_backup_from(&dir, second.as_deref(), &name)
+        }
     })
     .await;
     state.session.finish(ticket, None);

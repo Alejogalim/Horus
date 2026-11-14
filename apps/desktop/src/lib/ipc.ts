@@ -1190,7 +1190,9 @@ export const ipc = {
   vaultHasRecoveryKey: (): Promise<boolean> => call(commands.vaultHasRecoveryKey()),
   backupList: async (): Promise<Backup[]> => (await call(commands.backupList())).map(toBackup),
   backupNow: async (): Promise<Backup> => toBackup(await call(commands.backupNow())),
-  backupRestore: (name: string): Promise<void> => call(commands.backupRestore(name)).then(done),
+  /** Restores the copy the person picked, from the data folder or the second one. */
+  backupRestore: (name: string, source: Backup["source"]): Promise<void> =>
+    call(commands.backupRestore(name, source)).then(done),
   hardeningStatus: async (): Promise<HardeningStatus> =>
     toHardeningStatus(await call(commands.hardeningStatus())),
   hardeningSetAutoLock: async (minutes: number): Promise<HardeningStatus> =>

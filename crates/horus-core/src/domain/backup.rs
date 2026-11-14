@@ -699,17 +699,46 @@ pub fn restore_backup_from(vault_dir: &Path, second: Option<&Path>, name: &str) 
     let local = backups_dir(vault_dir).join(name);
     if !local.join(DATABASE_FILE).is_file() {
         if let Some(second) = second {
-            let source = second_backups_root(second).join(name);
-            if source.join(DATABASE_FILE).is_file() && source.join(HEADER_FILE).is_file() {
-                let target = backups_dir(vault_dir).join(name);
-                if target.exists() {
-                    let _ = fs::remove_dir_all(&target);
-                }
-                copy_tree(&source, &target)?;
-            }
+            copy_backup_from_second(second, vault_dir, name)?;
         }
     }
     restore_backup(vault_dir, name)
+}
+
+/// Copy one backup from the second folder into the data folder, replacing a
+/// local copy of the same name. This is the explicit choice a person makes in
+/// the restore list: the copy they picked is the one that gets used, even if
+/// the local copy is damaged. The copy is staged first, so a failed copy leaves
+/// the local backup as it was.
+pub fn copy_backup_from_second(second: &Path, vault_dir: &Path, name: &str) -> Result<()> {
+    valid_backup_name(name)?;
+    let source = second_backups_root(second).join(name);
+    if !source.join(DATABASE_FILE).is_file() || !source.join(HEADER_FILE).is_file() {
+        return Err(Error::BackupNotFound(name.to_owned()));
+    }
+    let root = backups_dir(vault_dir);
+    fs::create_dir_all(&root)?;
+    let target = root.join(name);
+    let temp = root.join(format!(".{name}.incoming-{}", std::process::id()));
+    if temp.exists() {
+        fs::remove_dir_all(&temp)?;
+    }
+    let result = (|| -> Result<()> {
+        copy_tree(&source, &temp)?;
+        for file in [DATABASE_FILE, HEADER_FILE] {
+            fs::File::open(temp.join(file))?.sync_all()?;
+        }
+        if target.exists() {
+            fs::remove_dir_all(&target)?;
+        }
+        fs::rename(&temp, &target)?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_dir_all(&temp);
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// Copy a folder tree, creating the destination. Files keep their bytes and
@@ -1086,6 +1115,33 @@ mod tests {
         assert_eq!(titles(&ws), ["From the second folder"]);
         // The backup now also lives in the data folder.
         assert!(backups_dir(dir.path()).join(&backup.name).exists());
+    }
+
+    #[test]
+    fn an_explicit_second_restore_replaces_a_damaged_local_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let mut ws = create(dir.path());
+        ws.create_page("Only the good copy has this", None, None)
+            .unwrap();
+        let backup = ws.backup(dir.path()).unwrap();
+        copy_backup_to(second.path(), dir.path(), &backup.name).unwrap();
+        // Damage the local copy: the person picks the second folder's copy.
+        let local_db = backups_dir(dir.path())
+            .join(&backup.name)
+            .join(DATABASE_FILE);
+        let mut bytes = fs::read(&local_db).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 0xff;
+        fs::write(&local_db, bytes).unwrap();
+        drop(ws);
+
+        copy_backup_from_second(second.path(), dir.path(), &backup.name).unwrap();
+        restore_backup(dir.path(), &backup.name).unwrap();
+        let ws =
+            Workspace::open(vault::unlock(dir.path(), &pass("correct horse battery")).unwrap())
+                .unwrap();
+        assert_eq!(titles(&ws), ["Only the good copy has this"]);
     }
 
     #[test]

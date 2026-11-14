@@ -136,7 +136,7 @@ export function UnlockScreen({ mode, onUnlocked }: Props) {
     setBusy(true);
     setFailure(null);
     try {
-      await ipc.backupRestore(backup.name);
+      await ipc.backupRestore(backup.name, backup.source);
       // Start over: the vault on disk is a different one now.
       window.location.reload();
     } catch {
