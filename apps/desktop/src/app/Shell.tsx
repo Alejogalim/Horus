@@ -15,7 +15,6 @@ import { sameProjects } from "../features/projects/graphModel";
 import { ConnectedAppsPanel } from "../features/apps/ConnectedAppsPanel";
 import { KeysScreen } from "../features/keys/KeysScreen";
 import { VaultPanel } from "../features/vault/VaultPanel";
-import { autoLockMinutes, shouldLock } from "../lib/autoLock";
 import {
   ipc,
   onDocumentsChanged,
@@ -128,7 +127,6 @@ export function Shell() {
   const [dragging, setDragging] = useState(false);
   /** The page being moved, while the "move inside" picker is open. */
   const [moving, setMoving] = useState<string | null>(null);
-  const [lockAfter, setLockAfter] = useState(autoLockMinutes);
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
 
   const report = useCallback((message: string) => setToast({ message, id: Date.now() }), []);
@@ -465,25 +463,25 @@ export function Shell() {
     window.location.reload();
   }, [report]);
 
-  // Auto-lock: note the time of the last key press or pointer use, and lock
-  // once it is further back than the chosen limit.
-  const lastActivity = useRef(0);
+  // The idle timer lives in Rust. The webview only says "the person is here",
+  // throttled to once every few seconds; a reload cannot reset the backend's
+  // clock, and requests from paired apps never send a ping.
+  const pingedAt = useRef(0);
   useEffect(() => {
-    if (lockAfter === 0) return;
-    const touch = () => {
-      lastActivity.current = Date.now();
+    const PING_MS = 4_000;
+    const ping = () => {
+      const now = Date.now();
+      if (now - pingedAt.current < PING_MS) return;
+      pingedAt.current = now;
+      void ipc.hardeningActivityPing().catch(() => undefined);
     };
-    touch();
-    const events = ["keydown", "pointerdown", "pointermove", "wheel"] as const;
-    for (const name of events) window.addEventListener(name, touch, { passive: true, capture: true });
-    const timer = window.setInterval(() => {
-      if (shouldLock(lastActivity.current, Date.now(), lockAfter)) void lock();
-    }, 15_000);
+    ping();
+    const events = ["keydown", "pointerdown", "pointermove", "wheel", "focus"] as const;
+    for (const name of events) window.addEventListener(name, ping, { passive: true, capture: true });
     return () => {
-      for (const name of events) window.removeEventListener(name, touch, { capture: true });
-      window.clearInterval(timer);
+      for (const name of events) window.removeEventListener(name, ping, { capture: true });
     };
-  }, [lock, lockAfter]);
+  }, []);
 
   // A window close that was stopped because saving failed: let the person choose.
   useEffect(() => {
@@ -1076,11 +1074,7 @@ export function Shell() {
         />
       )}
       {overlay === "vault" && (
-        <VaultPanel
-          onClose={() => setOverlay(null)}
-          onAutoLockChange={setLockAfter}
-          onSemanticReady={markSemanticReady}
-        />
+        <VaultPanel onClose={() => setOverlay(null)} onSemanticReady={markSemanticReady} />
       )}
       {overlay === "apps" && (
         <ConnectedAppsPanel

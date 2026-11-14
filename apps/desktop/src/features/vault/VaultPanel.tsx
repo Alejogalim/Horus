@@ -1,13 +1,17 @@
 import { useEffect, useState, type SubmitEventHandler } from "react";
 import { Icon } from "../../components/Icon";
+import { AUTO_LOCK_CHOICES, AUTO_LOCK_DEFAULT, autoLockLabel } from "../../lib/autoLock";
 import {
-  AUTO_LOCK_CHOICES,
-  autoLockLabel,
-  autoLockMinutes,
-  setAutoLockMinutes,
-} from "../../lib/autoLock";
-import { IpcCallError, ipc, type Backup, type SemanticStatus } from "../../lib/ipc";
+  IpcCallError,
+  ipc,
+  onBackupChanged,
+  type Backup,
+  type HardeningStatus,
+  type PassphraseStrength,
+  type SemanticStatus,
+} from "../../lib/ipc";
 import { indexPercent, sizeLabel } from "../../lib/semantic";
+import { PassphraseMeter } from "./PassphraseMeter";
 import { RecoveryKeyCard } from "./RecoveryKeyCard";
 
 const MIN_LENGTH = 8;
@@ -41,30 +45,36 @@ function Status({ note }: { note: Note | null }) {
 
 interface Props {
   onClose: () => void;
-  /** Tells the shell the auto-lock choice changed. */
-  onAutoLockChange: (minutes: number) => void;
   /** Tells the shell the model is now loaded, so "by meaning" can appear. */
   onSemanticReady?: () => void;
 }
 
-/** Vault settings: passphrase, recovery key, auto-lock and backups. */
-export function VaultPanel({ onClose, onAutoLockChange, onSemanticReady }: Props) {
-  const [busy, setBusy] = useState<"passphrase" | "recovery" | "backup" | null>(null);
+/** Vault settings: passphrase, recovery key, auto-lock, system lock, backups. */
+export function VaultPanel({ onClose, onSemanticReady }: Props) {
+  const [busy, setBusy] = useState<"passphrase" | "recovery" | "backup" | "folder" | null>(null);
   const [passNote, setPassNote] = useState<Note | null>(null);
   const [keyNote, setKeyNote] = useState<Note | null>(null);
   const [backupNote, setBackupNote] = useState<Note | null>(null);
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [newKey, setNewKey] = useState<string | null>(null);
-  const [minutes, setMinutes] = useState(autoLockMinutes);
+  const [hardening, setHardening] = useState<HardeningStatus | null>(null);
+  const [nextPassphrase, setNextPassphrase] = useState("");
+  const [nextStrength, setNextStrength] = useState<PassphraseStrength | null>(null);
+  const [allowWeak, setAllowWeak] = useState(false);
   const [backups, setBackups] = useState<Backup[] | null>(null);
   const [location, setLocation] = useState("");
   const [semantic, setSemantic] = useState<SemanticStatus | null>(null);
   const [semanticBusy, setSemanticBusy] = useState<"download" | "prepare" | "index" | null>(null);
   const [semanticNote, setSemanticNote] = useState<Note | null>(null);
 
+  const minutes = hardening?.autoLockMinutes ?? AUTO_LOCK_DEFAULT;
+  const lockOnSleep = hardening?.lockOnSleep ?? true;
+  const newestBackup = hardening?.newestBackup ?? null;
+
   useEffect(() => {
     ipc.vaultHasRecoveryKey().then(setHasKey, () => undefined);
     ipc.backupList().then(setBackups, () => setBackups([]));
+    ipc.hardeningStatus().then(setHardening, () => undefined);
     ipc.vaultLocation().then(setLocation, () => undefined);
     ipc.semanticStatus().then(
       (status) => {
@@ -74,6 +84,26 @@ export function VaultPanel({ onClose, onAutoLockChange, onSemanticReady }: Props
       () => undefined,
     );
   }, [onSemanticReady]);
+
+  // A backup's copy or check moves on by itself; refresh what the panel shows.
+  useEffect(
+    () =>
+      onBackupChanged(() => {
+        ipc.backupList().then(setBackups, () => undefined);
+        ipc.hardeningStatus().then(setHardening, () => undefined);
+      }),
+    [],
+  );
+
+  // The system lock listeners report readiness a moment after launch, and a
+  // backup's check can finish without announcing it. A cheap poll keeps the
+  // panel honest.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      ipc.hardeningStatus().then(setHardening, () => undefined);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // While the model downloads, its size on disk is the only honest progress:
   // poll it, since the vault lock is free and status stays cheap.
@@ -152,15 +182,19 @@ export function VaultPanel({ onClose, onAutoLockChange, onSemanticReady }: Props
     }
   };
 
-  // Passphrases are read from the form and sent once, never kept in state.
+  // The passphrase is sent once and cleared; the meter only reads it while it
+  // is being typed.
   const changePassphrase: SubmitEventHandler<HTMLFormElement> = async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
     const current = String(data.get("current") ?? "");
-    const next = String(data.get("next") ?? "");
+    const next = nextPassphrase;
     const repeat = String(data.get("repeat") ?? "");
     form.reset();
+    setNextPassphrase("");
+    setNextStrength(null);
+    setAllowWeak(false);
     if (next !== repeat) {
       setPassNote({ text: "The two new passphrases don't match.", bad: true });
       return;
@@ -213,9 +247,16 @@ export function VaultPanel({ onClose, onAutoLockChange, onSemanticReady }: Props
     setBusy("backup");
     setBackupNote(null);
     try {
-      await ipc.backupNow();
+      const backup = await ipc.backupNow();
       setBackups(await ipc.backupList());
-      setBackupNote({ text: "Backup made.", bad: false });
+      setHardening(await ipc.hardeningStatus());
+      setBackupNote({
+        text:
+          backup.source === "local"
+            ? "Backup made. Its check runs in the background."
+            : "Backup made.",
+        bad: false,
+      });
     } catch {
       setBackupNote({ text: "The backup couldn't be made.", bad: true });
     } finally {
@@ -223,10 +264,45 @@ export function VaultPanel({ onClose, onAutoLockChange, onSemanticReady }: Props
     }
   };
 
-  const chooseMinutes = (value: number) => {
-    setAutoLockMinutes(value);
-    setMinutes(value);
-    onAutoLockChange(value);
+  const chooseMinutes = async (value: number) => {
+    try {
+      setHardening(await ipc.hardeningSetAutoLock(value));
+    } catch {
+      setPassNote({ text: "The auto-lock choice couldn't be saved.", bad: true });
+    }
+  };
+
+  const toggleLockOnSleep = async () => {
+    const enabled = !(hardening?.lockOnSleep ?? true);
+    try {
+      setHardening(await ipc.hardeningSetLockOnSleep(enabled));
+    } catch {
+      setPassNote({ text: "The sleep-lock choice couldn't be saved.", bad: true });
+    }
+  };
+
+  const chooseSecondFolder = async () => {
+    setBusy("folder");
+    setBackupNote(null);
+    try {
+      const status = await ipc.backupSecondFolderPick();
+      if (status) setHardening(status);
+    } catch {
+      setBackupNote({ text: "That folder couldn't be used.", bad: true });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const clearSecondFolder = async () => {
+    setBusy("folder");
+    try {
+      setHardening(await ipc.backupSecondFolderClear());
+    } catch {
+      setBackupNote({ text: "The second folder couldn't be cleared.", bad: true });
+    } finally {
+      setBusy(null);
+    }
   };
 
   return (
@@ -257,14 +333,42 @@ export function VaultPanel({ onClose, onAutoLockChange, onSemanticReady }: Props
                   minLength={MIN_LENGTH}
                   autoComplete="new-password"
                   className="field-input"
+                  value={nextPassphrase}
+                  onChange={(event) => {
+                    setNextPassphrase(event.target.value);
+                    setAllowWeak(false);
+                  }}
                 />
               </label>
+              <PassphraseMeter value={nextPassphrase} onStrength={setNextStrength} />
+              {nextPassphrase.length >= MIN_LENGTH &&
+                nextStrength !== null &&
+                nextStrength.level < 2 &&
+                !allowWeak && (
+                  <p className="strength-weak" role="status">
+                    <Icon name="alert" />
+                    This passphrase would be easy to guess.
+                    <button type="button" className="link" onClick={() => setAllowWeak(true)}>
+                      Use it anyway
+                    </button>
+                  </p>
+                )}
               <label className="field">
                 <span className="field-label">Repeat new passphrase</span>
                 <input name="repeat" type="password" required autoComplete="new-password" className="field-input" />
               </label>
               <Status note={passNote} />
-              <button type="submit" className="btn btn-quiet" disabled={busy !== null}>
+              <button
+                type="submit"
+                className="btn btn-quiet"
+                disabled={
+                  busy !== null ||
+                  (nextPassphrase.length >= MIN_LENGTH &&
+                    nextStrength !== null &&
+                    nextStrength.level < 2 &&
+                    !allowWeak)
+                }
+              >
                 {busy === "passphrase" ? "Changing…" : "Change passphrase"}
               </button>
             </form>
@@ -303,7 +407,10 @@ export function VaultPanel({ onClose, onAutoLockChange, onSemanticReady }: Props
 
           <section className="panel-section">
             <h3 className="sheet-title">Auto-lock</h3>
-            <p className="panel-text">Lock the vault when the keyboard and pointer have been still for a while.</p>
+            <p className="panel-text">
+              Lock the vault when the keyboard and pointer have been still for a while. The timer runs in Horus's
+              backend, so reloading the window does not reset it; requests from connected apps never count as activity.
+            </p>
             <div className="choices" role="radiogroup" aria-label="Lock after">
               {AUTO_LOCK_CHOICES.map((choice) => (
                 <button
@@ -311,12 +418,29 @@ export function VaultPanel({ onClose, onAutoLockChange, onSemanticReady }: Props
                   role="radio"
                   aria-checked={minutes === choice}
                   className="choice"
-                  onClick={() => chooseMinutes(choice)}
+                  onClick={() => void chooseMinutes(choice)}
                 >
                   {autoLockLabel(choice)}
                 </button>
               ))}
             </div>
+            <p className="panel-text panel-spaced">Lock when the computer sleeps or the screen locks.</p>
+            <button
+              role="switch"
+              aria-checked={lockOnSleep}
+              className="choice"
+              onClick={() => void toggleLockOnSleep()}
+            >
+              {lockOnSleep ? "On" : "Off"}
+            </button>
+            {hardening && !hardening.systemLockSupported && (
+              <p className="panel-text panel-warn">System lock events are not supported yet on this computer.</p>
+            )}
+            {hardening?.systemLockSupported && !hardening.systemLockAvailable && (
+              <p className="panel-text panel-warn">
+                System lock events are not available on this computer.
+              </p>
+            )}
           </section>
 
           <section className="panel-section">
@@ -401,20 +525,65 @@ export function VaultPanel({ onClose, onAutoLockChange, onSemanticReady }: Props
           <section className="panel-section">
             <h3 className="sheet-title">Backups</h3>
             <p className="panel-text">
-              One is made each day you unlock the vault, and the newest 7 are kept. They are encrypted like the vault
-              and live on this disk, so copy the folder elsewhere to be safe if the disk fails. To go back to one,
-              lock the vault and choose “Restore a backup”.
+              One is made each day you unlock the vault. Every backup from the last week is kept, then one per week
+              for four weeks. Each one is checked once: its database is opened, its project store quick-checked, and
+              every encrypted document decrypted to prove its seal. To go back to one, lock the vault and choose
+              “Restore a backup”.
             </p>
             {location && <p className="panel-path">{location}/backups</p>}
             <ul className="backup-list">
               {backups?.map((backup) => (
-                <li key={backup.name} className="backup-row backup-row-static">
-                  <span>{BACKUP_DATE.format(new Date(backup.createdAt))}</span>
+                <li key={`${backup.source}-${backup.name}`} className="backup-row backup-row-static">
+                  <span>
+                    {BACKUP_DATE.format(new Date(backup.createdAt))}
+                    {backup.source === "second" && <span className="backup-where"> · second folder</span>}
+                  </span>
                   <span className="backup-size">{size(backup.sizeBytes)}</span>
                 </li>
               ))}
               {backups?.length === 0 && <li className="inspector-none">No backups yet</li>}
             </ul>
+            {newestBackup && (
+              <p
+                className={
+                  newestBackup.verified === false ? "notice" : "panel-text backup-check"
+                }
+              >
+                <Icon name={newestBackup.verified === false ? "alert" : "check"} />
+                {newestBackup.verified === null
+                  ? "The newest backup is being checked."
+                  : newestBackup.verified
+                    ? "The newest backup is verified."
+                    : `The newest backup failed its check${newestBackup.failure ? `: ${newestBackup.failure}` : "."}`}
+              </p>
+            )}
+            <p className="panel-text panel-spaced">
+              Second folder: {hardening?.secondFolder ?? "not set"}
+            </p>
+            <div className="choices">
+              <button
+                className="btn btn-quiet"
+                disabled={busy !== null}
+                onClick={() => void chooseSecondFolder()}
+              >
+                {busy === "folder" ? "Choosing…" : hardening?.secondFolder ? "Change folder" : "Choose folder"}
+              </button>
+              {hardening?.secondFolder && (
+                <button
+                  className="btn btn-quiet"
+                  disabled={busy !== null}
+                  onClick={() => void clearSecondFolder()}
+                >
+                  Stop copying
+                </button>
+              )}
+            </div>
+            {hardening?.secondFolderError && (
+              <p className="notice">
+                <Icon name="alert" />
+                Second folder not reachable: {hardening.secondFolderError}
+              </p>
+            )}
             <Status note={backupNote} />
             <button className="btn btn-quiet" disabled={busy !== null} onClick={() => void backupNow()}>
               {busy === "backup" ? "Backing up…" : "Back up now"}

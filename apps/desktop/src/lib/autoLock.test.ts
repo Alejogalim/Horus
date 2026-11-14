@@ -1,24 +1,17 @@
-// @vitest-environment happy-dom
-import { beforeEach, expect, test } from "vitest";
-import { AUTO_LOCK_DEFAULT, autoLockMinutes, setAutoLockMinutes, shouldLock } from "./autoLock";
+import { expect, test } from "vitest";
+import { AUTO_LOCK_CHOICES, AUTO_LOCK_DEFAULT, autoLockLabel } from "./autoLock";
 
-beforeEach(() => localStorage.clear());
-
-test("locks only after the full idle time, and never when turned off", () => {
-  const start = 1_000_000;
-  expect(shouldLock(start, start + 14 * 60_000, 15)).toBe(false);
-  expect(shouldLock(start, start + 15 * 60_000, 15)).toBe(true);
-  expect(shouldLock(start, start + 24 * 60 * 60_000, 0)).toBe(false);
+test("the choices are the ones the backend accepts, including never", () => {
+  expect(AUTO_LOCK_CHOICES).toEqual([5, 15, 30, 60, 0]);
+  expect(AUTO_LOCK_CHOICES).toContain(AUTO_LOCK_DEFAULT);
+  // 0 means never and must always be offered.
+  expect(AUTO_LOCK_CHOICES).toContain(0);
 });
 
-test("the preference falls back to the default for missing or odd values", () => {
-  expect(autoLockMinutes()).toBe(AUTO_LOCK_DEFAULT);
-  setAutoLockMinutes(0);
-  expect(autoLockMinutes()).toBe(0);
-  setAutoLockMinutes(30);
-  expect(autoLockMinutes()).toBe(30);
-  localStorage.setItem("horus.autoLockMinutes", "7");
-  expect(autoLockMinutes()).toBe(AUTO_LOCK_DEFAULT);
-  localStorage.setItem("horus.autoLockMinutes", "abc");
-  expect(autoLockMinutes()).toBe(AUTO_LOCK_DEFAULT);
+test("every choice has a calm label", () => {
+  expect(autoLockLabel(0)).toBe("Never");
+  expect(autoLockLabel(5)).toBe("After 5 minutes");
+  expect(autoLockLabel(15)).toBe("After 15 minutes");
+  expect(autoLockLabel(30)).toBe("After 30 minutes");
+  expect(autoLockLabel(60)).toBe("After 1 hour");
 });

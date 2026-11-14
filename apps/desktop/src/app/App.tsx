@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { HorusMark } from "../components/HorusMark";
 import { UnlockScreen } from "../features/vault/UnlockScreen";
 import { Shell } from "./Shell";
-import { ipc, type VaultStatus } from "../lib/ipc";
+import { ipc, onVaultLocked, type VaultStatus } from "../lib/ipc";
 
 type View = VaultStatus | "loading" | "failed";
 
@@ -15,6 +15,10 @@ export function App() {
       .then(setView)
       .catch(() => setView("failed"));
   }, []);
+
+  // The vault can lock itself while the owner is away (sleep, screen lock,
+  // idle). Reloading discards every decrypted value and shows the gate again.
+  useEffect(() => onVaultLocked(() => window.location.reload()), []);
 
   if (view === "loading") {
     return (
