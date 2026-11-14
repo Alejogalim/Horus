@@ -1,23 +1,15 @@
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useLayoutEffect, useRef, useState } from "react";
 import type { Workspace } from "../../app/Shell";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
 import { ipc, type Page } from "../../lib/ipc";
-import type { SaveState } from "./PageEditor";
+import { treeRows } from "../../lib/pageTree";
 // The editor (Tiptap, ProseMirror, Yjs) is the heaviest part; load it on demand.
 const PageEditor = lazy(() => import("./PageEditor").then((m) => ({ default: m.PageEditor })));
 
 const SHORT_DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TRASH_DAYS = 30;
-
-const SAVE_LABEL: Record<SaveState, string> = {
-  idle: "",
-  pending: "saving",
-  saving: "saving",
-  saved: "saved",
-  error: "not saved",
-};
 
 function EditorSkeleton() {
   return (
@@ -34,18 +26,10 @@ function daysLeft(page: Page): string {
   return left <= 1 ? "last day" : `${left} days left`;
 }
 
-export function LifeScreen({ workspace }: { workspace: Workspace }) {
+export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: Workspace }) {
   const { pages, projects, loaded, selected, sidebarOpen } = workspace;
-  const [saveState, setSaveState] = useState<SaveState>("idle");
   /** The trash, while its view is open. */
   const [trash, setTrash] = useState<Page[] | null>(null);
-
-  // A different page starts with a clean save indicator.
-  const [shown, setShown] = useState(selected);
-  if (shown !== selected) {
-    setShown(selected);
-    setSaveState("idle");
-  }
 
   const openTrash = async () => {
     try {
@@ -83,7 +67,22 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
   const listRef = useRef<HTMLUListElement>(null);
   const pillRef = useRef<HTMLSpanElement>(null);
   const pillPlaced = useRef(false);
-  const order = pages.map((page) => page.id).join();
+  // Collapsed pages hide their subpages, except on the way to the open page.
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const ancestors = new Set<string>();
+  for (let at = pages.find((p) => p.id === selected); at?.parentId && !ancestors.has(at.parentId); ) {
+    ancestors.add(at.parentId);
+    at = pages.find((p) => p.id === at?.parentId);
+  }
+  const rows = treeRows(pages, new Set([...collapsed].filter((id) => !ancestors.has(id))));
+  const toggle = (pageId: string) =>
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (!next.delete(pageId)) next.add(pageId);
+      return next;
+    });
+  const order = rows.map((row) => row.page.id).join();
+  const trashOpen = trash !== null;
   useLayoutEffect(() => {
     const pill = pillRef.current;
     const row = listRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
@@ -95,9 +94,16 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
     }
     const list = listRef.current;
     if (!list) return;
-    // Measured from the list itself: offsetTop would be relative to the row's
-    // own animated list item.
-    const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+    // Sum offsetTop up to the list: that is the resting layout position, so
+    // the rows' entry animation (a transform) cannot shift the marker.
+    let top = 0;
+    for (
+      let node: HTMLElement | null = row;
+      node && node !== list;
+      node = node.offsetParent as HTMLElement | null
+    ) {
+      top += node.offsetTop;
+    }
     // First placement appears in place; later ones slide.
     if (!pillPlaced.current) pill.style.transition = "none";
     pill.style.transform = `translateY(${top}px)`;
@@ -108,11 +114,12 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
       pill.style.transition = "";
       pillPlaced.current = true;
     }
-  }, [selected, order, trash]);
+    // Only a change of selection, of row order, or of the list itself (leaving
+    // the trash) moves the marker; a re-render for anything else leaves it be.
+  }, [selected, order, trashOpen]);
 
   const page = pages.find((candidate) => candidate.id === selected) ?? null;
   const projectName = (id: string | null) => projects.find((project) => project.id === id)?.name;
-  const firstUnpinned = pages.findIndex((candidate) => !candidate.pinned);
 
   return (
     <>
@@ -168,14 +175,26 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
                 <li className="page-pill" aria-hidden="true">
                   <span ref={pillRef} />
                 </li>
-                {pages.map((item, index) => (
-                  <li key={item.id} className="pages-item">
-                    {index === 0 && item.pinned && <p className="pages-label">Pinned</p>}
-                    {index === firstUnpinned && firstUnpinned > 0 && <p className="pages-label">Pages</p>}
-                    <div className="page-row-wrap">
+                {rows.map(({ page: item, depth, hasChildren }) => (
+                  <li key={item.id} className="pages-item" style={{ paddingLeft: `${Math.min(depth, 6) * 0.85}rem` }}>
+                    <div className="page-row-wrap" data-tree>
+                      {hasChildren ? (
+                        <button
+                          className="twisty"
+                          aria-expanded={!collapsed.has(item.id) || ancestors.has(item.id)}
+                          title={collapsed.has(item.id) ? "Show subpages" : "Hide subpages"}
+                          onClick={() => toggle(item.id)}
+                        >
+                          <Icon name="chevron" />
+                          <span className="sr-only">Subpages of {item.title || "Untitled"}</span>
+                        </button>
+                      ) : (
+                        <span className="twisty" aria-hidden="true" />
+                      )}
                       <button
                         onClick={() => workspace.openPage(item.id)}
                         aria-current={item.id === selected ? "page" : undefined}
+                        data-pinned={item.pinned || undefined}
                         className="page-row"
                       >
                         <span className="page-name">{item.title || "Untitled"}</span>
@@ -188,6 +207,28 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
                         )}
                       </button>
                       <span className="row-actions">
+                        {/* The two rarer actions ride with the selection, so a
+                            narrow row shows only pin and trash on hover. */}
+                        {item.id === selected && (
+                          <>
+                            <button
+                              className="row-btn"
+                              title="New page inside this one"
+                              onClick={() => void workspace.newPage(null, item.id)}
+                            >
+                              <Icon name="plus" />
+                              <span className="sr-only">New page inside {item.title || "Untitled"}</span>
+                            </button>
+                            <button
+                              className="row-btn"
+                              title="Move inside another page"
+                              onClick={() => workspace.chooseParent(item.id)}
+                            >
+                              <Icon name="move" />
+                              <span className="sr-only">Move {item.title || "Untitled"}</span>
+                            </button>
+                          </>
+                        )}
                         <button
                           className="row-btn"
                           aria-pressed={item.pinned}
@@ -244,20 +285,24 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
                 <span className="crumbs-sep" aria-hidden="true">
                   /
                 </span>
+                {[...ancestors].reverse().map((id) => (
+                  <span key={id} className="crumbs-up">
+                    {pages.find((p) => p.id === id)?.title || "Untitled"} /
+                  </span>
+                ))}
                 <span className="crumbs-here">{page.title || "Untitled"}</span>
               </>
             )}
-          </p>
-          <p className="save" data-state={saveState} role="status">
-            {saveState !== "idle" && <span className="save-dot" />}
-            {SAVE_LABEL[saveState]}
           </p>
         </header>
 
         <div className="stage-scroll">
           {page ? (
             <Suspense fallback={<EditorSkeleton />}>
-              <PageEditor key={page.id} page={page} onSaveState={setSaveState} onRename={workspace.renamePage} />
+              <PageEditor key={page.id} page={page} onRename={workspace.renamePage}
+                onReport={workspace.report}
+                pageCount={pages.length}
+              />
             </Suspense>
           ) : (
             <div className="blank">
@@ -292,4 +337,4 @@ export function LifeScreen({ workspace }: { workspace: Workspace }) {
       </main>
     </>
   );
-}
+});

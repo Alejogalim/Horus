@@ -18,8 +18,10 @@ use crate::vault::{self, KdfParams, RecoveryKey, UnlockedVault};
 use crate::{Error, Result};
 
 mod backup;
+mod index;
 mod projects;
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
+pub use index::{PageGraph, SearchHit, INDEX_BATCH, MAX_SEARCH_RESULTS};
 pub use projects::{FileEntry, ProjectSummary, MAX_DIR_ENTRIES};
 
 /// Pending updates are folded into `page_docs` once a page reaches this many.
@@ -30,7 +32,8 @@ pub const MAX_TITLE_CHARS: usize = 200;
 /// Trashed pages are removed for good after this long.
 pub const TRASH_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
-const PAGE_COLUMNS: &str = "id, title, created_at, updated_at, pinned, project_id, deleted_at";
+const PAGE_COLUMNS: &str =
+    "id, title, created_at, updated_at, pinned, project_id, deleted_at, parent_id";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PageSummary {
@@ -42,6 +45,8 @@ pub struct PageSummary {
     pub project_id: Option<Uuid>,
     /// Set while the page is in the trash.
     pub deleted_at: Option<i64>,
+    /// The page this one sits inside, if any.
+    pub parent_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -180,21 +185,31 @@ impl Workspace {
         &self.store
     }
 
-    /// Create a page, optionally as a note of a project.
-    pub fn create_page(&mut self, title: &str, project_id: Option<Uuid>) -> Result<PageSummary> {
+    /// Create a page, optionally as a note of a project and optionally inside
+    /// another page.
+    pub fn create_page(
+        &mut self,
+        title: &str,
+        project_id: Option<Uuid>,
+        parent_id: Option<Uuid>,
+    ) -> Result<PageSummary> {
         let title = clean_title(title)?;
         if let Some(project_id) = project_id {
             projects::ensure_project(self.store.conn(), project_id)?;
         }
+        if let Some(parent_id) = parent_id {
+            ensure_page(self.store.conn(), parent_id)?;
+        }
         let id = Uuid::now_v7();
         let (now, hlc) = self.clock.tick();
         self.store.conn().execute(
-            "INSERT INTO pages (id, title, project_id, created_at, updated_at, hlc, device_id)
-             VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)",
+            "INSERT INTO pages (id, title, project_id, parent_id, created_at, updated_at, hlc, device_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
             params![
                 id.to_string(),
                 title,
                 project_id.map(|p| p.to_string()),
+                parent_id.map(|p| p.to_string()),
                 now,
                 hlc,
                 self.device_id.to_string()
@@ -208,7 +223,44 @@ impl Workspace {
             pinned: false,
             project_id,
             deleted_at: None,
+            parent_id,
         })
+    }
+
+    /// Put a page inside another page, or at the top level (`None`). A page
+    /// cannot be moved inside itself or one of its own subpages.
+    pub fn move_page(&mut self, page_id: Uuid, new_parent: Option<Uuid>) -> Result<()> {
+        if let Some(parent) = new_parent {
+            ensure_page(self.store.conn(), parent)?;
+            let inside_itself: bool = self.store.conn().query_row(
+                "WITH RECURSIVE up(id) AS (
+                     SELECT ?1 UNION SELECT p.parent_id FROM pages p JOIN up ON p.id = up.id
+                     WHERE p.parent_id IS NOT NULL)
+                 SELECT EXISTS (SELECT 1 FROM up WHERE id = ?2)",
+                params![parent.to_string(), page_id.to_string()],
+                |r| r.get(0),
+            )?;
+            if inside_itself {
+                return Err(Error::InvalidInput(
+                    "a page cannot be moved inside itself".into(),
+                ));
+            }
+        }
+        let (_, hlc) = self.clock.tick();
+        let changed = self.store.conn().execute(
+            "UPDATE pages SET parent_id = ?2, hlc = ?3, device_id = ?4
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![
+                page_id.to_string(),
+                new_parent.map(|p| p.to_string()),
+                hlc,
+                self.device_id.to_string()
+            ],
+        )?;
+        if changed == 0 {
+            return Err(Error::PageNotFound(page_id));
+        }
+        Ok(())
     }
 
     /// Live pages: pinned first, then oldest first (UUIDv7 order is creation order).
@@ -228,20 +280,6 @@ impl Workspace {
             .prepare(&format!("SELECT {PAGE_COLUMNS} FROM pages WHERE {filter}"))?;
         let rows = stmt.query_map([], summary_from_row)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-    }
-
-    /// Run `sql` (whose ?1 is the page id, ?2 the time, ?3 the hlc, ?4 the
-    /// device) against one page, failing if it matched no row.
-    fn touch_page(&mut self, page_id: Uuid, sql: &str) -> Result<()> {
-        let (now, hlc) = self.clock.tick();
-        let changed = self.store.conn().execute(
-            sql,
-            params![page_id.to_string(), now, hlc, self.device_id.to_string()],
-        )?;
-        if changed == 0 {
-            return Err(Error::PageNotFound(page_id));
-        }
-        Ok(())
     }
 
     pub fn rename_page(&mut self, page_id: Uuid, title: &str) -> Result<()> {
@@ -277,45 +315,84 @@ impl Workspace {
         Ok(())
     }
 
-    /// Move a page to the trash. It can be restored for [`TRASH_RETENTION_MS`].
+    /// Move a page and its subpages to the trash. They can be restored for
+    /// [`TRASH_RETENTION_MS`].
     pub fn trash_page(&mut self, page_id: Uuid) -> Result<()> {
-        self.touch_page(
-            page_id,
-            "UPDATE pages SET deleted_at = ?2, pinned = 0, hlc = ?3, device_id = ?4
-             WHERE id = ?1 AND deleted_at IS NULL",
-        )
+        ensure_page(self.store.conn(), page_id)?;
+        let (now, hlc) = self.clock.tick();
+        self.store.conn().execute(
+            "WITH RECURSIVE tree(id) AS (
+                 SELECT ?1 UNION ALL
+                 SELECT p.id FROM pages p JOIN tree ON p.parent_id = tree.id
+                 WHERE p.deleted_at IS NULL)
+             UPDATE pages SET deleted_at = ?2, pinned = 0, hlc = ?3, device_id = ?4
+             WHERE id IN (SELECT id FROM tree) AND deleted_at IS NULL",
+            params![page_id.to_string(), now, hlc, self.device_id.to_string()],
+        )?;
+        Ok(())
     }
 
+    /// Ids of a trashed page plus the subpages that went to the trash with it
+    /// (same moment). Subpages trashed separately earlier are not included.
+    fn trashed_together(&self, page_id: Uuid) -> Result<Vec<String>> {
+        let mut stmt = self.store.conn().prepare(
+            "WITH RECURSIVE tree(id, at) AS (
+                 SELECT id, deleted_at FROM pages
+                 WHERE id = ?1 AND deleted_at IS NOT NULL AND purged_at IS NULL
+                 UNION ALL
+                 SELECT p.id, tree.at FROM pages p JOIN tree ON p.parent_id = tree.id
+                 WHERE p.deleted_at = tree.at AND p.purged_at IS NULL)
+             SELECT id FROM tree",
+        )?;
+        let ids = stmt
+            .query_map([page_id.to_string()], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        if ids.is_empty() {
+            return Err(Error::PageNotFound(page_id));
+        }
+        Ok(ids)
+    }
+
+    /// Bring a page back from the trash, with the subpages trashed along with
+    /// it. If the page it used to sit inside is still in the trash, it comes
+    /// back at the top level.
     pub fn restore_page(&mut self, page_id: Uuid) -> Result<()> {
-        self.touch_page(
-            page_id,
-            "UPDATE pages SET deleted_at = NULL, updated_at = ?2, hlc = ?3, device_id = ?4
-             WHERE id = ?1 AND deleted_at IS NOT NULL AND purged_at IS NULL",
-        )
-    }
-
-    /// Remove a trashed page's content for good. Only an empty tombstone row
-    /// stays, so the deletion can still sync.
-    pub fn purge_page(&mut self, page_id: Uuid) -> Result<()> {
+        let ids = self.trashed_together(page_id)?;
         let (now, hlc) = self.clock.tick();
         let device = self.device_id.to_string();
         let tx = self.store.conn_mut().transaction()?;
-        let changed = tx.execute(
-            "UPDATE pages SET purged_at = ?2, title = '', icon = NULL, hlc = ?3, device_id = ?4
-             WHERE id = ?1 AND deleted_at IS NOT NULL AND purged_at IS NULL",
-            params![page_id.to_string(), now, hlc, device],
-        )?;
-        if changed == 0 {
-            return Err(Error::PageNotFound(page_id));
+        for id in &ids {
+            tx.execute(
+                "UPDATE pages SET deleted_at = NULL, updated_at = ?2, hlc = ?3, device_id = ?4
+                 WHERE id = ?1",
+                params![id, now, hlc, device],
+            )?;
         }
         tx.execute(
-            "DELETE FROM page_updates WHERE page_id = ?1",
+            "UPDATE pages SET parent_id = NULL WHERE id = ?1 AND parent_id IN
+             (SELECT id FROM pages WHERE deleted_at IS NOT NULL)",
             [page_id.to_string()],
         )?;
-        tx.execute(
-            "DELETE FROM page_docs WHERE page_id = ?1",
-            [page_id.to_string()],
-        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Remove the content of a trashed page, and of the subpages trashed with
+    /// it, for good. Only empty tombstone rows stay, so the deletion can sync.
+    pub fn purge_page(&mut self, page_id: Uuid) -> Result<()> {
+        let ids = self.trashed_together(page_id)?;
+        let (now, hlc) = self.clock.tick();
+        let device = self.device_id.to_string();
+        let tx = self.store.conn_mut().transaction()?;
+        for id in &ids {
+            tx.execute(
+                "UPDATE pages SET purged_at = ?2, title = '', icon = NULL, hlc = ?3, device_id = ?4
+                 WHERE id = ?1",
+                params![id, now, hlc, device],
+            )?;
+            tx.execute("DELETE FROM page_updates WHERE page_id = ?1", [id])?;
+            tx.execute("DELETE FROM page_docs WHERE page_id = ?1", [id])?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -332,7 +409,11 @@ impl Workspace {
         };
         for id in expired {
             if let Ok(id) = Uuid::parse_str(&id) {
-                self.purge_page(id)?;
+                // A subpage may already be gone with its parent.
+                match self.purge_page(id) {
+                    Ok(()) | Err(Error::PageNotFound(_)) => {}
+                    Err(e) => return Err(e),
+                }
             }
         }
         Ok(())
@@ -445,6 +526,11 @@ fn summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PageSummary> {
             .map(|p| parse_uuid(5, p))
             .transpose()?,
         deleted_at: r.get(6)?,
+        parent_id: r
+            .get::<_, Option<String>>(7)?
+            .as_deref()
+            .map(|p| parse_uuid(7, p))
+            .transpose()?,
     })
 }
 
@@ -563,7 +649,7 @@ mod tests {
     fn append_and_load_round_trip_including_compaction() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
-        let page = ws.create_page("Notes", None).unwrap();
+        let page = ws.create_page("Notes", None, None).unwrap();
 
         // An empty page loads as an empty document.
         assert_eq!(read_text(&ws.load_page(page.id).unwrap().state), "");
@@ -613,7 +699,7 @@ mod tests {
     fn auto_compacts_at_threshold() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
-        let page = ws.create_page("Many", None).unwrap();
+        let page = ws.create_page("Many", None, None).unwrap();
         let client = Doc::new();
         let mut expected = String::new();
         for i in 0..COMPACT_AFTER_UPDATES + 5 {
@@ -641,7 +727,7 @@ mod tests {
     fn clock_resumes_after_the_newest_stored_hlc() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
-        let page = ws.create_page("a", None).unwrap();
+        let page = ws.create_page("a", None, None).unwrap();
         // Pretend a previous session ran with a wall clock far in the future.
         let future = format!("9999999999999-0007-{}", ws.device_id.simple());
         ws.store()
@@ -654,7 +740,7 @@ mod tests {
         drop(ws);
 
         let mut ws = open(dir.path());
-        let next = ws.create_page("b", None).unwrap();
+        let next = ws.create_page("b", None, None).unwrap();
         let hlc: String = ws
             .store()
             .conn()
@@ -685,7 +771,7 @@ mod tests {
     fn rejects_bad_input() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
-        let page = ws.create_page("x", None).unwrap();
+        let page = ws.create_page("x", None, None).unwrap();
         assert!(matches!(
             ws.append_update(page.id, &[]),
             Err(Error::InvalidInput(_))
@@ -704,7 +790,7 @@ mod tests {
             Err(Error::PageNotFound(_))
         ));
         assert!(matches!(
-            ws.create_page(&"t".repeat(MAX_TITLE_CHARS + 1), None),
+            ws.create_page(&"t".repeat(MAX_TITLE_CHARS + 1), None, None),
             Err(Error::InvalidInput(_))
         ));
     }
@@ -723,11 +809,11 @@ mod tests {
         const BODY: &str = "PlaintextBodyMarker-91bc";
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
-        let page = ws.create_page(TITLE, None).unwrap();
+        let page = ws.create_page(TITLE, None, None).unwrap();
         ws.append_update(page.id, &insert_update(&Doc::new(), 0, BODY))
             .unwrap();
         // Force the second storage path too: compacted state in page_docs.
-        let page2 = ws.create_page("second", None).unwrap();
+        let page2 = ws.create_page("second", None, None).unwrap();
         ws.append_update(page2.id, &insert_update(&Doc::new(), 0, BODY))
             .unwrap();
         ws.compact_page(page2.id).unwrap();
@@ -759,8 +845,8 @@ mod tests {
     fn rename_pin_trash_restore_and_purge() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
-        let first = ws.create_page("First", None).unwrap();
-        let second = ws.create_page("Second", None).unwrap();
+        let first = ws.create_page("First", None, None).unwrap();
+        let second = ws.create_page("Second", None, None).unwrap();
         ws.append_update(second.id, &insert_update(&Doc::new(), 0, "body"))
             .unwrap();
 
@@ -819,8 +905,8 @@ mod tests {
     fn old_trash_is_purged_when_the_vault_opens() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
-        let old = ws.create_page("Old", None).unwrap();
-        let recent = ws.create_page("Recent", None).unwrap();
+        let old = ws.create_page("Old", None, None).unwrap();
+        let recent = ws.create_page("Recent", None, None).unwrap();
         ws.trash_page(old.id).unwrap();
         ws.trash_page(recent.id).unwrap();
         ws.store()
@@ -836,5 +922,77 @@ mod tests {
         let trash = ws.list_trash().unwrap();
         assert_eq!(trash.len(), 1);
         assert_eq!(trash[0].id, recent.id);
+    }
+
+    #[test]
+    fn pages_nest_and_the_trash_follows_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let school = ws.create_page("School", None, None).unwrap();
+        let chem = ws.create_page("Chemistry", None, Some(school.id)).unwrap();
+        let lab = ws.create_page("Lab 1", None, Some(chem.id)).unwrap();
+        let other = ws.create_page("Other", None, None).unwrap();
+        assert_eq!(lab.parent_id, Some(chem.id));
+
+        // No cycles: not inside itself, not inside its own subpage.
+        for target in [school.id, chem.id, lab.id] {
+            assert!(matches!(
+                ws.move_page(school.id, Some(target)),
+                Err(Error::InvalidInput(_))
+            ));
+        }
+        assert!(matches!(
+            ws.move_page(lab.id, Some(Uuid::now_v7())),
+            Err(Error::PageNotFound(_))
+        ));
+        ws.move_page(lab.id, Some(other.id)).unwrap();
+        ws.move_page(lab.id, Some(chem.id)).unwrap();
+
+        // Lab 1 goes to the trash on its own first, then the whole tree.
+        ws.trash_page(lab.id).unwrap();
+        ws.store()
+            .conn()
+            .execute(
+                "UPDATE pages SET deleted_at = deleted_at - 5000 WHERE id = ?1",
+                [lab.id.to_string()],
+            )
+            .unwrap();
+        ws.trash_page(school.id).unwrap();
+        assert_eq!(ws.list_pages().unwrap().len(), 1);
+        assert_eq!(ws.list_trash().unwrap().len(), 3);
+
+        // Restoring the tree brings back what went with it, not Lab 1.
+        ws.restore_page(school.id).unwrap();
+        let live: Vec<String> = ws
+            .list_pages()
+            .unwrap()
+            .into_iter()
+            .map(|p| p.title)
+            .collect();
+        assert_eq!(live, ["School", "Chemistry", "Other"]);
+
+        // A subpage restored while its parent is still trashed comes back at the top.
+        ws.trash_page(chem.id).unwrap();
+        ws.restore_page(lab.id).unwrap();
+        let lab_now = ws
+            .list_pages()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == lab.id)
+            .unwrap();
+        assert_eq!(lab_now.parent_id, None);
+
+        // Purging a tree removes its subpages' content too.
+        ws.move_page(lab.id, Some(school.id)).unwrap();
+        ws.trash_page(school.id).unwrap();
+        ws.purge_page(school.id).unwrap();
+        assert_eq!(
+            ws.list_trash()
+                .unwrap()
+                .iter()
+                .map(|p| p.id)
+                .collect::<Vec<_>>(),
+            [chem.id]
+        );
     }
 }

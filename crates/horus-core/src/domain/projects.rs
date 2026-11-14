@@ -127,6 +127,74 @@ impl Workspace {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    pub fn rename_project(&mut self, project_id: Uuid, name: &str) -> Result<()> {
+        let name = clean_title(name)?;
+        if name.is_empty() {
+            return Err(Error::InvalidInput("a project needs a name".into()));
+        }
+        let (now, hlc) = self.clock.tick();
+        let changed = self.store.conn().execute(
+            "UPDATE projects SET name = ?2, updated_at = ?3, hlc = ?4, device_id = ?5
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![
+                project_id.to_string(),
+                name,
+                now,
+                hlc,
+                self.device_id.to_string()
+            ],
+        )?;
+        if changed == 0 {
+            return Err(Error::ProjectNotFound(project_id));
+        }
+        Ok(())
+    }
+
+    /// Point a project at a different folder on this device (the folder was
+    /// moved, or the project came from another device).
+    pub fn relink_project(&mut self, project_id: Uuid, folder: &Path) -> Result<()> {
+        ensure_project(self.store.conn(), project_id)?;
+        let path = folder
+            .canonicalize()
+            .ok()
+            .filter(|p| p.is_dir())
+            .and_then(|p| p.to_str().map(str::to_owned))
+            .ok_or_else(|| Error::InvalidInput("that is not a folder".into()))?;
+        self.store.conn().execute(
+            "INSERT INTO project_folders (project_id, path) VALUES (?1, ?2)
+             ON CONFLICT(project_id) DO UPDATE SET path = excluded.path",
+            params![project_id.to_string(), path],
+        )?;
+        Ok(())
+    }
+
+    /// The real path of a file or folder inside a project, for opening it
+    /// with another program. Refuses anything outside the project folder.
+    pub fn project_path(&self, project_id: Uuid, rel_path: &str) -> Result<PathBuf> {
+        let root = self.project_root(project_id)?;
+        root.join(rel_path)
+            .canonicalize()
+            .ok()
+            .filter(|p| p.starts_with(&root))
+            .ok_or_else(|| Error::InvalidInput("no such file in this project".into()))
+    }
+
+    fn project_root(&self, project_id: Uuid) -> Result<PathBuf> {
+        ensure_project(self.store.conn(), project_id)?;
+        let root: Option<String> = self
+            .store
+            .conn()
+            .query_row(
+                "SELECT path FROM project_folders WHERE project_id = ?1",
+                [project_id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        root.map(PathBuf::from)
+            .and_then(|p| p.canonicalize().ok())
+            .ok_or(Error::FolderUnavailable)
+    }
+
     /// Remove a project from Horus. The folder on disk is not touched, and the
     /// project's notes stay as ordinary pages.
     pub fn remove_project(&mut self, project_id: Uuid) -> Result<()> {
@@ -157,20 +225,7 @@ impl Workspace {
     /// files, by name. `rel_dir` is relative to the project folder ("" is the
     /// folder itself). Hidden entries and dependency/build folders are left out.
     pub fn project_entries(&self, project_id: Uuid, rel_dir: &str) -> Result<Vec<FileEntry>> {
-        ensure_project(self.store.conn(), project_id)?;
-        let root: Option<String> = self
-            .store
-            .conn()
-            .query_row(
-                "SELECT path FROM project_folders WHERE project_id = ?1",
-                [project_id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let root = root
-            .map(PathBuf::from)
-            .and_then(|p| p.canonicalize().ok())
-            .ok_or(Error::FolderUnavailable)?;
+        let root = self.project_root(project_id)?;
         list_dir(&root, rel_dir)
     }
 }
@@ -300,7 +355,9 @@ mod tests {
         let code = tempfile::tempdir().unwrap();
         let mut ws = workspace(vault.path());
         let project = ws.add_project(code.path()).unwrap();
-        let note = ws.create_page("Design notes", Some(project.id)).unwrap();
+        let note = ws
+            .create_page("Design notes", Some(project.id), None)
+            .unwrap();
         assert_eq!(note.project_id, Some(project.id));
 
         // Folder deleted from disk: the project stays, flagged unavailable.
@@ -317,8 +374,46 @@ mod tests {
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0].project_id, None);
         assert!(matches!(
-            ws.create_page("x", Some(project.id)),
+            ws.create_page("x", Some(project.id), None),
             Err(Error::ProjectNotFound(_))
         ));
+    }
+
+    #[test]
+    fn rename_relink_and_resolving_paths() {
+        let vault = tempfile::tempdir().unwrap();
+        let old = tempfile::tempdir().unwrap();
+        let moved = tempfile::tempdir().unwrap();
+        fs::write(moved.path().join("main.rs"), "").unwrap();
+        let mut ws = workspace(vault.path());
+        let project = ws.add_project(old.path()).unwrap();
+
+        ws.rename_project(project.id, "  Thesis  ").unwrap();
+        assert_eq!(ws.list_projects().unwrap()[0].name, "Thesis");
+        assert!(matches!(
+            ws.rename_project(project.id, "  "),
+            Err(Error::InvalidInput(_))
+        ));
+
+        drop(old);
+        assert!(!ws.list_projects().unwrap()[0].available);
+        ws.relink_project(project.id, moved.path()).unwrap();
+        assert!(ws.list_projects().unwrap()[0].available);
+        assert_eq!(
+            names(&ws.project_entries(project.id, "").unwrap()),
+            ["main.rs"]
+        );
+
+        let file = ws.project_path(project.id, "main.rs").unwrap();
+        assert!(file.ends_with("main.rs") && file.is_file());
+        for attempt in ["../", "/etc/passwd", "missing.rs"] {
+            assert!(
+                matches!(
+                    ws.project_path(project.id, attempt),
+                    Err(Error::InvalidInput(_))
+                ),
+                "{attempt} should be refused"
+            );
+        }
     }
 }

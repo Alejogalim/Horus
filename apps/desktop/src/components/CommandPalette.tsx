@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { SearchHit } from "../lib/ipc";
 import { Icon } from "./Icon";
 
 export interface PaletteItem {
   id: string;
-  group: "Pages" | "Actions";
+  /** Heading the item is listed under. */
+  group: string;
   label: string;
   /** Shortcut shown on the right, keys separated by spaces. */
   keys?: string;
@@ -13,27 +15,78 @@ export interface PaletteItem {
 interface Props {
   items: PaletteItem[];
   onClose: () => void;
+  placeholder?: string;
+  /** With nothing typed, list every item (a picker) and not just a few. */
+  showAll?: boolean;
+  /** Searches inside page content; results are listed under "In pages". */
+  search?: (query: string) => Promise<SearchHit[]>;
+  onOpenPage?: (pageId: string) => void;
+}
+
+interface Entry extends PaletteItem {
+  snippet?: SearchHit["snippet"];
 }
 
 const MAX_PAGES_WHEN_EMPTY = 6;
 const MAX_RESULTS = 40;
+const SEARCH_DELAY_MS = 140;
 
 /** Items whose label contains every word typed. */
-function filter(items: PaletteItem[], query: string): PaletteItem[] {
+function filter(items: PaletteItem[], query: string, showAll: boolean): PaletteItem[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) {
+    if (showAll) return items.slice(0, MAX_RESULTS);
     const pages = items.filter((item) => item.group === "Pages").slice(0, MAX_PAGES_WHEN_EMPTY);
-    return [...pages, ...items.filter((item) => item.group === "Actions")];
+    return [...pages, ...items.filter((item) => item.group !== "Pages")];
   }
   return items
     .filter((item) => words.every((word) => item.label.toLowerCase().includes(word)))
     .slice(0, MAX_RESULTS);
 }
 
-export function CommandPalette({ items, onClose }: Props) {
+export function CommandPalette({ items, onClose, placeholder, showAll = false, search, onOpenPage }: Props) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
-  const results = filter(items, query);
+  const [found, setFound] = useState<{ query: string; hits: SearchHit[] }>({ query: "", hits: [] });
+
+  const wanted = query.trim();
+  useEffect(() => {
+    if (!search || wanted.length < 2) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      search(wanted).then(
+        (hits) => {
+          if (!cancelled) setFound({ query: wanted, hits });
+        },
+        () => undefined,
+      );
+    }, SEARCH_DELAY_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [search, wanted]);
+
+  const matched = filter(items, query, showAll);
+  const titled = new Set(matched.filter((item) => item.group === "Pages").map((item) => item.id));
+  // Content hits, minus pages already listed whose only match is the title.
+  const hits: Entry[] =
+    wanted.length >= 2 && found.query === wanted
+      ? found.hits
+          .filter((hit) => !titled.has(hit.page.id) || hit.snippet.some((piece) => piece.match))
+          .map((hit) => ({
+            id: hit.page.id,
+            group: "In pages",
+            label: hit.page.title || "Untitled",
+            snippet: hit.snippet,
+            run: () => onOpenPage?.(hit.page.id),
+          }))
+      : [];
+  const results: Entry[] = [
+    ...matched.filter((item) => item.group === "Pages"),
+    ...hits,
+    ...matched.filter((item) => item.group !== "Pages"),
+  ];
   const active = Math.min(index, Math.max(results.length - 1, 0));
 
   const run = (item: PaletteItem | undefined) => {
@@ -42,21 +95,18 @@ export function CommandPalette({ items, onClose }: Props) {
     item.run();
   };
 
+  const label = placeholder ?? "Find a page, search inside pages, or run a command";
+
   return (
     <div className="overlay" onMouseDown={onClose}>
-      <div
-        className="palette"
-        role="dialog"
-        aria-label="Search and commands"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
+      <div className="palette" role="dialog" aria-label={label} onMouseDown={(event) => event.stopPropagation()}>
         <label className="palette-field">
           <Icon name="search" />
           <input
             autoFocus
             value={query}
-            placeholder="Find a page or run a command"
-            aria-label="Find a page or run a command"
+            placeholder={label}
+            aria-label={label}
             spellCheck={false}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -89,7 +139,14 @@ export function CommandPalette({ items, onClose }: Props) {
                 onMouseMove={() => setIndex(position)}
                 onClick={() => run(item)}
               >
-                <span className="palette-label">{item.label}</span>
+                <span className="palette-label">
+                  {item.label}
+                  {item.snippet && (
+                    <span className="palette-snippet">
+                      {item.snippet.map((piece, i) => (piece.match ? <mark key={i}>{piece.text}</mark> : piece.text))}
+                    </span>
+                  )}
+                </span>
                 {item.keys && (
                   <span className="keys">
                     {item.keys.split(" ").map((key) => (

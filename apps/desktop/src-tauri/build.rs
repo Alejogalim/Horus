@@ -29,6 +29,15 @@ const COMMANDS: &[&str] = &[
     "backup_list",
     "backup_now",
     "backup_restore",
+    "page_move",
+    "search",
+    "page_backlinks",
+    "page_graph",
+    "open_external",
+    "project_open",
+    "project_rename",
+    "project_relink",
+    "export_markdown",
     "app_close_ready",
 ];
 

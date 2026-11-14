@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-page-move"
+description = "Enables the page_move command without any pre-configured scope."
+commands.allow = ["page_move"]
+
+[[permission]]
+identifier = "deny-page-move"
+description = "Denies the page_move command without any pre-configured scope."
+commands.deny = ["page_move"]

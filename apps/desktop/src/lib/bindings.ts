@@ -17,7 +17,7 @@ export const commands = {
 	 */
 	vaultLock: () => __TAURI_INVOKE<null>("vault_lock"),
 	pageList: () => __TAURI_INVOKE<PageDto_Serialize[]>("page_list"),
-	pageCreate: (title: string, projectId: string | null) => __TAURI_INVOKE<PageDto_Serialize>("page_create", { title, projectId }),
+	pageCreate: (title: string, projectId: string | null, parentId: string | null) => __TAURI_INVOKE<PageDto_Serialize>("page_create", { title, projectId, parentId }),
 	pageLoad: (pageId: string) => __TAURI_INVOKE<PageStateDto_Serialize>("page_load", { pageId }),
 	/**  Append one Yjs update (base64) to a page. */
 	pageAppendUpdate: (pageId: string, update: string) => __TAURI_INVOKE<null>("page_append_update", { pageId, update }),
@@ -71,6 +71,33 @@ export const commands = {
 	 *  kept in `backups/replaced-<time>/`.
 	 */
 	backupRestore: (name: string) => __TAURI_INVOKE<null>("backup_restore", { name }),
+	/**  Put a page inside another page, or at the top level when `parent_id` is null. */
+	pageMove: (pageId: string, parentId: string | null) => __TAURI_INVOKE<null>("page_move", { pageId, parentId }),
+	/**  Full-text search over page titles and content. */
+	search: (query: string) => __TAURI_INVOKE<SearchHitDto_Serialize[]>("search", { query }),
+	/**  Pages that link to this one. */
+	pageBacklinks: (pageId: string) => __TAURI_INVOKE<PageDto_Serialize[]>("page_backlinks", { pageId }),
+	/**  Links between pages and their tags, for the graph. */
+	pageGraph: () => __TAURI_INVOKE<PageGraphDto>("page_graph"),
+	/**
+	 *  Open a web link from a note in the system browser. Only http, https and
+	 *  mailto addresses are accepted, so a note cannot launch a local file.
+	 */
+	openExternal: (url: string) => __TAURI_INVOKE<null>("open_external", { url }),
+	/**  Open a file or folder of a project with the system's default program. */
+	projectOpen: (projectId: string, relPath: string) => __TAURI_INVOKE<null>("project_open", { projectId, relPath }),
+	projectRename: (projectId: string, name: string) => __TAURI_INVOKE<null>("project_rename", { projectId, name }),
+	/**
+	 *  Choose the project's folder again with the system dialog (it was moved or
+	 *  renamed on disk). Returns false if the dialog was cancelled.
+	 */
+	projectRelink: (projectId: string) => __TAURI_INVOKE<boolean>("project_relink", { projectId }),
+	/**
+	 *  Save a page as a Markdown file where the user chooses, with the system's
+	 *  save dialog. The file is a plain, unencrypted copy: that is the point of
+	 *  exporting. Returns false if the dialog was cancelled.
+	 */
+	exportMarkdown: (suggestedName: string, markdown: string) => __TAURI_INVOKE<boolean>("export_markdown", { suggestedName, markdown }),
 	/**
 	 *  The webview's answer to a window close request: `saved` is false if its
 	 *  edits could not be saved, in which case the window stays open.
@@ -118,6 +145,8 @@ export type PageDto_Deserialize = {
 	project_id?: string | null,
 	/**  Unix milliseconds; set while the page is in the trash. */
 	deleted_at?: number | null,
+	/**  The page this one sits inside, if any. */
+	parent_id?: string | null,
 };
 
 export type PageDto_Serialize = {
@@ -131,6 +160,18 @@ export type PageDto_Serialize = {
 	project_id: string | null,
 	/**  Unix milliseconds; set while the page is in the trash. */
 	deleted_at: number | null,
+	/**  The page this one sits inside, if any. */
+	parent_id: string | null,
+};
+
+export type PageGraphDto = {
+	links: PageLinkDto[],
+	tags: PageTagDto[],
+};
+
+export type PageLinkDto = {
+	source: string,
+	target: string,
 };
 
 export type PageStateDto = PageStateDto_Serialize | PageStateDto_Deserialize;
@@ -145,6 +186,11 @@ export type PageStateDto_Serialize = {
 	page: PageDto_Serialize,
 	/**  Full Yjs state, base64 (standard alphabet). */
 	state: string,
+};
+
+export type PageTagDto = {
+	page_id: string,
+	tag: string,
 };
 
 export type ProjectDto = ProjectDto_Serialize | ProjectDto_Deserialize;
@@ -165,6 +211,20 @@ export type ProjectDto_Serialize = {
 	path: string | null,
 	/**  Whether that folder exists right now. */
 	available: boolean,
+};
+
+export type SearchHitDto = SearchHitDto_Serialize | SearchHitDto_Deserialize;
+
+export type SearchHitDto_Deserialize = {
+	page: PageDto_Deserialize,
+	/**  Text around the match. Matched words sit between U+0002 and U+0003. */
+	snippet: string,
+};
+
+export type SearchHitDto_Serialize = {
+	page: PageDto_Serialize,
+	/**  Text around the match. Matched words sit between U+0002 and U+0003. */
+	snippet: string,
 };
 
 export type VaultStatus = "no_vault" | "locked" | "unlocked";

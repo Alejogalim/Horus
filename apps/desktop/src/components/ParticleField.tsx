@@ -22,6 +22,10 @@ interface Particle {
 
 const SPACING = 50;
 const REACH = 190;
+/** 30 frames per second is enough for a slow drift. */
+const FRAME_MS = 1000 / 30;
+/** With no pointer movement for this long, the field comes to rest. */
+const IDLE_MS = 20_000;
 
 export function ParticleField() {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -37,6 +41,7 @@ export function ParticleField() {
     let width = 0;
     let height = 0;
     let frame = 0;
+    let running = false;
     let base = "";
     let hot = "";
     let hotCount = 0;
@@ -86,7 +91,9 @@ export function ParticleField() {
       seed();
     };
 
+    let lastTime = 0;
     const draw = (time: number) => {
+      lastTime = time;
       ctx.clearRect(0, 0, width, height);
       // Resting strokes share one path and one stroke call; only the few
       // near the pointer are drawn individually.
@@ -144,13 +151,40 @@ export function ParticleField() {
         ctx.lineTo(line[2], line[3]);
         ctx.stroke();
       }
-      if (!reduce) frame = requestAnimationFrame(draw);
+    };
+
+    // The loop runs at 30 frames per second while the pointer is active, and
+    // stops once nothing has moved for 20 seconds: an idle unlock screen
+    // should cost nothing.
+    let lastMove = performance.now();
+    let lastDraw = 0;
+    const loop = (time: number) => {
+      if (time - lastDraw >= FRAME_MS) {
+        draw(time);
+        lastDraw = time;
+      }
+      if (performance.now() - lastMove > IDLE_MS) {
+        stop();
+        return;
+      }
+      if (running) frame = requestAnimationFrame(loop);
+    };
+    const start = () => {
+      if (reduce || running || document.hidden) return;
+      running = true;
+      frame = requestAnimationFrame(loop);
+    };
+    const stop = () => {
+      running = false;
+      cancelAnimationFrame(frame);
     };
 
     const onMove = (event: PointerEvent) => {
       const rect = canvas.getBoundingClientRect();
       pointer.x = event.clientX - rect.left;
       pointer.y = event.clientY - rect.top;
+      lastMove = performance.now();
+      start();
     };
     const onLeave = () => {
       pointer.x = -9999;
@@ -158,27 +192,36 @@ export function ParticleField() {
     };
     const onResize = () => {
       resize();
-      if (reduce) draw(0);
+      if (!running) draw(lastTime);
     };
-    // Re-read the palette when the theme flips.
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    // Re-read the palette when the theme flips, and repaint once: the loop
+    // picks it up from there.
     const themeWatcher = new MutationObserver(() => {
       readColors();
-      if (reduce) draw(0);
+      if (!running) draw(lastTime);
     });
 
     readColors();
     resize();
-    frame = requestAnimationFrame(draw);
+    // Reduced motion draws the field once and leaves it still.
+    if (reduce) draw(0);
+    else start();
     window.addEventListener("pointermove", onMove);
     document.documentElement.addEventListener("pointerleave", onLeave);
     window.addEventListener("resize", onResize);
+    document.addEventListener("visibilitychange", onVisibility);
     themeWatcher.observe(document.documentElement, { attributeFilter: ["data-theme"] });
 
     return () => {
-      cancelAnimationFrame(frame);
+      stop();
       window.removeEventListener("pointermove", onMove);
       document.documentElement.removeEventListener("pointerleave", onLeave);
       window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibility);
       themeWatcher.disconnect();
     };
   }, []);

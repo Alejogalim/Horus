@@ -19,6 +19,8 @@ export interface SimLink {
   a: SimNode;
   b: SimNode;
   length: number;
+  /** Folder-tree edges are drawn solid; links and tags differently. */
+  kind?: "tree" | "link" | "tag";
 }
 
 const REPULSION = 5200;

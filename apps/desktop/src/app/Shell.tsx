@@ -5,9 +5,12 @@ import { Icon } from "../components/Icon";
 import { ShortcutSheet } from "../components/ShortcutSheet";
 import { LifeScreen } from "../features/life/LifeScreen";
 import { ProjectsScreen } from "../features/projects/ProjectsScreen";
+import { sameProjects } from "../features/projects/graphModel";
 import { VaultPanel } from "../features/vault/VaultPanel";
 import { autoLockMinutes, shouldLock } from "../lib/autoLock";
 import { ipc, type Page, type Project } from "../lib/ipc";
+import { EXPORT_PAGE, OPEN_PAGE, setPageTitles } from "../lib/pageTitles";
+import { withDescendants } from "../lib/pageTree";
 import { CLOSE_BLOCKED, saveAll } from "../lib/saveRegistry";
 import { currentTheme, setTheme, type Theme } from "../lib/theme";
 import { revealTheme } from "../lib/transition";
@@ -24,13 +27,17 @@ export interface Workspace {
   toggleSidebar: () => void;
   /** Opens a page in Life, from anywhere. */
   openPage: (pageId: string) => void;
-  newPage: (projectId?: string | null) => Promise<void>;
+  newPage: (projectId?: string | null, parentId?: string | null) => Promise<void>;
+  /** Opens the picker for choosing which page this one goes inside. */
+  chooseParent: (pageId: string) => void;
   renamePage: (pageId: string, title: string) => void;
   pinPage: (pageId: string, pinned: boolean) => void;
   trashPage: (pageId: string) => Promise<void>;
   reloadPages: () => Promise<void>;
   addProject: () => Promise<Project | null>;
   removeProject: (projectId: string) => Promise<void>;
+  /** Re-reads the project list, to notice a folder that moved on disk. */
+  reloadProjects: () => Promise<void>;
   /** Shows a short message at the bottom of the window. */
   report: (message: string) => void;
 }
@@ -55,6 +62,8 @@ export function Shell() {
   const [locking, setLocking] = useState(false);
   const [overlay, setOverlay] = useState<"palette" | "shortcuts" | "vault" | "close-blocked" | null>(null);
   const [dragging, setDragging] = useState(false);
+  /** The page being moved, while the "move inside" picker is open. */
+  const [moving, setMoving] = useState<string | null>(null);
   const [lockAfter, setLockAfter] = useState(autoLockMinutes);
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
 
@@ -86,9 +95,9 @@ export function Shell() {
   }, []);
 
   const newPage = useCallback(
-    async (projectId: string | null = null) => {
+    async (projectId: string | null = null, parentId: string | null = null) => {
       try {
-        const page = await ipc.pageCreate("", projectId);
+        const page = await ipc.pageCreate("", projectId, parentId);
         setPages((current) => sortPages([...current, page]));
         openPage(page.id);
       } catch {
@@ -126,18 +135,49 @@ export function Shell() {
     async (pageId: string) => {
       try {
         // An open editor must finish saving before its page goes to the trash.
-        if (pageId === selected) {
+        // Subpages go to the trash with their parent, so the check is for both.
+        const gone = withDescendants(pages, pageId);
+        if (selected && gone.has(selected)) {
           await saveAll();
           setSelected(null);
         }
         await ipc.pageTrash(pageId);
-        setPages((current) => current.filter((page) => page.id !== pageId));
+        setPages((current) => current.filter((page) => !gone.has(page.id)));
       } catch {
         report("The page couldn't be moved to the trash.");
       }
     },
-    [report, selected],
+    [pages, report, selected],
   );
+
+  const movePage = useCallback(
+    (pageId: string, parentId: string | null) => {
+      setPages((current) => current.map((page) => (page.id === pageId ? { ...page, parentId } : page)));
+      ipc.pageMove(pageId, parentId).catch(() => {
+        report("The page couldn't be moved.");
+        void reloadPages();
+      });
+    },
+    [reloadPages, report],
+  );
+
+  // Page links inside the editor read titles from here and ask to open pages.
+  useEffect(() => setPageTitles(pages), [pages]);
+  useEffect(() => {
+    const onOpen = (event: Event) => openPage((event as CustomEvent<string>).detail);
+    window.addEventListener(OPEN_PAGE, onOpen);
+    return () => window.removeEventListener(OPEN_PAGE, onOpen);
+  }, [openPage]);
+
+  const reloadProjects = useCallback(async () => {
+    try {
+      const loadedProjects = await ipc.projectList();
+      // Kept identical when nothing changed, so the graph does not re-layout.
+      setProjects((current) => (sameProjects(current, loadedProjects) ? current : loadedProjects));
+    } catch {
+      // A failed poll keeps the list that is already on screen.
+    }
+  }, []);
 
   const addProject = useCallback(async () => {
     try {
@@ -224,7 +264,7 @@ export function Shell() {
     window.__horusDropped = (added) => {
       setDragging(false);
       if (added === 0) {
-        report("Only folders can be dropped here. Drop a project folder to add it.");
+        report("Drop a project folder to add it, or a picture into an open page.");
         return;
       }
       setSection("projects");
@@ -255,8 +295,10 @@ export function Shell() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && overlay) {
-        setOverlay(null);
+      if (event.key === "Escape" && (overlay || moving)) {
+        // Only the top layer closes; the move picker is drawn above the rest.
+        if (moving) setMoving(null);
+        else setOverlay(null);
         return;
       }
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
@@ -270,14 +312,75 @@ export function Shell() {
         "1": () => setSection("life"),
         "2": () => setSection("projects"),
       };
-      const action = event.shiftKey ? (key === "l" ? () => void lock() : undefined) : actions[key];
+      const shifted: Record<string, () => void> = {
+        l: () => void lock(),
+        e: () => window.dispatchEvent(new Event(EXPORT_PAGE)),
+      };
+      const action = event.shiftKey ? shifted[key] : actions[key];
       if (!action) return;
       event.preventDefault();
       action();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [lock, newPage, overlay, toggleSidebar]);
+  }, [lock, moving, newPage, overlay, toggleSidebar]);
+
+  // Every overlay is a dialog. While one is open, Tab stays inside the topmost
+  // one, and closing it puts focus back on whatever opened it.
+  const layer = overlay ?? (moving ? "move" : null);
+  /** The last thing focused outside a dialog: where closing one goes back to. */
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const remember = (event: FocusEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && !target.closest('[role="dialog"], [role="alertdialog"]')) {
+        opener.current = target;
+      }
+    };
+    document.addEventListener("focusin", remember);
+    return () => document.removeEventListener("focusin", remember);
+  }, []);
+  useEffect(() => {
+    if (!layer) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]');
+      const dialog = dialogs[dialogs.length - 1];
+      if (!dialog) return;
+      const focusable = [
+        ...dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ].filter((element) => element.offsetParent !== null);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) return;
+      const current = document.activeElement;
+      if (!dialog.contains(current)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && current === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && current === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [layer]);
+  // Focus returns to the opener only when the last overlay closes. Going from
+  // one overlay to another (palette to move picker) must keep the new one focused.
+  const hadLayer = useRef(false);
+  useEffect(() => {
+    if (hadLayer.current && !layer) {
+      const back = opener.current;
+      if (back?.isConnected) back.focus();
+    }
+    hadLayer.current = layer !== null;
+  }, [layer]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const centre = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
@@ -306,6 +409,24 @@ export function Shell() {
         label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme",
         run: () => applyTheme(centre),
       },
+      ...(section === "life" && selected
+        ? [
+            {
+              id: "export",
+              group: "Actions",
+              label: "Export this page as Markdown",
+              keys: "Ctrl Shift E",
+              run: () => window.dispatchEvent(new Event(EXPORT_PAGE)),
+            },
+            {
+              id: "subpage",
+              group: "Actions",
+              label: "New page inside this one",
+              run: () => void newPage(null, selected),
+            },
+            { id: "move", group: "Actions", label: "Move this page inside another", run: () => setMoving(selected) },
+          ]
+        : []),
       { id: "sidebar", group: "Actions", label: "Show or hide the side panel", keys: "Ctrl \\", run: toggleSidebar },
       {
         id: "shortcuts",
@@ -331,25 +452,65 @@ export function Shell() {
         run: () => openPage(page.id),
       }));
     return [...recent, ...actions];
-  }, [addProject, applyTheme, lock, newPage, openPage, pages, theme, toggleSidebar]);
+  }, [addProject, applyTheme, lock, newPage, openPage, pages, section, selected, theme, toggleSidebar]);
 
-  const workspace: Workspace = {
-    pages,
-    projects,
-    loaded,
-    selected,
-    sidebarOpen,
-    toggleSidebar,
-    openPage,
-    newPage,
-    renamePage,
-    pinPage,
-    trashPage,
-    reloadPages,
-    addProject,
-    removeProject,
-    report,
-  };
+  const moveItems = useMemo<PaletteItem[]>(() => {
+    if (!moving) return [];
+    const blocked = withDescendants(pages, moving);
+    return [
+      { id: "top", group: "Move to", label: "Top level (not inside any page)", run: () => movePage(moving, null) },
+      ...pages
+        .filter((page) => !blocked.has(page.id))
+        .map<PaletteItem>((page) => ({
+          id: page.id,
+          group: "Inside",
+          label: page.title || "Untitled",
+          run: () => movePage(moving, page.id),
+        })),
+    ];
+  }, [movePage, moving, pages]);
+
+  // One object for both screens; it only changes when something in it does, so
+  // a toast or an overlay does not re-render them.
+  const workspace = useMemo<Workspace>(
+    () => ({
+      pages,
+      projects,
+      loaded,
+      selected,
+      sidebarOpen,
+      toggleSidebar,
+      openPage,
+      newPage,
+      chooseParent: setMoving,
+      renamePage,
+      pinPage,
+      trashPage,
+      reloadPages,
+      addProject,
+      removeProject,
+      reloadProjects,
+      report,
+    }),
+    [
+      addProject,
+      loaded,
+      newPage,
+      openPage,
+      pages,
+      pinPage,
+      projects,
+      reloadPages,
+      reloadProjects,
+      removeProject,
+      renamePage,
+      report,
+      selected,
+      sidebarOpen,
+      toggleSidebar,
+      trashPage,
+    ],
+  );
 
   const themeLabel = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
 
@@ -411,7 +572,22 @@ export function Shell() {
 
       {section === "life" ? <LifeScreen workspace={workspace} /> : <ProjectsScreen workspace={workspace} />}
 
-      {overlay === "palette" && <CommandPalette items={paletteItems} onClose={() => setOverlay(null)} />}
+      {overlay === "palette" && (
+        <CommandPalette
+          items={paletteItems}
+          onClose={() => setOverlay(null)}
+          search={ipc.search}
+          onOpenPage={openPage}
+        />
+      )}
+      {moving && (
+        <CommandPalette
+          items={moveItems}
+          onClose={() => setMoving(null)}
+          showAll
+          placeholder={`Move “${pages.find((page) => page.id === moving)?.title || "Untitled"}” inside…`}
+        />
+      )}
       {overlay === "shortcuts" && <ShortcutSheet onClose={() => setOverlay(null)} />}
       {overlay === "vault" && <VaultPanel onClose={() => setOverlay(null)} onAutoLockChange={setLockAfter} />}
       {overlay === "close-blocked" && (

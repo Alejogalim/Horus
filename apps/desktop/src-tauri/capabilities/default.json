@@ -31,6 +31,15 @@
     "allow-backup-list",
     "allow-backup-now",
     "allow-backup-restore",
+    "allow-page-move",
+    "allow-search",
+    "allow-page-backlinks",
+    "allow-page-graph",
+    "allow-open-external",
+    "allow-project-open",
+    "allow-project-rename",
+    "allow-project-relink",
+    "allow-export-markdown",
     "allow-app-close-ready"
   ]
 }
