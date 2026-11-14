@@ -21,6 +21,9 @@ use crate::session::{Begin, Busy, Session};
 
 type IpcResult<T> = Result<T, IpcError>;
 
+/// The largest picture a drop may carry into a page (matches the editor).
+const MAX_DROPPED_IMAGE_BYTES: usize = 1_500_000;
+
 /// Lock status lives in `session`: it holds the open workspace only while
 /// unlocked, so while locked no data command can reach anything.
 pub struct AppState {
@@ -37,6 +40,11 @@ impl AppState {
             session: Session::new(),
             close_pending: AtomicBool::new(false),
         }
+    }
+
+    /// Whether the vault is open, without taking the workspace guard.
+    pub fn is_unlocked(&self) -> bool {
+        self.session.is_unlocked()
     }
 
     /// Run `f` against the unlocked workspace, or fail with `Locked`.
@@ -61,6 +69,29 @@ impl AppState {
                 .filter(|path| ws.add_project(path).is_ok())
                 .count()
         })
+    }
+
+    /// Read a picture dropped onto the window into a data URL, returning its
+    /// file name too. `None` while locked, or when the file is not one of the
+    /// supported pictures or is larger than 1.5 MB. Rust does the reading, so
+    /// the webview never receives a path.
+    pub fn dropped_image(&self, path: &std::path::Path) -> Option<(String, String)> {
+        if !self.session.is_unlocked() {
+            return None;
+        }
+        let mime = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            _ => return None,
+        };
+        let bytes = std::fs::read(path).ok()?;
+        if bytes.len() > MAX_DROPPED_IMAGE_BYTES {
+            return None;
+        }
+        let name = path.file_name()?.to_str()?.to_owned();
+        Some((name, format!("data:{mime};base64,{}", B64.encode(&bytes))))
     }
 
     /// Shared by create and unlock: serialised, and cancelled by `lock`.

@@ -551,6 +551,21 @@ function Surface({
     };
   }, [editor, editorRef]);
 
+  // A picture dropped on the window is read by Rust and handed over as a data
+  // URL; insert it where the drop landed in the page.
+  useEffect(() => {
+    if (!editor) return;
+    window.__horusDropImage = ({ src, name, x, y }) => {
+      const at = editor.view.posAtCoords({ left: x, top: y });
+      const chain = editor.chain().focus();
+      if (at) chain.setTextSelection(at.pos);
+      chain.insertImage(src, name).run();
+    };
+    return () => {
+      delete window.__horusDropImage;
+    };
+  }, [editor]);
+
   // The "Image" command asks for the file chooser through a DOM event.
   useEffect(() => {
     if (!editor) return;

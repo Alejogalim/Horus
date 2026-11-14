@@ -264,7 +264,7 @@ export function Shell() {
     window.__horusDropped = (added) => {
       setDragging(false);
       if (added === 0) {
-        report("Only folders can be dropped here. Drop a project folder to add it.");
+        report("Drop a project folder to add it, or a picture into an open page.");
         return;
       }
       setSection("projects");

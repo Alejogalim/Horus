@@ -34,6 +34,8 @@ declare global {
     __horusDrag?: (over: boolean) => void;
     /** Called by the Rust side after a drop, with how many folders became projects. */
     __horusDropped?: (added: number) => void;
+    /** Called by the Rust side with a picture read from disk, at the drop point. */
+    __horusDropImage?: (image: { src: string; name: string; x: number; y: number }) => void;
   }
 }
 

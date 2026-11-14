@@ -119,8 +119,9 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     });
 }
 
-/// Folders dropped onto the window become projects. Rust adds them itself and
-/// only tells the webview how many were added, so the webview needs no file,
+/// Folders dropped onto the window become projects, pictures (PNG, JPEG, GIF,
+/// WebP up to 1.5 MB) go into the open page at the drop point, and anything
+/// else is ignored. Rust reads the files itself, so the webview needs no file,
 /// event or drag-and-drop permission and never handles a path.
 fn on_drag_drop(window: &tauri::Window, event: &tauri::DragDropEvent) {
     use tauri::DragDropEvent;
@@ -128,18 +129,43 @@ fn on_drag_drop(window: &tauri::Window, event: &tauri::DragDropEvent) {
     let Some(webview) = window.app_handle().get_webview_window(window.label()) else {
         return;
     };
-    let js = match event {
-        DragDropEvent::Enter { .. } => "window.__horusDrag?.(true)".to_owned(),
-        DragDropEvent::Leave => "window.__horusDrag?.(false)".to_owned(),
-        DragDropEvent::Drop { paths, .. } => {
-            match window.state::<AppState>().add_dropped_folders(paths) {
-                Some(added) => format!("window.__horusDropped?.({added})"),
-                // Locked: nothing is added.
-                None => "window.__horusDrag?.(false)".to_owned(),
+    let mut js = String::new();
+    match event {
+        DragDropEvent::Enter { .. } => js.push_str("window.__horusDrag?.(true)"),
+        DragDropEvent::Leave => js.push_str("window.__horusDrag?.(false)"),
+        DragDropEvent::Drop { paths, position } => {
+            js.push_str("window.__horusDrag?.(false);");
+            let state = window.state::<AppState>();
+            let mut folders_added = None;
+            if paths.iter().any(|path| path.is_dir()) {
+                folders_added = state.add_dropped_folders(paths);
+                if let Some(added) = folders_added {
+                    js.push_str(&format!("window.__horusDropped?.({added});"));
+                }
+            }
+            // The event position is physical pixels from the window's top-left.
+            let scale = window.scale_factor().unwrap_or(1.0);
+            let point = position.to_logical::<f64>(scale);
+            let mut images = 0;
+            for path in paths.iter().filter(|path| path.is_file()) {
+                if let Some((name, src)) = state.dropped_image(path) {
+                    let payload = serde_json::json!({
+                        "src": src,
+                        "name": name,
+                        "x": point.x,
+                        "y": point.y,
+                    });
+                    js.push_str(&format!("window.__horusDropImage?.({payload});"));
+                    images += 1;
+                }
+            }
+            // Nothing usable was dropped: explain what is accepted.
+            if folders_added.is_none() && images == 0 && state.is_unlocked() {
+                js.push_str("window.__horusDropped?.(0);");
             }
         }
         _ => return,
-    };
+    }
     let _ = webview.eval(js);
 }
 
