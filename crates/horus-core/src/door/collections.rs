@@ -31,7 +31,13 @@ fn collection_argument(input: &Value) -> DoorResult<String> {
     Ok(raw.to_owned())
 }
 
-fn field_json(field: &CollectionField) -> Value {
+fn field_json(ctx: &DoorContext, field: &CollectionField) -> Value {
+    // A link target the app cannot read is not named: the field says "any
+    // entry" rather than disclosing a hidden collection's id.
+    let link_collection_id = field
+        .link_collection_id
+        .filter(|id| ctx.can_read_collection(*id))
+        .map(|id| id.to_string());
     json!({
         "id": field.id.to_string(),
         "name": field.name,
@@ -45,7 +51,7 @@ fn field_json(field: &CollectionField) -> Value {
             })).collect::<Vec<_>>(),
             "include_time": field.options.include_time,
         },
-        "link_collection_id": field.link_collection_id.map(|id| id.to_string()),
+        "link_collection_id": link_collection_id,
     })
 }
 
@@ -278,7 +284,10 @@ fn list_entries(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
             "kind": match kind { ViewKind::Table => "table", ViewKind::Board => "board" },
             "group_field_id": group_field_id.map(|id| id.to_string()),
         },
-        "fields": fields.iter().map(field_json).collect::<Vec<_>>(),
+        "fields": fields
+            .iter()
+            .map(|field| field_json(ctx, field))
+            .collect::<Vec<_>>(),
         "entries": entries,
         "count": entries.len(),
     })))
@@ -881,6 +890,177 @@ mod tests {
             .any(|hit| hit["id"] == public.id.to_string()));
         let hidden = call(&mut ws, &app, "get_page", json!({ "id": secret.id })).unwrap_err();
         assert_eq!(hidden.code, super::super::DoorErrorCode::NotFound);
+    }
+
+    #[test]
+    fn an_entry_needs_the_collections_scope_through_the_life_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let books = ws.create_collection("Books", None, None, false).unwrap();
+        let entry = ws.create_entry(books.id, "Dune").unwrap();
+        insert_text(&mut ws, entry.id, "the desert planet");
+        // An ordinary page mentions the entry's title in its text.
+        let reading = ws.create_page("Reading list", None, None).unwrap();
+        insert_text(&mut ws, reading.id, "I read Dune last week");
+        ws.refresh_index().unwrap();
+
+        let (_life, life_token) = super::super::apps::create(
+            ws.store().conn(),
+            "Life only",
+            AppScopes::life_read(),
+            false,
+            1,
+        )
+        .unwrap();
+
+        // Every Life tool refuses the entry, because the app lacks collections.
+        for (tool, input) in [
+            ("get_page", json!({ "id": entry.id })),
+            ("page_links", json!({ "id": entry.id })),
+        ] {
+            let error = super::super::respond(&mut ws, &life_token, tool, input).unwrap_err();
+            assert_eq!(
+                error.code,
+                super::super::DoorErrorCode::NotFound,
+                "{tool} must not read an entry without the collections scope"
+            );
+        }
+        let top = super::super::respond(&mut ws, &life_token, "list_pages", json!({})).unwrap();
+        assert!(
+            !top.value.to_string().contains(&entry.id.to_string()),
+            "{}",
+            top.value
+        );
+        assert!(!top.value.to_string().contains("Dune"), "{}", top.value);
+
+        let found =
+            super::super::respond(&mut ws, &life_token, "search", json!({ "query": "Dune" }))
+                .unwrap();
+        let hits = found.value.as_array().unwrap();
+        assert_eq!(hits.len(), 1, "only the ordinary page matches: {hits:?}");
+        assert_eq!(hits[0]["id"], reading.id.to_string());
+        let snippet = hits[0]["snippet"].as_str().unwrap();
+        assert!(
+            !snippet.contains("Dune"),
+            "the hidden entry's title is redacted from the snippet: {snippet}"
+        );
+        assert!(
+            snippet.contains(crate::domain::HIDDEN_PAGE_TEXT),
+            "{snippet}"
+        );
+
+        // With the collections scope as well, the same entry is readable.
+        let (_both, both_token) = super::super::apps::create(
+            ws.store().conn(),
+            "Life and collections",
+            AppScopes {
+                sections: BTreeSet::from([
+                    crate::door::scopes::LIFE_READ.to_owned(),
+                    COLLECTIONS_READ.to_owned(),
+                ]),
+                ..Default::default()
+            },
+            false,
+            2,
+        )
+        .unwrap();
+        let page =
+            super::super::respond(&mut ws, &both_token, "get_page", json!({ "id": entry.id }))
+                .unwrap();
+        assert_eq!(page.value["title"], "Dune");
+        let found =
+            super::super::respond(&mut ws, &both_token, "search", json!({ "query": "desert" }))
+                .unwrap();
+        assert!(found
+            .value
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["id"] == entry.id.to_string()));
+        let top = super::super::respond(&mut ws, &both_token, "list_pages", json!({})).unwrap();
+        assert!(top.value.to_string().contains(&entry.id.to_string()));
+        super::super::respond(
+            &mut ws,
+            &both_token,
+            "page_links",
+            json!({ "id": entry.id }),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_link_fields_target_collection_is_null_when_the_app_cannot_read_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let books = ws.create_collection("Books", None, None, false).unwrap();
+        let private_films = ws
+            .create_collection("Private films", None, None, true)
+            .unwrap();
+        let other_films = ws
+            .create_collection("Other films", None, None, false)
+            .unwrap();
+        let hidden_private = ws
+            .create_field(
+                books.id,
+                "Private film",
+                FieldType::Link,
+                FieldOptions::default(),
+                Some(private_films.id),
+            )
+            .unwrap();
+        let hidden_other = ws
+            .create_field(
+                books.id,
+                "Other film",
+                FieldType::Link,
+                FieldOptions::default(),
+                Some(other_films.id),
+            )
+            .unwrap();
+        let visible = ws
+            .create_field(
+                books.id,
+                "Sequel",
+                FieldType::Link,
+                FieldOptions::default(),
+                Some(books.id),
+            )
+            .unwrap();
+        ws.create_entry(books.id, "Dune").unwrap();
+        let app = app_with(AppScopes {
+            sections: BTreeSet::from([COLLECTIONS_READ.to_owned()]),
+            collections: BTreeSet::from(["books".to_owned()]),
+            ..Default::default()
+        });
+
+        let out = call(
+            &mut ws,
+            &app,
+            "list_entries",
+            json!({ "collection": books.id }),
+        )
+        .unwrap();
+        let field = |id: Uuid| {
+            out.value["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|field| field["id"] == id.to_string())
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(field(hidden_private.id)["link_collection_id"], Value::Null);
+        assert_eq!(field(hidden_other.id)["link_collection_id"], Value::Null);
+        assert_eq!(
+            field(visible.id)["link_collection_id"],
+            books.id.to_string()
+        );
+        // The hidden collection's id is nowhere in the answer.
+        assert!(!out
+            .value
+            .to_string()
+            .contains(&private_films.id.to_string()));
+        assert!(!out.value.to_string().contains(&other_films.id.to_string()));
     }
 
     #[test]
