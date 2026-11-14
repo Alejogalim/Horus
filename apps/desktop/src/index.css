@@ -160,7 +160,7 @@ body {
   color: var(--red);
 }
 .notice-shake {
-  animation: shake 0.28s var(--ease) both;
+  animation: shake 0.24s var(--ease) both;
 }
 
 /* ---------- The emblem ---------- */
@@ -339,7 +339,7 @@ body {
   font-size: 0.72rem;
   color: var(--faint);
   overflow-wrap: anywhere;
-  animation: fade 0.3s ease-out 0.12s both;
+  animation: fade 0.25s ease-out 0.12s both;
 }
 .gate-where span {
   color: var(--muted);
@@ -677,7 +677,7 @@ body {
   flex-wrap: wrap;
   gap: 0.3rem 1.25rem;
   min-height: 1.2em;
-  animation: fade 0.3s ease-out both;
+  animation: fade 0.25s ease-out both;
 }
 /* The title rises out of a mask when a page opens. */
 .doc-title {
@@ -1597,7 +1597,7 @@ body {
   justify-content: center;
   gap: 1.25rem;
   margin-top: 1.1rem;
-  animation: fade 0.3s ease-out 0.1s both;
+  animation: fade 0.25s ease-out 0.1s both;
 }
 .link {
   color: var(--muted);
