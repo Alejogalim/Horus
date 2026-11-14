@@ -43,7 +43,8 @@ struct CachedSummary {
 /// unlocked, so while locked no data command can reach anything.
 pub struct AppState {
     data_dir: PathBuf,
-    session: Session<Workspace>,
+    /// Shared so the door's transports, on their own threads, see a lock at once.
+    session: Arc<Session<Workspace>>,
     /// Folder walks, so a dashboard refresh does not re-walk every project.
     summaries: Mutex<HashMap<Uuid, CachedSummary>>,
     /// One gate per project: a second request for the same walk waits for the
@@ -51,16 +52,76 @@ pub struct AppState {
     walks: Mutex<HashMap<Uuid, Arc<tauri::async_runtime::Mutex<()>>>>,
     /// Set while a window close waits for the webview to save its edits.
     pub close_pending: AtomicBool,
+    /// The door's two transports, while at least one app is paired.
+    door: Mutex<Option<crate::door_server::Door>>,
 }
 
 impl AppState {
     pub fn new(data_dir: PathBuf) -> Self {
         Self {
             data_dir,
-            session: Session::new(),
+            session: Arc::new(Session::new()),
             summaries: Mutex::new(HashMap::new()),
             walks: Mutex::new(HashMap::new()),
             close_pending: AtomicBool::new(false),
+            door: Mutex::new(None),
+        }
+    }
+
+    /// The unlocked workspace session, for commands.
+    pub(crate) fn session(&self) -> &Session<Workspace> {
+        &self.session
+    }
+
+    /// A share of the session, for the door's transports.
+    pub(crate) fn session_arc(&self) -> Arc<Session<Workspace>> {
+        self.session.clone()
+    }
+
+    /// The vault's folder on this device.
+    pub(crate) fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
+
+    /// Start or stop the door's transports to match whether any app is paired.
+    ///
+    /// The door runs only while at least one app may use it: it starts when the
+    /// vault is unlocked with a paired app, and stops on lock, on quit and when
+    /// the last app is revoked.
+    pub fn sync_door_transports(&self) {
+        let paired = self
+            .session
+            .with(|ws| horus_core::door::apps::active_count(ws.store().conn()).unwrap_or(0))
+            .unwrap_or(0)
+            > 0;
+        let mut door = self
+            .door
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if paired {
+            if door.is_none() {
+                let backend: Arc<dyn horus_core::door::Backend> =
+                    Arc::new(crate::door_backend::SessionBackend::new(
+                        self.session_arc(),
+                        self.data_dir.clone(),
+                    ));
+                *door = Some(crate::door_server::start(self.data_dir.clone(), backend));
+            }
+        } else if let Some(running) = door.take() {
+            drop(door);
+            running.stop();
+        }
+    }
+
+    /// Stop the door's transports, e.g. on lock or quit.
+    pub fn stop_door_transports(&self) {
+        let running = self
+            .door
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(running) = running {
+            running.stop();
         }
     }
 
@@ -600,6 +661,8 @@ pub async fn vault_unlock(
         .await?;
     // Catch the index up in the background, so the first search is fast.
     std::thread::spawn(move || index_stale_pages(&app));
+    // The door serves only while the vault is unlocked and an app is paired.
+    state.sync_door_transports();
     Ok(())
 }
 
@@ -608,6 +671,8 @@ pub async fn vault_unlock(
 #[tauri::command]
 #[specta::specta]
 pub async fn vault_lock(state: State<'_, AppState>) -> IpcResult<()> {
+    // Cut every paired app off before the keys leave memory.
+    state.stop_door_transports();
     state.session.lock();
     // Cached folder walks hold README text: do not keep it while locked.
     state.forget_summaries();
@@ -1109,6 +1174,18 @@ pub async fn page_rename(
     title: String,
 ) -> IpcResult<()> {
     state.with_page(&page_id, |ws, id| ws.rename_page(id, &title))
+}
+
+/// Mark a page, or clear the mark, as Private. Private pages and their
+/// subpages are invisible to every paired app, whatever its scopes.
+#[tauri::command]
+#[specta::specta]
+pub async fn page_set_private(
+    state: State<'_, AppState>,
+    page_id: String,
+    private: bool,
+) -> IpcResult<()> {
+    state.with_page(&page_id, |ws, id| ws.set_page_private(id, private))
 }
 
 #[tauri::command]

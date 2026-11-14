@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-page-set-private"
+description = "Enables the page_set_private command without any pre-configured scope."
+commands.allow = ["page_set_private"]
+
+[[permission]]
+identifier = "deny-page-set-private"
+description = "Denies the page_set_private command without any pre-configured scope."
+commands.deny = ["page_set_private"]

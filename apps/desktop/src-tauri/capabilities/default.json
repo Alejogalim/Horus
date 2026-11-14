@@ -45,6 +45,13 @@
     "allow-project-rename",
     "allow-project-relink",
     "allow-export-markdown",
-    "allow-app-close-ready"
+    "allow-app-close-ready",
+    "allow-page-set-private",
+    "allow-door-paired-apps",
+    "allow-door-pair-app",
+    "allow-door-update-app",
+    "allow-door-revoke-app",
+    "allow-door-app-log",
+    "allow-door-status"
   ]
 }

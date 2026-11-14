@@ -44,7 +44,7 @@ pub const MAX_TITLE_CHARS: usize = 200;
 pub const TRASH_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 const PAGE_COLUMNS: &str =
-    "id, title, created_at, updated_at, pinned, project_id, deleted_at, parent_id";
+    "id, title, created_at, updated_at, pinned, project_id, deleted_at, parent_id, private";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PageSummary {
@@ -58,6 +58,9 @@ pub struct PageSummary {
     pub deleted_at: Option<i64>,
     /// The page this one sits inside, if any.
     pub parent_id: Option<Uuid>,
+    /// Whether this page itself carries the Private mark. Its subpages inherit
+    /// it, which is worked out from the tree rather than stored per row.
+    pub private: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -235,6 +238,7 @@ impl Workspace {
             project_id,
             deleted_at: None,
             parent_id,
+            private: false,
         })
     }
 
@@ -272,6 +276,51 @@ impl Workspace {
             return Err(Error::PageNotFound(page_id));
         }
         Ok(())
+    }
+
+    /// Mark a page, or clear the mark, as Private. Private pages and their
+    /// subpages are invisible to every paired app (see [`crate::door`]).
+    pub fn set_page_private(&mut self, page_id: Uuid, private: bool) -> Result<()> {
+        let (_, hlc) = self.clock.tick();
+        let changed = self.store.conn().execute(
+            "UPDATE pages SET private = ?2, hlc = ?3, device_id = ?4
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![
+                page_id.to_string(),
+                private as i64,
+                hlc,
+                self.device_id.to_string()
+            ],
+        )?;
+        if changed == 0 {
+            return Err(Error::PageNotFound(page_id));
+        }
+        Ok(())
+    }
+
+    /// Whether the mark sits on this page itself. A page under a private page
+    /// is private through its parent, which the door works out per request.
+    pub fn is_page_private(&self, page_id: Uuid) -> Result<bool> {
+        Ok(self.store.conn().query_row(
+            "SELECT private FROM pages WHERE id = ?1 AND deleted_at IS NULL",
+            [page_id.to_string()],
+            |r| r.get::<_, i64>(0),
+        )? != 0)
+    }
+
+    /// Ids of the pages that carry a Private mark, for the sidebar.
+    pub fn private_page_ids(&self) -> Result<Vec<Uuid>> {
+        let mut stmt = self
+            .store
+            .conn()
+            .prepare("SELECT id FROM pages WHERE private = 1 AND deleted_at IS NULL")?;
+        let ids = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids
+            .iter()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect())
     }
 
     /// Live pages: pinned first, then oldest first (UUIDv7 order is creation order).
@@ -545,6 +594,7 @@ fn summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PageSummary> {
             .as_deref()
             .map(|p| parse_uuid(7, p))
             .transpose()?,
+        private: r.get::<_, i64>(8)? != 0,
     })
 }
 

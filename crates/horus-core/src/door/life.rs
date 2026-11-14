@@ -1,0 +1,489 @@
+//! The Life tools: search, the page tree, one page's links, and (from slice
+//! 1.3) a page as Markdown.
+//!
+//! Every handler returns only what [`super::context::DoorContext`] allows: the
+//! filter happens on the way out, so a private page or an out-of-scope subtree
+//! never leaves this module even if the query would have matched it.
+
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use super::context::DoorContext;
+use super::error::{DoorError, DoorResult};
+use super::registry::{
+    page_argument, string_argument, HttpMethod, HttpRoute, Section, Tool, ToolOutput,
+};
+use super::scopes::LIFE_READ;
+
+/// A page as the door shows it. Deliberately smaller than the vault's row: no
+/// project ids, no hlc, nothing an app cannot use.
+fn page_json(page: &crate::domain::PageSummary) -> Value {
+    json!({
+        "id": page.id.to_string(),
+        "title": page.title,
+        "parent_id": page.parent_id.map(|id| id.to_string()),
+        "created_at": page.created_at,
+        "updated_at": page.updated_at,
+    })
+}
+
+fn search_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Words to look for in page titles and text. Every word must appear."
+            }
+        },
+        "required": ["query"],
+        "additionalProperties": false
+    })
+}
+
+/// Full-text search over the vault's existing index.
+fn search(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
+    let query = string_argument(&input, "query")?;
+    let hits = {
+        let mut ws = ctx.workspace();
+        ws.search(query).map_err(DoorError::from)?
+    };
+    let hits: Vec<_> = hits
+        .into_iter()
+        .filter(|hit| ctx.can_read_page(hit.page.id))
+        .collect();
+    let value: Vec<Value> = hits
+        .iter()
+        .map(|hit| {
+            json!({
+                "id": hit.page.id.to_string(),
+                "title": hit.page.title,
+                "snippet": snippet_text(&hit.snippet),
+            })
+        })
+        .collect();
+    Ok(ToolOutput::new(Value::Array(value)))
+}
+
+/// The index marks matches with U+0002 … U+0003 for the UI. A door client
+/// wants plain text, so the marks become nothing and the words stay.
+fn snippet_text(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !matches!(c, '\u{2}' | '\u{3}'))
+        .collect()
+}
+
+fn list_pages_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "parent_id": {
+                "type": ["string", "null"],
+                "description": "Only the pages directly inside this page. Leave out or null for the top level."
+            }
+        },
+        "additionalProperties": false
+    })
+}
+
+/// The page tree, one level at a time: the top level by default, or the direct
+/// children of `parent_id`.
+fn list_pages(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
+    let parent = match input.get("parent_id") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(page_argument(&input, "parent_id")?),
+    };
+    // A parent the app may not see has no visible children, and saying so with
+    // `not_found` keeps the existence of the subtree quiet.
+    if let Some(parent) = parent {
+        ctx.require_page(parent)?;
+    }
+    let pages = {
+        let ws = ctx.workspace();
+        ws.list_pages().map_err(DoorError::from)?
+    };
+    let pages: Vec<_> = pages
+        .into_iter()
+        .filter(|page| page.parent_id == parent)
+        .filter(|page| ctx.can_read_page(page.id))
+        .collect();
+    Ok(ToolOutput::new(Value::Array(
+        pages.iter().map(page_json).collect(),
+    )))
+}
+
+fn page_links_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "id": {
+                "type": "string",
+                "description": "The page's id, as `search` and `list_pages` return it."
+            }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+    })
+}
+
+/// A page's links out, its backlinks and its tags. Every page named in the
+/// answer is one the app may see.
+fn page_links(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
+    let id = page_argument(&input, "id")?;
+    ctx.require_page(id)?;
+    let (links, backlinks) = {
+        let mut ws = ctx.workspace();
+        // The extracted links live in `page_links`; the graph exposes them
+        // together with the tags, and backlinks has its own query.
+        let graph = ws.page_graph().map_err(DoorError::from)?;
+        let backlinks = ws.backlinks(id).map_err(DoorError::from)?;
+        let links: Vec<Uuid> = graph
+            .links
+            .into_iter()
+            .filter(|(source, _)| *source == id)
+            .map(|(_, target)| target)
+            .collect();
+        (links, backlinks)
+    };
+    let titles = {
+        let ws = ctx.workspace();
+        ws.list_pages().map_err(DoorError::from)?
+    };
+    let title_of = |page_id: Uuid| {
+        titles
+            .iter()
+            .find(|page| page.id == page_id)
+            .map(|page| page.title.clone())
+            .unwrap_or_default()
+    };
+    // A link points at another page; hide the ones the app may not see.
+    let links: Vec<Value> = links
+        .into_iter()
+        .filter(|target| ctx.can_read_page(*target))
+        .map(|target| json!({ "id": target.to_string(), "title": title_of(target) }))
+        .collect();
+    let backlinks = ctx.filter_pages(backlinks, |page| page.id);
+    let tags = ctx.tags_of(id);
+    Ok(ToolOutput::new(json!({
+        "id": id.to_string(),
+        "links": links,
+        "backlinks": backlinks.iter().map(page_json).collect::<Vec<_>>(),
+        "tags": tags,
+    })))
+}
+
+/// The Life tools. One entry per question; the registry lists them all.
+pub fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "search",
+            description: "Search Life by words in page titles and text. Returns the matching pages, best first, each with a short snippet.",
+            input_schema: search_schema,
+            scope: LIFE_READ,
+            section: Section::Life,
+            writes: false,
+            handler: search,
+        },
+        Tool {
+            name: "list_pages",
+            description: "List Life pages one level at a time: the top level by default, or the pages directly inside `parent_id`.",
+            input_schema: list_pages_schema,
+            scope: LIFE_READ,
+            section: Section::Life,
+            writes: false,
+            handler: list_pages,
+        },
+        Tool {
+            name: "page_links",
+            description: "The links on a page, the pages linking to it, and its tags.",
+            input_schema: page_links_schema,
+            scope: LIFE_READ,
+            section: Section::Life,
+            writes: false,
+            handler: page_links,
+        },
+    ]
+}
+
+/// The friendly HTTP routes for the Life tools. The transport turns these into
+/// handlers with no tool-specific code.
+pub fn routes() -> Vec<HttpRoute> {
+    vec![
+        HttpRoute {
+            method: HttpMethod::Get,
+            path: "/search",
+            tool: "search",
+            query_aliases: &[("q", "query")],
+        },
+        HttpRoute {
+            method: HttpMethod::Get,
+            path: "/pages",
+            tool: "list_pages",
+            query_aliases: &[("parent", "parent_id")],
+        },
+        HttpRoute {
+            method: HttpMethod::Get,
+            path: "/pages/{id}/links",
+            tool: "page_links",
+            query_aliases: &[],
+        },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::Workspace;
+    use crate::door::apps::App;
+    use crate::door::visibility::Visibility;
+    use crate::door::{apps, AppScopes};
+    use crate::vault::KdfParams;
+    use secrecy::SecretString;
+    use std::collections::BTreeSet;
+    use std::path::Path;
+    use yrs::{Doc, ReadTxn, Transact};
+
+    fn workspace(dir: &Path) -> Workspace {
+        Workspace::create_with_params(
+            dir,
+            &SecretString::from("correct horse battery".to_owned()),
+            KdfParams::OWASP_MIN,
+        )
+        .unwrap()
+    }
+
+    fn app_with(scopes: AppScopes) -> App {
+        App {
+            id: Uuid::now_v7(),
+            name: "Claude".into(),
+            token_hint: "horus_x".into(),
+            scopes,
+            cloud_allowed: false,
+            created_at: 0,
+            last_used_at: None,
+            revoked_at: None,
+        }
+    }
+
+    /// A paragraph with text, the way the editor writes it: a `paragraph`
+    /// element in the "default" fragment, holding a text node.
+    fn insert_paragraph(ws: &mut Workspace, page: Uuid, text: &str) {
+        insert_paragraphs(ws, page, &[(text, &[])]);
+    }
+
+    /// Paragraphs of (text, linked page ids), matching `domain::index`'s
+    /// reading of the editor document.
+    fn insert_paragraphs(ws: &mut Workspace, page: Uuid, paragraphs: &[(&str, &[Uuid])]) {
+        use std::collections::HashMap;
+        use yrs::{Xml, XmlElementPrelim, XmlFragment, XmlTextPrelim};
+        let doc = Doc::new();
+        let fragment = doc.get_or_insert_xml_fragment("default");
+        {
+            let mut txn = doc.transact_mut();
+            for (text, links) in paragraphs {
+                let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+                paragraph.push_back(&mut txn, XmlTextPrelim::new(*text));
+                for target in *links {
+                    let attrs: HashMap<&str, String> = HashMap::from([
+                        ("pageId", target.to_string()),
+                        ("label", "Linked".to_owned()),
+                    ]);
+                    let element =
+                        paragraph.push_back(&mut txn, XmlElementPrelim::empty("pageLink"));
+                    for (key, value) in attrs {
+                        element.insert_attribute(&mut txn, key, value);
+                    }
+                }
+            }
+        }
+        let update = doc
+            .transact()
+            .encode_state_as_update_v1(&yrs::StateVector::default());
+        ws.append_update(page, &update).unwrap();
+    }
+
+    /// Run a handler the way the door does: same app, same visibility load.
+    fn call(ws: &mut Workspace, app: &App, tool: &str, input: Value) -> DoorResult<ToolOutput> {
+        let visibility = Visibility::load(ws.store().conn(), app.scopes.clone()).unwrap();
+        let ctx = DoorContext::new(app, ws, visibility);
+        let tool = tools().into_iter().find(|t| t.name == tool).unwrap();
+        (tool.handler)(&ctx, input)
+    }
+
+    #[test]
+    fn search_returns_matching_pages_with_plain_snippets() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let chem = ws.create_page("Chemistry IA", None, None).unwrap();
+        insert_paragraph(&mut ws, chem.id, "the colorimeter measured absorbance");
+        let app = app_with(AppScopes::life_read());
+
+        let out = call(&mut ws, &app, "search", json!({ "query": "colorimeter" })).unwrap();
+        let items = out.value.as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], chem.id.to_string());
+        let snippet = items[0]["snippet"].as_str().unwrap();
+        assert!(snippet.contains("colorimeter"), "{snippet}");
+        assert!(!snippet.contains('\u{2}'), "the UI markers are stripped");
+    }
+
+    #[test]
+    fn list_pages_walks_one_level_and_respects_privacy() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let school = ws.create_page("School", None, None).unwrap();
+        let chem = ws.create_page("Chem", None, Some(school.id)).unwrap();
+        let journal = ws.create_page("Journal", None, None).unwrap();
+        ws.create_page("Secret", None, Some(journal.id)).unwrap();
+        ws.set_page_private(journal.id, true).unwrap();
+        let app = app_with(AppScopes::life_read());
+
+        let top = call(&mut ws, &app, "list_pages", json!({})).unwrap();
+        let titles: Vec<&str> = top
+            .value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(titles, ["School"], "the private top-level page is hidden");
+
+        let children = call(
+            &mut ws,
+            &app,
+            "list_pages",
+            json!({ "parent_id": school.id }),
+        )
+        .unwrap();
+        assert_eq!(
+            children.value.as_array().unwrap()[0]["id"],
+            chem.id.to_string()
+        );
+
+        // A private parent is not even a valid place to ask about.
+        let error = call(
+            &mut ws,
+            &app,
+            "list_pages",
+            json!({ "parent_id": journal.id }),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, crate::door::DoorErrorCode::NotFound);
+    }
+
+    #[test]
+    fn page_links_hides_private_targets_and_backlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let source = ws.create_page("Source", None, None).unwrap();
+        let target = ws.create_page("Target", None, None).unwrap();
+        let secret = ws.create_page("Secret", None, None).unwrap();
+        insert_paragraphs(
+            &mut ws,
+            source.id,
+            &[("see", &[target.id, secret.id]), ("#school", &[])],
+        );
+        // A backlink from a private page must not show either.
+        let private_source = ws.create_page("Private source", None, None).unwrap();
+        insert_paragraphs(&mut ws, private_source.id, &[("see", &[target.id])]);
+        ws.set_page_private(private_source.id, true).unwrap();
+        let app = app_with(AppScopes::life_read());
+
+        // Refresh the index so links and tags exist for this app too.
+        ws.refresh_index().unwrap();
+
+        // The linking page's outbound links: both targets are visible.
+        let out = call(&mut ws, &app, "page_links", json!({ "id": source.id })).unwrap();
+        let ids: Vec<&str> = out.value["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["id"].as_str().unwrap())
+            .collect();
+        assert!(ids.contains(&target.id.to_string().as_str()), "{ids:?}");
+        assert!(ids.contains(&secret.id.to_string().as_str()), "{ids:?}");
+
+        // Marking the linked page private hides it from the source's links.
+        ws.set_page_private(secret.id, true).unwrap();
+        let out = call(&mut ws, &app, "page_links", json!({ "id": source.id })).unwrap();
+        let ids: Vec<&str> = out.value["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, [target.id.to_string().as_str()]);
+
+        // And the backlinks of the target: the private source is hidden.
+        let out = call(&mut ws, &app, "page_links", json!({ "id": target.id })).unwrap();
+        let backlink_titles: Vec<&str> = out.value["backlinks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            backlink_titles,
+            ["Source"],
+            "the private backlink is hidden"
+        );
+        let tags: Vec<&str> = out.value["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.as_str().unwrap())
+            .collect();
+        assert!(tags.is_empty(), "target has no tags of its own");
+    }
+
+    #[test]
+    fn a_tag_scope_limits_search_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let tagged = ws.create_page("Tagged", None, None).unwrap();
+        let other = ws.create_page("Other", None, None).unwrap();
+        insert_paragraph(&mut ws, tagged.id, "shared word #chem");
+        insert_paragraph(&mut ws, other.id, "shared word");
+        ws.refresh_index().unwrap();
+        let app = app_with(AppScopes {
+            tags: BTreeSet::from(["chem".to_owned()]),
+            ..Default::default()
+        });
+
+        let out = call(&mut ws, &app, "search", json!({ "query": "shared" })).unwrap();
+        let ids: Vec<&str> = out
+            .value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, [tagged.id.to_string()]);
+    }
+
+    #[test]
+    fn a_subtree_scope_refuses_a_page_outside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let school = ws.create_page("School", None, None).unwrap();
+        let outside = ws.create_page("Outside", None, None).unwrap();
+        let app = app_with(AppScopes {
+            subtrees: BTreeSet::from([school.id]),
+            ..Default::default()
+        });
+
+        call(&mut ws, &app, "page_links", json!({ "id": school.id })).unwrap();
+        let error = call(&mut ws, &app, "page_links", json!({ "id": outside.id })).unwrap_err();
+        assert_eq!(error.code, crate::door::DoorErrorCode::NotFound);
+    }
+
+    #[test]
+    fn the_registry_only_needs_the_scopes_an_app_holds() {
+        // Every registered Life tool names the Life read scope, so a paired app
+        // with only that scope can call all of them.
+        for tool in tools() {
+            assert_eq!(tool.scope, LIFE_READ, "{}", tool.name);
+        }
+        let _ = apps::active_count; // keep the import meaningful
+    }
+}
