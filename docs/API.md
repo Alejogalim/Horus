@@ -106,6 +106,7 @@ One shape on both doors:
 | `not_found` | 404 | No such tool, route, page — or the app may not see it. |
 | `invalid_input` | 400 | The request is malformed. |
 | `rate_limited` | 429 | Too many requests; see `Retry-After`. |
+| `unavailable` | 503 | An optional local part of Horus is not set up, e.g. the embedding model has not been downloaded. |
 | `internal` | 500 | Something failed inside Horus. |
 
 `not_found` is used for a page the app may not read, on purpose: an app cannot
@@ -259,9 +260,9 @@ more pages it may see exist. A Private page's chunk is never used as a snippet.
 
 The model is optional: the owner downloads it explicitly in **Vault → Search by
 meaning** (the size is shown first), and it is never fetched by a door request.
-If it has not been downloaded, this tool answers `internal` with the readable
-message `search by meaning is not available in Horus: …`; everything else keeps
-working.
+If it has not been downloaded, this tool answers `unavailable` (HTTP 503) with
+the readable message `search by meaning is not available in Horus: …`; every
+other tool keeps working.
 
 `GET /v1/semantic_search?q=how+concentration+changes+the+rate`.
 

@@ -11,7 +11,7 @@
 use serde_json::{json, Value};
 
 use super::context::DoorContext;
-use super::error::{DoorError, DoorErrorCode, DoorResult};
+use super::error::{DoorError, DoorResult};
 use super::life::redact_titles;
 use super::registry::{string_argument, HttpMethod, HttpRoute, Section, Tool, ToolOutput};
 use super::scopes::{LIFE_READ, SEMANTIC_READ};
@@ -89,14 +89,13 @@ fn semantic_search(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
     Ok(ToolOutput::counted(Value::Array(value), count))
 }
 
-/// A model that is not set up is the owner's choice, not an app's fault, but
-/// it must still be a clear sentence rather than a bare "internal error".
+/// A model that is not set up is the owner's choice, not a bug: say so with a
+/// code a client can branch on, and a sentence a person can act on.
 fn semantic_error(error: crate::Error) -> DoorError {
     match error {
-        crate::Error::Embedding(message) => DoorError::new(
-            DoorErrorCode::Internal,
-            format!("search by meaning is not available in Horus: {message}"),
-        ),
+        crate::Error::Embedding(message) => DoorError::unavailable(format!(
+            "search by meaning is not available in Horus: {message}"
+        )),
         other => DoorError::from(other),
     }
 }
@@ -376,6 +375,37 @@ mod tests {
             assert!(!snippet.contains("diary"), "private text leaked: {snippet}");
         }
         assert_eq!(items[0]["id"], public.to_string());
+    }
+
+    #[test]
+    fn semantic_search_without_a_model_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        // No embedder and no model folder: the feature is simply not set up.
+        let mut ws = Workspace::create_with_params(
+            dir.path(),
+            &SecretString::from("correct horse battery".to_owned()),
+            KdfParams::OWASP_MIN,
+        )
+        .unwrap();
+        ws.create_page("Cat", None, None).unwrap();
+        let (_app, token) = crate::door::apps::create(
+            ws.store().conn(),
+            "Claude",
+            AppScopes {
+                sections: BTreeSet::from([SEMANTIC_READ.to_owned()]),
+                ..Default::default()
+            },
+            false,
+            1,
+        )
+        .unwrap();
+
+        let error =
+            crate::door::respond(&mut ws, &token, "semantic_search", json!({"query": "cat"}))
+                .unwrap_err();
+        assert_eq!(error.code, DoorErrorCode::Unavailable);
+        assert_eq!(error.http_status(), 503);
+        assert!(error.message.contains("not available"), "{}", error.message);
     }
 
     #[test]
