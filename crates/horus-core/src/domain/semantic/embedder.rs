@@ -31,8 +31,10 @@ pub const MODEL_ID: &str = "bge-small-en-v1.5";
 pub const MODEL_DIM: usize = 384;
 /// Size of the download shown to the owner before they click (bytes).
 pub const MODEL_BYTES: u64 = 133_093_490;
-/// Below this, the model folder is incomplete and the model must be fetched.
-pub const MODEL_READY_BYTES: u64 = 100 * 1024 * 1024;
+/// Below this, the model is still downloading or incomplete, so it must not be
+/// loaded or called ready. The main weights are the last large file; the small
+/// tokenizer files add a little more.
+pub const MODEL_READY_BYTES: u64 = MODEL_BYTES;
 
 /// The real embedder, running in this process through ONNX Runtime.
 pub struct FastEmbedder {
