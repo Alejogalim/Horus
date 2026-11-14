@@ -68,6 +68,9 @@ const LANGUAGES: &[(&str, &str)] = &[
     ("tex", "TeX"),
 ];
 
+/// Formats that hold data rather than code; not part of the language bar.
+const DATA_LANGUAGES: &[&str] = &["JSON", "TOML", "YAML", "XML"];
+
 /// Languages kept on their own; the rest is summed into "Other".
 const TOP_LANGUAGES: usize = 5;
 
@@ -160,10 +163,15 @@ pub fn folder_summary(root: &Path) -> FolderSummary {
                 let ms = modified.as_millis() as i64;
                 summary.modified_at = Some(summary.modified_at.map_or(ms, |seen| seen.max(ms)));
             }
+            // Like GitHub's bar: only code and markup count. Data files
+            // (JSON, lock files, generated output) and unknown types are left
+            // out, or a single big data file decides the picture.
             let language = language_of(&name);
-            let count = counts.entry(language).or_default();
-            count.0 += meta.len();
-            count.1 += 1;
+            if language != "Other" && !DATA_LANGUAGES.contains(&language) {
+                let count = counts.entry(language).or_default();
+                count.0 += meta.len();
+                count.1 += 1;
+            }
         }
     }
 
@@ -267,11 +275,15 @@ mod tests {
         fs::write(root.join(".env"), "SECRET=1").unwrap();
         write(&root.join("notes.xyz"), 30);
         write(&root.join("README.md"), 20);
+        write(&root.join("graph.json"), 5_000);
 
         let summary = folder_summary(root);
-        assert_eq!(summary.files, 4, "the two sources, notes and README");
+        assert_eq!(summary.files, 5, "the two sources, notes, README and data");
         assert_eq!(summary.dirs, 2, "src and src/nested");
-        assert_eq!(summary.bytes, 200);
+        assert_eq!(
+            summary.bytes, 5_200,
+            "data files still count towards the size"
+        );
         assert!(!summary.truncated);
         assert!(summary.modified_at.is_some());
         assert_eq!(
@@ -285,11 +297,6 @@ mod tests {
                 LanguageInfo {
                     name: "TypeScript".into(),
                     bytes: 50,
-                    files: 1
-                },
-                LanguageInfo {
-                    name: "Other".into(),
-                    bytes: 30,
                     files: 1
                 },
                 LanguageInfo {
