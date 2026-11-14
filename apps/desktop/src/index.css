@@ -455,6 +455,7 @@ body {
 
 .sidebar {
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
   background: var(--panel);
   border-right: 1px solid var(--line);
@@ -605,6 +606,7 @@ body {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   /* A trace of the sun, top right, so the dark is never flat. */
   background:
     radial-gradient(52rem 26rem at 88% -14%, color-mix(in srgb, var(--red) 11%, transparent), transparent),
@@ -5354,25 +5356,50 @@ button.twisty:hover {
 }
 
 .documents-scroll {
-  display: block;
+  display: flex;
+  padding: 1.4rem 2rem 2.4rem;
 }
 
 .documents-layout {
+  flex: 1;
   display: grid;
-  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
-  gap: 28px;
-  align-items: start;
-  min-height: 100%;
+  grid-template-columns: minmax(15rem, 21rem) minmax(0, 1fr);
+  gap: 0;
+  align-items: stretch;
+  min-width: 0;
 }
 
 .documents-list {
+  min-width: 0;
+  padding-right: 1.1rem;
   border-right: 1px solid var(--line);
-  padding-right: 16px;
-  min-height: 60vh;
 }
 
 .documents-detail {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  padding-left: 2rem;
+}
+
+/* The folder tree: icon and name on one line, like the Life tree. */
+.documents-tree .page-name {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.documents-empty {
+  padding: 1.6rem 0.5rem;
+  color: var(--faint);
+  font-size: 0.9rem;
+  text-wrap: pretty;
+}
+
+/* Nothing selected: the message sits in the middle of the free space. */
+.documents-detail > .key-empty {
+  margin-block: auto;
+  padding: 3rem 1rem;
 }
 
 .documents-detail-body {
