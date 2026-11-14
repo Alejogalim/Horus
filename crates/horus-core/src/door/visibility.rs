@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::Connection;
 use uuid::Uuid;
 
-use super::scopes::{AppScopes, COLLECTIONS_READ};
+use super::scopes::{AppScopes, COLLECTIONS_READ, DOCUMENTS_READ};
 use crate::Result;
 
 /// What the rule needs to know about one collection.
@@ -29,6 +29,13 @@ use crate::Result;
 struct CollectionFacts {
     name: String,
     private: bool,
+}
+
+/// What the rule needs to know about one document.
+#[derive(Debug, Clone, Copy)]
+struct DocumentFacts {
+    private: bool,
+    folder: Option<Uuid>,
 }
 
 /// The page facts that decide visibility for one app, loaded once per request.
@@ -51,6 +58,12 @@ pub struct Visibility {
     collections: HashMap<Uuid, CollectionFacts>,
     /// Whether the app's scopes restrict it to some collections.
     collection_restricted: bool,
+    /// Live documents and what decides their visibility.
+    documents: HashMap<Uuid, DocumentFacts>,
+    /// Folders the app's document allow-list opens, subfolders included.
+    document_folders: HashSet<Uuid>,
+    /// Whether a document-folder allow-list restricts this app.
+    document_restricted: bool,
 }
 
 impl Visibility {
@@ -127,6 +140,94 @@ impl Visibility {
                 }
             }
         }
+        let mut documents = HashMap::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, folder_id, private FROM documents
+                 WHERE deleted_at IS NULL AND purged_at IS NULL",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, folder, private) = row?;
+                let Ok(id) = Uuid::parse_str(&id) else {
+                    continue;
+                };
+                documents.insert(
+                    id,
+                    DocumentFacts {
+                        private: private != 0,
+                        folder: folder.and_then(|folder| Uuid::parse_str(&folder).ok()),
+                    },
+                );
+            }
+        }
+        let folders: Vec<(Uuid, String, Option<Uuid>)> = {
+            let mut stmt = conn.prepare(
+                "SELECT id, name, parent_id FROM document_folders WHERE deleted_at IS NULL",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })?;
+            let mut folders = Vec::new();
+            for row in rows {
+                let (id, name, parent) = row?;
+                let Ok(id) = Uuid::parse_str(&id) else {
+                    continue;
+                };
+                folders.push((
+                    id,
+                    name.to_lowercase(),
+                    parent.and_then(|parent| Uuid::parse_str(&parent).ok()),
+                ));
+            }
+            folders
+        };
+        let document_restricted = scopes.document_restricted();
+        let mut document_folders = HashSet::new();
+        if document_restricted {
+            let roots: HashSet<Uuid> = folders
+                .iter()
+                .filter(|(id, name, _)| {
+                    scopes.document_folders.contains(&id.to_string())
+                        || scopes.document_folders.contains(name)
+                })
+                .map(|(id, _, _)| *id)
+                .collect();
+            document_folders = roots.clone();
+            for (id, _, _) in &folders {
+                let mut at = Some(*id);
+                let mut depth = 0;
+                while let Some(folder) = at {
+                    let parent = folders
+                        .iter()
+                        .find(|(candidate, _, _)| *candidate == folder)
+                        .and_then(|(_, _, parent)| *parent);
+                    if let Some(parent) = parent {
+                        if roots.contains(&parent) {
+                            document_folders.insert(*id);
+                            break;
+                        }
+                        at = Some(parent);
+                    } else {
+                        at = None;
+                    }
+                    depth += 1;
+                    if depth > folders.len() + 1 {
+                        break;
+                    }
+                }
+            }
+        }
         let subtree_restricted = scopes.subtree_restricted();
         let collection_restricted = scopes.collection_restricted();
         let mut visibility = Self {
@@ -139,6 +240,9 @@ impl Visibility {
             page_collection,
             collections,
             collection_restricted,
+            documents,
+            document_folders,
+            document_restricted,
         };
         if subtree_restricted {
             let roots: Vec<Uuid> = visibility.scopes.subtrees.iter().copied().collect();
@@ -214,6 +318,42 @@ impl Visibility {
             at = self.parents.get(&id).copied().flatten();
         }
         None
+    }
+
+    /// Whether the app may read a document at all. It needs the documents
+    /// scope, the document must be live and not Private, and a folder
+    /// allow-list (when set) must open the folder it sits in.
+    pub fn can_read_document(&self, document_id: Uuid) -> bool {
+        if !self.scopes.allows(DOCUMENTS_READ) {
+            return false;
+        }
+        let Some(facts) = self.documents.get(&document_id) else {
+            return false;
+        };
+        if facts.private {
+            return false;
+        }
+        if self.document_restricted {
+            return facts
+                .folder
+                .is_some_and(|folder| self.document_folders.contains(&folder));
+        }
+        true
+    }
+
+    pub fn is_document_private(&self, document_id: Uuid) -> bool {
+        self.documents
+            .get(&document_id)
+            .is_some_and(|facts| facts.private)
+    }
+
+    /// Every live document the app may read, for tools that walk them.
+    pub fn visible_document_ids(&self) -> Vec<Uuid> {
+        self.documents
+            .keys()
+            .copied()
+            .filter(|id| self.can_read_document(*id))
+            .collect()
     }
 
     /// Whether the app may read a collection at all. A Private collection is

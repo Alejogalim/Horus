@@ -33,6 +33,7 @@
 pub mod apps;
 pub mod collections;
 pub mod context;
+pub mod documents;
 pub mod error;
 pub mod inbox;
 pub mod life;

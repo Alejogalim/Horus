@@ -36,6 +36,8 @@ pub enum Section {
     Semantic,
     /// Projects need no unlocked vault, so these tools answer while locked.
     Projects,
+    /// Documents: names and extracted text, never the original bytes.
+    Documents,
 }
 
 impl Section {
@@ -45,6 +47,7 @@ impl Section {
             Section::Collections => "collections",
             Section::Semantic => "semantic",
             Section::Projects => "projects",
+            Section::Documents => "documents",
         }
     }
 
@@ -198,6 +201,7 @@ pub fn tools() -> Vec<Tool> {
     all.extend(super::collections::tools());
     all.extend(super::semantic::tools());
     all.extend(super::projects::tools());
+    all.extend(super::documents::tools());
     all
 }
 
@@ -209,6 +213,7 @@ pub fn routes() -> Vec<HttpRoute> {
     all.extend(super::collections::routes());
     all.extend(super::semantic::routes());
     all.extend(super::projects::routes());
+    all.extend(super::documents::routes());
     all
 }
 
@@ -321,7 +326,13 @@ mod tests {
             tools().iter().map(|tool| tool.section.as_str()).collect();
         assert_eq!(
             sections,
-            std::collections::BTreeSet::from(["life", "collections", "semantic", "projects"])
+            std::collections::BTreeSet::from([
+                "life",
+                "collections",
+                "semantic",
+                "projects",
+                "documents"
+            ])
         );
         let rendered = serde_json::to_string(&describe()).unwrap().to_lowercase();
         for word in ["password", "secret", "key_id", "keys\""] {

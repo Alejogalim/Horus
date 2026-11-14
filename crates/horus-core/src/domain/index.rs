@@ -141,7 +141,7 @@ fn tags_in(text: &str) -> Vec<String> {
 
 /// Turn what the user typed into an FTS5 query: every word must appear, the
 /// last one as a prefix. Quoting each word keeps FTS5 syntax out of reach.
-fn fts_query(input: &str) -> Option<String> {
+pub(super) fn fts_query(input: &str) -> Option<String> {
     let words: Vec<String> = input
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())

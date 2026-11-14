@@ -1,0 +1,36 @@
+{
+  "title": "Sources",
+  "pages": {},
+  "documents": {
+    "6a7b8c9d-0e1f-4a2b-8c3d-4e5f60718293": "Chemistry IA draft"
+  },
+  "doc": {
+    "type": "doc",
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          { "type": "text", "text": "Draft in " },
+          {
+            "type": "pageLink",
+            "attrs": {
+              "pageId": "",
+              "documentId": "6a7b8c9d-0e1f-4a2b-8c3d-4e5f60718293",
+              "label": "Chemistry IA draft"
+            }
+          },
+          { "type": "text", "text": ", then check " },
+          {
+            "type": "pageLink",
+            "attrs": {
+              "pageId": "",
+              "documentId": "11111111-2222-4333-8444-555555555555",
+              "label": "Deleted file.pdf"
+            }
+          },
+          { "type": "text", "text": "." }
+        ]
+      }
+    ]
+  }
+}

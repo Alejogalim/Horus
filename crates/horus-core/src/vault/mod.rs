@@ -41,6 +41,10 @@ const KEY_LEN: usize = 32;
 const AAD_DOMAIN: &[u8] = b"horus/vault-header/v1";
 const RECOVERY_AAD_DOMAIN: &[u8] = b"horus/vault-header/recovery/v1";
 const DB_KEY_INFO: &[u8] = b"horus/v1/database-key";
+/// The key that wraps each document's own file key. Derived from the database
+/// key, which is itself derived from the DEK, so it is unchanged by a
+/// passphrase change or a recovery.
+const FILES_KEY_INFO: &[u8] = b"horus/v1/files-key";
 
 /// Argon2id parameters, stored in the header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,9 +124,34 @@ impl DatabaseKey {
         &self.0
     }
 
+    /// The key used to wrap document file keys. It comes from the database key,
+    /// so it survives a passphrase change exactly as the database does.
+    pub(crate) fn files_key(&self) -> Result<FilesKey> {
+        let mut out = Zeroizing::new([0u8; KEY_LEN]);
+        Hkdf::<Sha256>::new(None, &self.0[..])
+            .expand(FILES_KEY_INFO, &mut out[..])
+            .map_err(|_| Error::Crypto("files key derivation failed"))?;
+        Ok(FilesKey(out))
+    }
+
     /// Wrap raw bytes; used by tests and by the store.
     pub fn from_bytes(bytes: [u8; KEY_LEN]) -> Self {
         Self(Zeroizing::new(bytes))
+    }
+}
+
+/// The key that wraps each document version's random file key. Zeroed on drop.
+pub struct FilesKey(Zeroizing<[u8; KEY_LEN]>);
+
+impl FilesKey {
+    pub(crate) fn expose(&self) -> &[u8; KEY_LEN] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for FilesKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FilesKey(<redacted>)")
     }
 }
 

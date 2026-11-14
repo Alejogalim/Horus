@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 argon2 = "0.6.0"
 base64 = "0.23.1"
+calamine = "=0.37.0"
 chacha20poly1305 = "0.11.0"
 fastembed = { version = "7.7.0", default-features = false, features = [
     "onnx",
@@ -16,7 +17,9 @@ fastembed = { version = "7.7.0", default-features = false, features = [
 ] }
 hkdf = "0.13.0"
 ignore = "0.4.23"
+pdf-extract = "=0.12.1"
 pulldown-cmark = "0.13.0"
+quick-xml = "=0.42.0"
 rand = "0.10.3"
 rusqlite = { version = "0.42.0", features = ["bundled-sqlcipher"] }
 secrecy = "0.10.3"
@@ -30,6 +33,7 @@ ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 uuid = { version = "1.29.2", features = ["v7", "serde"] }
 yrs = "0.28.1"
 zeroize = "1.9.1"
+zip = { version = "=9.1.3", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

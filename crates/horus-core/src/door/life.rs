@@ -53,14 +53,22 @@ fn search(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
         // disclose a page this app may not see. Collect those titles so the
         // snippet can be redacted the same way `get_page` hides such a link.
         let titles = ws.list_pages().map_err(DoorError::from)?;
-        let hidden: Vec<String> = titles
+        let mut hidden: Vec<String> = titles
             .iter()
             .filter(|page| !ctx.can_read_page(page.id))
             .map(|page| page.title.trim().to_owned())
-            // A one- or two-character title would redact half the vault; it
-            // carries no real information, so it is left alone.
             .filter(|title| title.chars().count() >= 3)
             .collect();
+        // A document name can appear in a page as a `[[link]]` label. A
+        // document this app may not read is hidden the same way a page is.
+        hidden.extend(
+            ws.all_documents()
+                .map_err(DoorError::from)?
+                .into_iter()
+                .filter(|document| !ctx.can_read_document(document.id))
+                .map(|document| document.name.trim().to_owned())
+                .filter(|name| name.chars().count() >= 3),
+        );
         (hits, hidden)
     };
     let hits: Vec<_> = hits
@@ -277,11 +285,19 @@ fn get_page(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
                 .map(|candidate| candidate.title.clone())
         };
         let visible = |target: Uuid| ctx.can_read_page(target);
+        let documents = ws.document_titles().map_err(DoorError::from)?;
+        let document_lookup = |target: Uuid| -> Option<String> {
+            if !ctx.can_read_document(target) {
+                return None;
+            }
+            documents.get(&target).cloned()
+        };
+        let document_visible = |target: Uuid| ctx.can_read_document(target);
         let markdown = ws
-            .page_markdown_visible(id, &lookup, &visible)
+            .page_markdown_visible(id, &lookup, &visible, &document_lookup, &document_visible)
             .map_err(DoorError::from)?;
         let text = ws
-            .page_plain_text_visible(id, &visible)
+            .page_plain_text_visible(id, &visible, &document_lookup, &document_visible)
             .map_err(DoorError::from)?;
         (page, markdown, text)
     };
@@ -603,6 +619,88 @@ mod tests {
             .map(|t| t.as_str().unwrap())
             .collect();
         assert!(tags.is_empty(), "target has no tags of its own");
+    }
+
+    /// A page whose body links to a document, with the stored label.
+    fn page_linking_document(ws: &mut Workspace, title: &str, document: Uuid, label: &str) -> Uuid {
+        use std::collections::HashMap;
+        use yrs::{Xml, XmlElementPrelim, XmlFragment, XmlTextPrelim};
+        let page = ws.create_page(title, None, None).unwrap();
+        let doc = Doc::new();
+        let fragment = doc.get_or_insert_xml_fragment("default");
+        {
+            let mut txn = doc.transact_mut();
+            let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+            paragraph.push_back(&mut txn, XmlTextPrelim::new("Draft in "));
+            let attrs: HashMap<&str, String> = HashMap::from([
+                ("pageId", String::new()),
+                ("documentId", document.to_string()),
+                ("label", label.to_owned()),
+            ]);
+            let element = paragraph.push_back(&mut txn, XmlElementPrelim::empty("pageLink"));
+            for (key, value) in attrs {
+                element.insert_attribute(&mut txn, key, value);
+            }
+        }
+        let update = doc
+            .transact()
+            .encode_state_as_update_v1(&yrs::StateVector::default());
+        ws.append_update(page.id, &update).unwrap();
+        page.id
+    }
+
+    #[test]
+    fn a_private_document_is_never_named_by_a_life_tool() {
+        use crate::domain::HIDDEN_DOCUMENT_TEXT;
+        use std::io::Cursor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let secret = ws
+            .import_document(
+                &mut Cursor::new(b"secret bytes".to_vec()),
+                "Secret diary.pdf",
+                None,
+            )
+            .unwrap();
+        ws.set_document_private(secret.id, true).unwrap();
+        let page = page_linking_document(&mut ws, "Reading list", secret.id, "Secret diary.pdf");
+        ws.refresh_index().unwrap();
+
+        // A Life app has no documents scope at all, so the link is hidden.
+        let app = app_with(AppScopes::life_read());
+        let out = call(&mut ws, &app, "get_page", json!({"id": page})).unwrap();
+        let markdown = out.value["markdown"].as_str().unwrap();
+        let text = out.value["text"].as_str().unwrap();
+        assert!(!markdown.contains("Secret diary.pdf"), "{markdown}");
+        assert!(!text.contains("Secret diary.pdf"), "{text}");
+        assert!(markdown.contains(HIDDEN_DOCUMENT_TEXT), "{markdown}");
+
+        // The stored label is indexed as text of the page; a snippet must not
+        // pass it on either.
+        let hits = call(&mut ws, &app, "search", json!({"query": "Secret diary"})).unwrap();
+        for hit in hits.value.as_array().unwrap() {
+            let snippet = hit["snippet"].as_str().unwrap();
+            assert!(!snippet.contains("Secret diary.pdf"), "{snippet}");
+        }
+
+        // An app that may read documents still cannot name a Private one.
+        let documents = app_with(AppScopes {
+            sections: std::collections::BTreeSet::from([
+                crate::door::scopes::LIFE_READ.to_owned(),
+                crate::door::scopes::DOCUMENTS_READ.to_owned(),
+            ]),
+            ..Default::default()
+        });
+        let out = call(&mut ws, &documents, "get_page", json!({"id": page})).unwrap();
+        assert!(!out.value["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Secret diary.pdf"));
+        assert!(out.value["markdown"]
+            .as_str()
+            .unwrap()
+            .contains(HIDDEN_DOCUMENT_TEXT));
     }
 
     #[test]

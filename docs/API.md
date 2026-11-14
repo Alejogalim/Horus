@@ -138,6 +138,7 @@ add their own scope; the model does not change.
 | `semantic:read` | Search by meaning, using the local embedding model. |
 | `projects:read` | List projects, read one project and its graph. Answers **while the vault is locked**. |
 | `projects:write` | Write notes, tags, links, tour steps and draft tours into a project. Answers **while the vault is locked**. |
+| `documents:read` | Read document names and extracted text. **Never the original bytes and never the file store's path.** |
 
 **Resource filters**, per app:
 
@@ -150,6 +151,10 @@ add their own scope; the model does not change.
   collection its `collections:read` scope opens is visible. An **id** matches
   one collection; a **name** matches every collection with that name (built-ins
   and custom lists alike), so prefer ids when two lists could share a name.
+- **document_folders** — when set, the app sees only documents inside the named
+  folders (ids or names) and their subfolders. When empty, every document its
+  `documents:read` scope opens is visible. A non-empty list deliberately does
+  **not** open top-level documents: "only these folders" means exactly that.
 
 A filter narrows its scope; it never widens it. Private always wins. A
 **Private** collection is invisible to every app, whatever its scopes: its
@@ -508,6 +513,80 @@ an unknown id marked `removed` is safe to ignore.
 that leaves an app's tag or subtree filter is simply not reported; the app may
 keep a stale id, and `get_page` on it answers `not_found`.
 
+## Documents
+
+Documents are encrypted originals. The door serves **names and extracted text
+only**: never the original bytes and never a path into the file store. A Private
+document is `not_found` to every tool and its name is redacted from any page or
+document snippet an app may read. A locked vault refuses all three tools.
+
+### `list_documents`
+
+Metadata only, for one folder or every folder.
+
+```json
+{"folder": "School"}
+```
+
+`folder` may be a folder id or name; leave it out for every folder. Returns:
+
+```json
+[
+  {
+    "id": "0192…",
+    "name": "Chemistry IA.pdf",
+    "kind": "pdf",
+    "mime": "application/pdf",
+    "size": 184320,
+    "current_version": 3,
+    "folder_id": "0192…",
+    "updated_at": 1731000000000,
+    "tags": ["school"],
+    "preview": "pdf"
+  }
+]
+```
+
+`GET /v1/documents?folder=School`.
+
+### `search_documents`
+
+Words in document names and extracted text. Every word must appear; the last may
+be a prefix.
+
+```json
+{"query": "colorimeter"}
+```
+
+```json
+[
+  {"id": "0192…", "name": "Chemistry IA.pdf", "kind": "pdf", "updated_at": 1731000000000,
+   "snippet": "…the colorimeter measured…"}
+]
+```
+
+`GET /v1/documents/search?q=colorimeter`.
+
+### `get_document_text`
+
+The extracted text, capped at 200,000 characters. A format with no text (an
+image, an unknown file, a scanned PDF) answers an empty string and
+`"truncated": false`.
+
+```json
+{"id": "0192…"}
+```
+
+```json
+{"id": "0192…", "name": "Chemistry IA.pdf", "kind": "pdf",
+ "text": "…", "chars": 4211, "truncated": false}
+```
+
+`GET /v1/documents/{id}/text`.
+
+The full-text and semantic indexes carry documents as their own source, so
+Ctrl+K in Horus finds a file by a sentence in it or by what it is about.
+
 ## Projects
 
 Projects are the one part of Horus that is **not encrypted** (decision
@@ -750,6 +829,9 @@ except `GET /v1/health` and `GET /v1/tools`, which carry no vault data.
 | `POST` | `/v1/projects/{project}/links` | `link` |
 | `POST` | `/v1/projects/{project}/tour-steps` | `add_tour_step` |
 | `POST` | `/v1/projects/{project}/tours` | `draft_tour` |
+| `GET` | `/v1/documents?folder=` | `list_documents` |
+| `GET` | `/v1/documents/search?q=` | `search_documents` |
+| `GET` | `/v1/documents/{id}/text` | `get_document_text` |
 
 Example:
 
@@ -786,9 +868,11 @@ readable sentence, not a protocol error.
   and propose edits; both land in an Inbox the owner reviews, and `suggest_edit`
   changes a page only after the owner accepts it. Every write goes through the
   same scopes, Private rule and access log as a read.
-- Nothing in Horus can be reached through the door except Life, collections and
-  Projects (and, later, the sections listed above). **Keys have no door at
-  all**, and a test checks that no route reaches them.
+- Nothing in Horus can be reached through the door except Life, collections,
+  documents and Projects (and, later, the sections listed above). Documents
+  serve names and extracted text only: never the original bytes and never the
+  store's path. **Keys have no door at all**, and a test checks that no route
+  reaches them.
 - **Projects answer while the vault is locked**; every other tool answers
   `locked`. A revoked token fails on the next Projects call, locked or not.
   Projects writes change only Horus's own data, never a file on disk.
