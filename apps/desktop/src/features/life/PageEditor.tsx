@@ -552,9 +552,11 @@ function Surface({
   }, [editor, editorRef]);
 
   // A picture dropped on the window is read by Rust and handed over as a data
-  // URL; insert it where the drop landed in the page.
+  // URL; insert it where the drop landed in the page. The handler falls back to
+  // the shell's message when no editor is open, so it is restored on unmount.
   useEffect(() => {
     if (!editor) return;
+    const previous = window.__horusDropImage;
     window.__horusDropImage = ({ src, name, x, y }) => {
       const at = editor.view.posAtCoords({ left: x, top: y });
       const chain = editor.chain().focus();
@@ -562,7 +564,8 @@ function Surface({
       chain.insertImage(src, name).run();
     };
     return () => {
-      delete window.__horusDropImage;
+      if (previous) window.__horusDropImage = previous;
+      else delete window.__horusDropImage;
     };
   }, [editor]);
 

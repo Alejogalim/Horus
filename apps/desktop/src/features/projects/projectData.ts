@@ -30,9 +30,21 @@ async function read(project: Project): Promise<ProjectDetails> {
   }
 }
 
-/** Details by project id, for every project passed in. */
+/**
+ * Details by project id, for every project passed in. Read again when the list
+ * changes (a new folder, after "Choose folder again") and when the window
+ * regains focus, so the panels follow the disk.
+ */
 export function useProjectDetails(projects: Project[]): Map<string, ProjectDetails> {
   const [details, setDetails] = useState<Map<string, ProjectDetails>>(new Map());
+  /** Bumped on window focus, to read everything once more. */
+  const [nonce, setNonce] = useState(0);
+
+  useEffect(() => {
+    const onFocus = () => setNonce((current) => current + 1);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -45,7 +57,7 @@ export function useProjectDetails(projects: Project[]): Map<string, ProjectDetai
     return () => {
       live = false;
     };
-  }, [projects]);
+  }, [projects, nonce]);
 
   return details;
 }

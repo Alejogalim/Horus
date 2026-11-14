@@ -184,7 +184,8 @@ export function squarify(nodes: MapNode[], box: Box): Cell[] {
   return cells;
 }
 
-const cellAt = (cells: Cell[], x: number, y: number): MapNode | null => {
+/** The cell under a point in the canvas's own coordinates. */
+export const cellAt = (cells: Cell[], x: number, y: number): MapNode | null => {
   for (const cell of cells) {
     const { box } = cell;
     if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) return cell.node;
@@ -203,7 +204,8 @@ interface Props {
 }
 
 export function Treemap({ files, name, missing, onOpenFile }: Props) {
-  const wrapRef = useRef<HTMLDivElement>(null);
+  /** The box the canvas fills: what the layout and the hit-testing both use. */
+  const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cells = useRef<Cell[]>([]);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -220,15 +222,16 @@ export function Treemap({ files, name, missing, onOpenFile }: Props) {
     return squarify(folder.children, { x: 0, y: 0, w: size.w, h: size.h });
   }, [folder, size]);
 
+  // The layout is drawn in the canvas's own size, so the drawing, the hover
+  // and the click all agree on where a cell is.
   useEffect(() => {
-    const wrap = wrapRef.current;
     if (!wrap) return;
     const measure = () => setSize({ w: wrap.clientWidth, h: wrap.clientHeight });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(wrap);
     return () => observer.disconnect();
-  }, []);
+  }, [wrap]);
 
   useEffect(() => {
     const observer = new MutationObserver(() => setTheme((current) => current + 1));
@@ -289,7 +292,7 @@ export function Treemap({ files, name, missing, onOpenFile }: Props) {
   const total = folder.size;
 
   return (
-    <div className="treemap" ref={wrapRef}>
+    <div className="treemap">
       <div className="treemap-head">
         <nav className="treemap-crumbs" aria-label="Size map folder">
           <button className="treemap-crumb" onClick={() => setRootPath("")} aria-current={folder.path === "" ? "true" : undefined}>
@@ -332,7 +335,7 @@ export function Treemap({ files, name, missing, onOpenFile }: Props) {
       ) : folder.children.length === 0 ? (
         <p className="treemap-empty">{folder.path ? "This folder is empty." : "No files yet."}</p>
       ) : (
-        <div className="treemap-canvas-wrap">
+        <div className="treemap-canvas-wrap" ref={setWrap}>
           <canvas
             ref={canvasRef}
             className="treemap-canvas map-canvas"

@@ -47,6 +47,8 @@ const FILE_ZOOM_FULL = 0.95;
 /** How visible a node outside the focus depth stays. */
 const FOCUS_FADE = 0.1;
 const DRAG_THRESHOLD = 4;
+/** At most this many labels are placed in one frame. */
+const MAX_LABELS = 150;
 
 interface Body extends SimNode {
   node: GraphNode;
@@ -262,6 +264,41 @@ export function Graph({ nodes, edges, selected, query, focus, onPick }: Props) {
       };
     };
 
+    /**
+     * The files left out of the drawing at this zoom. A file that is selected
+     * or hovered is always drawn, so it never hides from the person.
+     */
+    const hiddenAt = (zoom: number): Set<string> => {
+      const detail = fileDetail(zoom);
+      const hidden = new Set<string>();
+      if (detail > 0) return hidden;
+      for (const body of state.bodies.values()) {
+        if (body.node.kind !== "file") continue;
+        if (body.id === state.selected || body.id === state.hover) continue;
+        hidden.add(body.id);
+      }
+      return hidden;
+    };
+
+    /**
+     * Label widths, measured once at a fixed font size and scaled by the zoom
+     * (a text's width grows linearly with its font size), so the cache keeps
+     * one entry per label however far the view is zoomed.
+     */
+    const widths = new Map<string, number>();
+    const MEASURE_PX = 100;
+    const measureWidth = (ctx: CanvasRenderingContext2D, label: string, px: number): number => {
+      let base = widths.get(label);
+      if (base === undefined) {
+        const font = ctx.font;
+        ctx.font = `${MEASURE_PX}px "Geist Mono Variable", ui-monospace, monospace`;
+        base = ctx.measureText(label).width;
+        ctx.font = font;
+        widths.set(label, base);
+      }
+      return (base / MEASURE_PX) * px;
+    };
+
     const nodeAt = (clientX: number, clientY: number): Body | null => {
       const point = toWorld(clientX, clientY);
       const detail = fileDetail(state.camera.k);
@@ -316,6 +353,9 @@ export function Graph({ nodes, edges, selected, query, focus, onPick }: Props) {
       ctx.translate(camera.x, camera.y);
 
       ctx.lineWidth = 1 / camera.k;
+      // Files that the zoom has faded out are left out of the edges too, so
+      // their lines do not linger behind the nodes that are still drawn.
+      const hidden = hiddenAt(camera.k);
       // Link and tag edges get their own dash and tint, so a page's links
       // never read as folder structure.
       const styles = {
@@ -333,6 +373,7 @@ export function Graph({ nodes, edges, selected, query, focus, onPick }: Props) {
             let any = false;
             for (const link of links) {
               if ((link.kind ?? "tree") !== kind) continue;
+              if (hidden.has(link.a.id) || hidden.has(link.b.id)) continue;
               if ((marked(link.a.id) || marked(link.b.id)) !== pass) continue;
               if ((fromFocus(link.a.id) === 1 || fromFocus(link.b.id) === 1) !== focused) continue;
               ctx.moveTo(link.a.x, link.a.y);
@@ -414,31 +455,45 @@ export function Graph({ nodes, edges, selected, query, focus, onPick }: Props) {
       }
 
       // Place labels from the most important down, skipping any that would
-      // cover one already placed.
-      ctx.font = `${LABEL_SIZE / camera.k}px "Geist Mono Variable", ui-monospace, monospace`;
+      // cover one already placed. The width is measured once per label and
+      // font size, and at most MAX_LABELS are placed in a frame.
+      const font = `${LABEL_SIZE / camera.k}px "Geist Mono Variable", ui-monospace, monospace`;
+      ctx.font = font;
       const labelHeight = (LABEL_SIZE * 1.2) / camera.k;
       const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
       labels.sort((a, b) => a.priority - b.priority);
+      let drawn = 0;
       for (const item of labels) {
+        if (drawn >= MAX_LABELS) break;
         if (item.alpha < 0.25) continue;
         const { node } = item.body;
+        const textWidth = measureWidth(ctx, node.label, LABEL_SIZE / camera.k);
         const x0 = item.body.x + RADIUS[node.kind] + 6 / camera.k;
         const y0 = item.body.y - labelHeight / 2;
-        const x1 = x0 + ctx.measureText(node.label).width;
+        const x1 = x0 + textWidth;
         const y1 = y0 + labelHeight;
         if (placed.some((box) => x0 < box.x1 && x1 > box.x0 && y0 < box.y1 && y1 > box.y0)) continue;
         placed.push({ x0, y0, x1, y1 });
         ctx.globalAlpha = item.alpha;
         ctx.fillStyle = item.color;
         ctx.fillText(node.label, x0, item.body.y);
+        drawn += 1;
       }
       ctx.restore();
       ctx.globalAlpha = 1;
     };
 
     const tick = () => {
-      const bodies = [...state.bodies.values()];
-      const movement = step(bodies, state.links, state.alpha);
+      // Only what is drawn takes part in the layout: a file the zoom has
+      // hidden neither moves nor pushes the nodes that stay on screen.
+      const hidden = hiddenAt(state.camera.k);
+      const bodies = hidden.size
+        ? [...state.bodies.values()].filter((body) => !hidden.has(body.id))
+        : [...state.bodies.values()];
+      const links = hidden.size
+        ? state.links.filter((link) => !hidden.has(link.a.id) && !hidden.has(link.b.id))
+        : state.links;
+      const movement = step(bodies, links, state.alpha);
       state.alpha *= 0.985;
       draw();
       // Stop once the layout has cooled and nothing is being dragged.

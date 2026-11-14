@@ -3008,33 +3008,34 @@ button.twisty:hover {
 
 /* ---------- Graph controls ---------- */
 
-/* One hue per language or top-level folder. Tuned separately per theme so a
-   swatch reads on the dark canvas and on paper, and read by the canvas like
-   the other tokens. */
+/* One hue per language or top-level folder. Muted on purpose (low saturation,
+   a lightness held level across the ten) so they sit with the dark + red look;
+   red itself is left to projects and the selection. Tuned separately per theme
+   and read by the canvas like the other tokens. */
 :root,
 [data-theme="dark"] {
-  --g0: #6ea8fe;
-  --g1: #e8c15a;
-  --g2: #f08a5d;
-  --g3: #7dd3a8;
-  --g4: #c792ea;
-  --g5: #4dd0e1;
-  --g6: #ff8fab;
-  --g7: #b8b8f3;
-  --g8: #a3d977;
-  --g9: #b0a8a6;
+  --g0: #88a3bf;
+  --g1: #bfb188;
+  --g2: #bf9c88;
+  --g3: #88bfa3;
+  --g4: #bf88bf;
+  --g5: #88babf;
+  --g6: #9f88bf;
+  --g7: #9fbf88;
+  --g8: #88bf88;
+  --g9: #a8a2a0;
 }
 [data-theme="light"] {
-  --g0: #1f5fb8;
-  --g1: #8a6400;
-  --g2: #b44711;
-  --g3: #1f7a4d;
-  --g4: #71358f;
-  --g5: #006d80;
-  --g6: #ac2a5e;
-  --g7: #4a4796;
-  --g8: #4a7418;
-  --g9: #625b59;
+  --g0: #4e759d;
+  --g1: #9d894e;
+  --g2: #9d6b4e;
+  --g3: #4e9d75;
+  --g4: #9d4e9d;
+  --g5: #4e979d;
+  --g6: #6f4e9d;
+  --g7: #6f9d4e;
+  --g8: #4e9d4e;
+  --g9: #6b6360;
 }
 
 .graph:focus-visible {
@@ -3222,32 +3223,33 @@ button.twisty:hover {
   font-size: 0.78rem;
 }
 
-/* The ten hues of the size map, kept here so both themes stay readable. */
+/* The ten hues of the size map: the same muted set as the graph, with the
+   picture slot (8) a dusty rose that is still far from the accent red. */
 .map-canvas {
-  --map-0: #c9a24a;
-  --map-1: #6f9f5a;
-  --map-2: #c47a4a;
-  --map-3: #5c8f9c;
-  --map-4: #9a7bb0;
-  --map-5: #4f8fb0;
-  --map-6: #b06a8f;
-  --map-7: #8f9a5a;
-  --map-8: #c0b070;
-  --map-9: #7a6a70;
+  --map-0: #88a3bf;
+  --map-1: #bfb188;
+  --map-2: #bf9c88;
+  --map-3: #88bfa3;
+  --map-4: #bf88bf;
+  --map-5: #88babf;
+  --map-6: #9f88bf;
+  --map-7: #9fbf88;
+  --map-8: #bf889f;
+  --map-9: #a8a2a0;
   --map-folder: #241a1e;
   --map-edge: #0c0809;
 }
 [data-theme="light"] .map-canvas {
-  --map-0: #8a6a1e;
-  --map-1: #4a7038;
-  --map-2: #8f4f2a;
-  --map-3: #2f6672;
-  --map-4: #6a4d80;
-  --map-5: #2f6383;
-  --map-6: #7d3f62;
-  --map-7: #5f6b32;
-  --map-8: #8a7636;
-  --map-9: #5d4b50;
+  --map-0: #4e759d;
+  --map-1: #9d894e;
+  --map-2: #9d6b4e;
+  --map-3: #4e9d75;
+  --map-4: #9d4e9d;
+  --map-5: #4e979d;
+  --map-6: #6f4e9d;
+  --map-7: #6f9d4e;
+  --map-8: #9d4e6f;
+  --map-9: #6b6360;
   --map-folder: #ddd5d1;
   --map-edge: #f6f4f2;
 }

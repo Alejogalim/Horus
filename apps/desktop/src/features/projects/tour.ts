@@ -80,7 +80,14 @@ export function parseTour(text: string): TourStop[] {
 export function fragmentText(doc: Y.Doc): string {
   const lines: string[] = [];
   const walk = (node: Y.XmlElement | Y.XmlText): string => {
-    if (node instanceof Y.XmlText) return node.toString();
+    // `toString()` wraps formatted text in tags (`<code>src/a.ts</code>`), so
+    // the inserts are joined instead: the text without the formatting.
+    if (node instanceof Y.XmlText) {
+      return node
+        .toDelta()
+        .map((op: { insert?: unknown }) => (typeof op.insert === "string" ? op.insert : ""))
+        .join("");
+    }
     let text = "";
     for (const child of node.toArray() as Array<Y.XmlElement | Y.XmlText>) text += walk(child);
     return BLOCKS.has(node.nodeName) ? `${text}\n` : text;
