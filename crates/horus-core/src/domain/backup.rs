@@ -91,6 +91,9 @@ impl Workspace {
             // Projects are plain data, but they belong in a backup just the
             // same: a consistent copy of the live database.
             crate::projects::backup_into(vault_dir, &partial)?;
+            // The encrypted document store is copied blob for blob. Each blob
+            // is already encrypted, so no plaintext is written to a backup.
+            self.backup_files_to(&partial.join(crate::domain::FILES_DIR))?;
             fs::File::open(partial.join(DATABASE_FILE))?.sync_all()?;
             fs::rename(&partial, root.join(&name))?;
             Ok(())
@@ -156,6 +159,14 @@ pub fn restore_backup(vault_dir: &Path, name: &str) -> Result<()> {
         fs::File::open(&staged_projects)?.sync_all()?;
     }
 
+    // The encrypted document store is staged too, so a restore brings the
+    // files back with the metadata that names them.
+    let staged_files = vault_dir.join("restore.partial.files");
+    let backup_files = source.join(crate::domain::FILES_DIR);
+    if backup_files.is_dir() {
+        copy_dir(&backup_files, &staged_files)?;
+    }
+
     let aside = backups_dir(vault_dir).join(format!("replaced-{}", now_ms()));
     fs::create_dir_all(&aside)?;
     // The header goes first: without it there is no vault to half-open.
@@ -167,6 +178,7 @@ pub fn restore_backup(vault_dir: &Path, name: &str) -> Result<()> {
         crate::projects::DATABASE_FILE.to_owned(),
         format!("{}-wal", crate::projects::DATABASE_FILE),
         format!("{}-shm", crate::projects::DATABASE_FILE),
+        crate::domain::FILES_DIR.to_owned(),
     ] {
         let current = vault_dir.join(&file);
         if current.exists() {
@@ -181,7 +193,25 @@ pub fn restore_backup(vault_dir: &Path, name: &str) -> Result<()> {
             vault_dir.join(crate::projects::DATABASE_FILE),
         )?;
     }
+    if staged_files.is_dir() {
+        fs::rename(&staged_files, vault_dir.join(crate::domain::FILES_DIR))?;
+    }
     fs::File::open(vault_dir)?.sync_all()?;
+    Ok(())
+}
+
+/// Copy a folder tree, creating the destination. Files keep their bytes.
+fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
     Ok(())
 }
 

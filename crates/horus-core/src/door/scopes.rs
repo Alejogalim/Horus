@@ -30,6 +30,8 @@ pub const SEMANTIC_READ: &str = "semantic:read";
 pub const PROJECTS_READ: &str = "projects:read";
 /// Write notes, tags, links, tour steps and draft tours into a project.
 pub const PROJECTS_WRITE: &str = "projects:write";
+/// Read a document's name and extracted text. Never its original bytes.
+pub const DOCUMENTS_READ: &str = "documents:read";
 
 /// Every scope the door knows, for validating a pairing.
 pub const KNOWN_SCOPES: &[&str] = &[
@@ -39,6 +41,7 @@ pub const KNOWN_SCOPES: &[&str] = &[
     SEMANTIC_READ,
     PROJECTS_READ,
     PROJECTS_WRITE,
+    DOCUMENTS_READ,
 ];
 
 pub const MAX_TAG_CHARS: usize = 40;
@@ -69,6 +72,12 @@ pub struct AppScopes {
     /// name, so an id is the precise choice.
     #[serde(default)]
     pub collections: BTreeSet<String>,
+    /// Folder ids or names whose documents this app may read, subfolders
+    /// included. Empty (the default) means every document its scope opens,
+    /// minus Private ones. A document at the top level is not opened by a
+    /// non-empty allow-list: the list means "only these folders".
+    #[serde(default)]
+    pub document_folders: BTreeSet<String>,
 }
 
 impl Default for AppScopes {
@@ -78,6 +87,7 @@ impl Default for AppScopes {
             tags: BTreeSet::new(),
             subtrees: BTreeSet::new(),
             collections: BTreeSet::new(),
+            document_folders: BTreeSet::new(),
         }
     }
 }
@@ -109,6 +119,11 @@ impl AppScopes {
     /// Whether a collection allow-list restricts this app.
     pub fn collection_restricted(&self) -> bool {
         !self.collections.is_empty()
+    }
+
+    /// Whether a document-folder allow-list restricts this app.
+    pub fn document_restricted(&self) -> bool {
+        !self.document_folders.is_empty()
     }
 
     /// Check the shape, so a pairing cannot store nonsense. Whether the
@@ -149,6 +164,19 @@ impl AppScopes {
                 )));
             }
         }
+        if self.document_folders.len() > MAX_COLLECTION_FILTERS {
+            return Err(Error::InvalidInput("too many folder filters".into()));
+        }
+        for filter in &self.document_folders {
+            if filter.is_empty()
+                || filter.chars().count() > MAX_COLLECTION_FILTER_CHARS
+                || filter.chars().any(char::is_control)
+            {
+                return Err(Error::InvalidInput(format!(
+                    "invalid folder filter: {filter}"
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -164,6 +192,12 @@ impl AppScopes {
         // without case, and ids are already lower-case.
         self.collections = self
             .collections
+            .into_iter()
+            .map(|value| value.trim().to_lowercase())
+            .filter(|value| !value.is_empty())
+            .collect();
+        self.document_folders = self
+            .document_folders
             .into_iter()
             .map(|value| value.trim().to_lowercase())
             .filter(|value| !value.is_empty())
@@ -205,6 +239,7 @@ mod tests {
         let scopes = AppScopes::default();
         assert!(scopes.allows_life());
         assert!(!scopes.allows(LIFE_INBOX));
+        assert!(!scopes.allows(DOCUMENTS_READ));
         assert!(!scopes.allows(SEMANTIC_READ));
         assert!(!scopes.tag_restricted());
         assert!(!scopes.subtree_restricted());
@@ -241,6 +276,7 @@ mod tests {
             tags: BTreeSet::from(["chem".to_owned()]),
             subtrees: BTreeSet::from([Uuid::now_v7()]),
             collections: BTreeSet::from(["books".to_owned()]),
+            document_folders: BTreeSet::from(["school".to_owned()]),
         };
         let parsed = AppScopes::from_json(&scopes.to_json()).unwrap();
         assert_eq!(parsed, scopes);

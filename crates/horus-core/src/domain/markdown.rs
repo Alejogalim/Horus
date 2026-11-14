@@ -75,6 +75,9 @@ pub struct Resolvers<'a> {
 /// would disclose that title.
 pub const HIDDEN_PAGE_TEXT: &str = "Private page";
 
+/// The same placeholder for a link to a Private document.
+pub const HIDDEN_DOCUMENT_TEXT: &str = "Private document";
+
 /// How page links and pictures come out. The defaults reproduce
 /// `lib/markdown.ts` exactly; an export passes resolvers that turn them into
 /// links to the files it wrote.
@@ -93,6 +96,11 @@ pub struct MarkdownOptions<'a> {
     /// as [`HIDDEN_PAGE_TEXT`], never its stored label. Left unset, every link
     /// is named, which is what an export wants.
     pub link_visible: Option<&'a dyn Fn(Uuid) -> bool>,
+    /// The current name of a document, for `[[document]]` links.
+    pub document_titles: Option<&'a dyn Fn(Uuid) -> Option<String>>,
+    /// Which documents the reader may name. A link to a Private document
+    /// renders as [`HIDDEN_DOCUMENT_TEXT`].
+    pub document_visible: Option<&'a dyn Fn(Uuid) -> bool>,
 }
 
 impl<'a> MarkdownOptions<'a> {
@@ -350,8 +358,34 @@ fn render_plain(nodes: &[Node], options: &MarkdownOptions) -> String {
                     continue;
                 }
                 if tag == "pageLink" {
-                    // A link stands for the page it names, unless the reader may
-                    // not see that page: then its title stays out of the text.
+                    // A link stands for the page or document it names, unless
+                    // the reader may not see it: then its title stays out of
+                    // the text.
+                    let document = node
+                        .attr("documentId")
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.is_empty())
+                        .and_then(|id| Uuid::parse_str(id).ok());
+                    if let Some(document) = document {
+                        let hidden = options
+                            .document_visible
+                            .is_some_and(|visible| !visible(document));
+                        if hidden {
+                            out.push_str(HIDDEN_DOCUMENT_TEXT);
+                        } else {
+                            let label = options
+                                .document_titles
+                                .and_then(|titles| titles(document))
+                                .or_else(|| {
+                                    node.attr("label")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned)
+                                })
+                                .unwrap_or_else(|| "Untitled".to_owned());
+                            out.push_str(&label);
+                        }
+                        continue;
+                    }
                     let id = node
                         .attr("pageId")
                         .and_then(Value::as_str)
@@ -496,6 +530,31 @@ fn escape(text: &str) -> String {
 }
 
 fn page_link(node: &Node, options: &MarkdownOptions) -> String {
+    // A `[[document]]` link carries the document's id. Exports write its
+    // current name; a reader who may not see it gets the placeholder.
+    let document = node
+        .attr("documentId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .and_then(|id| Uuid::parse_str(id).ok());
+    if let Some(document) = document {
+        if options
+            .document_visible
+            .is_some_and(|visible| !visible(document))
+        {
+            return format!("[[{HIDDEN_DOCUMENT_TEXT}]]");
+        }
+        let label = options
+            .document_titles
+            .and_then(|titles| titles(document))
+            .or_else(|| {
+                node.attr("label")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "Untitled".to_owned());
+        return format!("[[{label}]]");
+    }
     let id = node
         .attr("pageId")
         .and_then(Value::as_str)

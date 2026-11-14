@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-document-embed-batch"
+description = "Enables the document_embed_batch command without any pre-configured scope."
+commands.allow = ["document_embed_batch"]
+
+[[permission]]
+identifier = "deny-document-embed-batch"
+description = "Denies the document_embed_batch command without any pre-configured scope."
+commands.deny = ["document_embed_batch"]

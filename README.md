@@ -19,6 +19,12 @@ Self-Managed Memory: a local, encrypted desktop app that keeps your notes, proje
 **Keys** (encrypted, no door at all)
 - Passwords, API keys and secure notes; secrets hidden until Reveal; copy that clears the clipboard after 30 seconds and at lock; password and passphrase generator; opt-in leak check that sends only a 5-character hash prefix; search by label, never by secret.
 
+**Documents** (encrypted)
+- PDF, Word, LibreOffice (ODT, ODS, ODP), Excel, PowerPoint and images stored encrypted in chunks, each file with its own key, up to 100 MB; export returns the identical original.
+- Previews for PDF, DOCX, ODT, images and spreadsheets; text extraction feeds Ctrl+K and search by meaning.
+- "Open in your editor": the file opens in whatever application the computer has (Word, LibreOffice...), and every save becomes a new version automatically. Version history keeps the latest 25 and restores any of them. While a file is open, an unencrypted temporary copy exists; Horus deletes it when you finish, at lock and at exit, but editors may keep their own recovery copies (see `docs/decisions/0006-documents.md`).
+- Folders, tags, Private, trash, and `[[` links from Life pages. Apps read only the extracted text, with their own permission.
+
 **The door for other apps**
 - An MCP server (the `horus-mcp` helper) and a local HTTP API on `127.0.0.1`, both generated from one tool list. Apps are paired with a token shown once, scoped per section, tag, page subtree and collection, rate-limited, logged and revocable, with a per-app cloud switch.
 - Tools: search, semantic search, pages as Markdown, page tree and links, collections and entries, add to Inbox, suggest an edit, changes since a cursor, and the Projects tools (list, graph, notes, tags, links, tours), which also answer while the vault is locked. Keys are never reachable. See [`docs/API.md`](docs/API.md).
@@ -26,7 +32,7 @@ Self-Managed Memory: a local, encrypted desktop app that keeps your notes, proje
 **Vault**
 - Passphrase with Argon2id, SQLCipher database, recovery key, passphrase change, auto-lock, daily backups with restore, and a data folder you can point somewhere else in debug builds.
 
-**Planned:** Calendar (Vklass, Google and your own events, built separately), Documents (encrypted PDF and Word files), then release work. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
+**Planned:** Calendar (Vklass, Google and your own events, built separately), an editor inside Horus for documents, then release work. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Development
 
@@ -56,7 +62,7 @@ pnpm test                                      # Vitest
 
 Your real vault lives in the app data folder (`~/.local/share/app.horus.desktop` on Linux) and survives restarts; the unlock screen shows the exact path.
 
-In debug builds these environment variables skip the system dialogs so a flow can be tested unattended: `HORUS_SAVE_DIR` for the single-page and vault Markdown export destinations, `HORUS_PICK_FOLDER` for the folder picker used by import and projects, and `HORUS_PICK_CSV` for the file chosen by a collection's CSV import. They are ignored in release builds.
+In debug builds these environment variables skip the system dialogs so a flow can be tested unattended: `HORUS_SAVE_DIR` for the single-page and vault Markdown export destinations and for a document export, `HORUS_PICK_FOLDER` for the folder picker used by import and projects, `HORUS_PICK_CSV` for the file chosen by a collection's CSV import, and `HORUS_PICK_FILE` for the file chosen when adding a document. They are ignored in release builds. Editing sessions put their temporary decrypted copy under `$XDG_RUNTIME_DIR` (or `<data dir>/open/` in debug builds without one) and delete it at lock and at exit.
 
 Connectors (the programs that import data from Vklass and Google) are developed separately from the app: start at [`connectors/README.md`](connectors/README.md).
 

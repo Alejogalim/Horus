@@ -114,6 +114,9 @@ function AppForm({
   const [collectionsText, setCollectionsText] = useState(
     editing?.scopes.collections.join(", ") ?? "",
   );
+  const [documentFoldersText, setDocumentFoldersText] = useState(
+    editing?.scopes.document_folders?.join(", ") ?? "",
+  );
   const [cloudAllowed, setCloudAllowed] = useState(editing?.cloudAllowed ?? false);
 
   // Pages a subtree filter can name: any live page, at any depth.
@@ -187,6 +190,20 @@ function AppForm({
         />
         <span className="field-hint">
           Comma separated names or ids. Applies to collections and their entries; Private collections stay hidden.
+        </span>
+      </label>
+      <label className="field">
+        <span className="field-label">Only documents in these folders</span>
+        <input
+          className="field-input"
+          value={documentFoldersText}
+          onChange={(event) => setDocumentFoldersText(event.target.value)}
+          placeholder="School, Chemistry"
+          spellCheck={false}
+        />
+        <span className="field-hint">
+          Comma separated folder names or ids, subfolders included. Empty means every document.
+          Private documents stay hidden.
         </span>
       </label>
 
@@ -367,6 +384,7 @@ export function ConnectedAppsPanel({ onClose, pages, onReport, onPrivateChange }
     tags: string[];
     subtrees: string[];
     collections: string[];
+    document_folders?: string[];
     cloudAllowed: boolean;
   }) => {
     setBusy(true);
@@ -376,6 +394,7 @@ export function ConnectedAppsPanel({ onClose, pages, onReport, onPrivateChange }
       tags: input.tags,
       subtrees: input.subtrees,
       collections: input.collections,
+      document_folders: input.document_folders ?? [],
     };
     try {
       if (editing) {
@@ -520,6 +539,15 @@ export function ConnectedAppsPanel({ onClose, pages, onReport, onPrivateChange }
                     {app.scopes.subtrees.length > 0 && (
                       <span className="app-scope">
                         {app.scopes.subtrees.length} {app.scopes.subtrees.length === 1 ? "subtree" : "subtrees"}
+                      </span>
+                    )}
+                    {(app.scopes.document_folders?.length ?? 0) > 0 && (
+                      <span
+                        className="app-scope"
+                        title={app.scopes.document_folders?.join(", ")}
+                      >
+                        {app.scopes.document_folders?.length}{" "}
+                        {(app.scopes.document_folders?.length ?? 0) === 1 ? "folder" : "folders"}
                       </span>
                     )}
                     {app.scopes.collections.length > 0 && (

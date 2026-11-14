@@ -33,6 +33,7 @@ fn fixtures_dir() -> std::path::PathBuf {
 struct Fixture {
     title: String,
     pages: BTreeMap<String, String>,
+    documents: BTreeMap<String, String>,
     doc: Json,
 }
 
@@ -49,6 +50,15 @@ fn load(name: &str) -> Fixture {
                 pages
                     .iter()
                     .map(|(id, title)| (id.clone(), title.as_str().unwrap_or("").to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        documents: json["documents"]
+            .as_object()
+            .map(|documents| {
+                documents
+                    .iter()
+                    .map(|(id, name)| (id.clone(), name.as_str().unwrap_or("").to_owned()))
                     .collect()
             })
             .unwrap_or_default(),
@@ -183,6 +193,10 @@ fn titles(fixture: &Fixture) -> impl Fn(Uuid) -> Option<String> + '_ {
     move |id: Uuid| fixture.pages.get(&id.to_string()).cloned()
 }
 
+fn document_titles(fixture: &Fixture) -> impl Fn(Uuid) -> Option<String> + '_ {
+    move |id: Uuid| fixture.documents.get(&id.to_string()).cloned()
+}
+
 #[test]
 fn every_fixture_exports_the_same_markdown_as_the_typescript_converter() {
     let names = names();
@@ -193,7 +207,12 @@ fn every_fixture_exports_the_same_markdown_as_the_typescript_converter() {
             .unwrap_or_else(|e| panic!("cannot read {name}.md: {e}"));
         let state = to_state(&fixture);
         let titles = titles(&fixture);
-        let options = MarkdownOptions::titles(&titles);
+        let document_titles = document_titles(&fixture);
+        let options = MarkdownOptions {
+            titles: Some(&titles),
+            document_titles: Some(&document_titles),
+            ..MarkdownOptions::default()
+        };
         let markdown = page_markdown(&fixture.title, &state, &options).unwrap();
         assert_eq!(markdown, expected, "fixture {name} diverged");
     }
@@ -204,7 +223,12 @@ fn the_body_export_leaves_the_title_out() {
     let fixture = load("marks");
     let state = to_state(&fixture);
     let titles = titles(&fixture);
-    let options = MarkdownOptions::titles(&titles);
+    let document_titles = document_titles(&fixture);
+    let options = MarkdownOptions {
+        titles: Some(&titles),
+        document_titles: Some(&document_titles),
+        ..MarkdownOptions::default()
+    };
     let body = markdown::page_to_markdown(&state, &options).unwrap();
     let page = page_markdown(&fixture.title, &state, &options).unwrap();
     assert!(!body.starts_with("# Marks"));
@@ -260,7 +284,12 @@ fn markdown_survives_a_round_trip_through_a_page() {
         let state = markdown_to_page(&body, &resolve).unwrap();
 
         let titles = titles(&fixture);
-        let options = MarkdownOptions::titles(&titles);
+        let document_titles = document_titles(&fixture);
+        let options = MarkdownOptions {
+            titles: Some(&titles),
+            document_titles: Some(&document_titles),
+            ..MarkdownOptions::default()
+        };
         let again = markdown::page_to_markdown(&state, &options).unwrap();
         assert_eq!(
             again.trim(),

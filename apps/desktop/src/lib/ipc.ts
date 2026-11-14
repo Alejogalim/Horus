@@ -38,6 +38,12 @@ import {
   type KeyDto_Serialize,
   type KeyDraftDto_Deserialize,
   type BreachResultDto,
+  type DocumentDto_Serialize,
+  type DocumentFolderDto_Serialize,
+  type DocumentVersionDto,
+  type DocumentHitDto_Serialize,
+  type DocumentSemanticHitDto_Serialize,
+  type SessionDto,
 } from "./bindings";
 import { listen } from "@tauri-apps/api/event";
 import { base64ToBytes, bytesToBase64 } from "./base64";
@@ -245,13 +251,97 @@ export interface BreachResult {
   checkedAt: number;
 }
 
+/** One file stored encrypted in Documents. Never carries a path. */
+export interface DocumentItem {
+  id: string;
+  name: string;
+  /** pdf, docx, odt, xlsx, ods, pptx, odp, image or other. */
+  kind: string;
+  mime: string;
+  size: number;
+  currentVersion: number;
+  folderId: string | null;
+  private: boolean;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+  tags: string[];
+  preview: "pdf" | "html" | "table" | "image" | "none";
+  opensExternally: boolean;
+}
+
+export interface DocumentFolder {
+  id: string;
+  name: string;
+  parentId: string | null;
+  position: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DocumentVersion {
+  id: string;
+  number: number;
+  size: number;
+  sha256: string;
+  createdAt: number;
+  source: "import" | "external_edit" | "restore";
+}
+
+export interface DocumentHit {
+  document: DocumentItem;
+  /** Matched words sit between U+0002 and U+0003. */
+  snippet: string;
+}
+
+export interface DocumentSemanticHit {
+  document: DocumentItem;
+  snippet: string;
+  score: number;
+}
+
+export interface DocumentPreviewBytes {
+  mime: string;
+  /** Base64 of the decrypted bytes. */
+  data: string;
+}
+
+export interface DocumentTableSheet {
+  name: string;
+  rows: string[][];
+  totalRows: number;
+  totalColumns: number;
+  truncated: boolean;
+}
+
+export interface DocumentTablePreview {
+  sheets: DocumentTableSheet[];
+  note: string | null;
+}
+
+/** A decrypted copy open in an outside editor. */
+export interface DocumentSession {
+  documentId: string;
+  fileName: string;
+  startedAt: number;
+  lastSyncedAt: number;
+  /** True when the document was already being edited. */
+  reused: boolean;
+}
+
 /** A paired app, as the Connected apps screen shows it. */
 export interface ConnectedApp {
   id: string;
   name: string;
   /** The first characters of the token, so two apps can be told apart. */
   tokenHint: string;
-  scopes: { sections: string[]; tags: string[]; subtrees: string[]; collections: string[] };
+  scopes: {
+    sections: string[];
+    tags: string[];
+    subtrees: string[];
+    collections: string[];
+    document_folders?: string[];
+  };
   cloudAllowed: boolean;
   createdAt: number;
   lastUsedAt: number | null;
@@ -614,6 +704,57 @@ function toDraftDto(draft: KeyDraft, secret: string | null): KeyDraftDto_Deseria
   };
 }
 
+function toDocument(dto: DocumentDto_Serialize): DocumentItem {
+  return {
+    id: dto.id,
+    name: dto.name,
+    kind: dto.kind,
+    mime: dto.mime,
+    size: dto.size ?? 0,
+    currentVersion: dto.current_version ?? 0,
+    folderId: dto.folder_id,
+    private: dto.private,
+    createdAt: dto.created_at ?? 0,
+    updatedAt: dto.updated_at ?? 0,
+    deletedAt: dto.deleted_at,
+    tags: dto.tags,
+    preview: dto.preview as DocumentItem["preview"],
+    opensExternally: dto.opens_externally,
+  };
+}
+
+function toDocumentFolder(dto: DocumentFolderDto_Serialize): DocumentFolder {
+  return {
+    id: dto.id,
+    name: dto.name,
+    parentId: dto.parent_id,
+    position: dto.position,
+    createdAt: dto.created_at ?? 0,
+    updatedAt: dto.updated_at ?? 0,
+  };
+}
+
+function toDocumentVersion(dto: DocumentVersionDto): DocumentVersion {
+  return {
+    id: dto.id,
+    number: dto.number ?? 0,
+    size: dto.size ?? 0,
+    sha256: dto.sha256,
+    createdAt: dto.created_at ?? 0,
+    source: dto.source as DocumentVersion["source"],
+  };
+}
+
+function toDocumentSession(dto: SessionDto): DocumentSession {
+  return {
+    documentId: dto.document_id,
+    fileName: dto.file_name,
+    startedAt: dto.started_at ?? 0,
+    lastSyncedAt: dto.last_synced_at ?? 0,
+    reused: dto.reused,
+  };
+}
+
 function toBreachResult(dto: BreachResultDto): BreachResult {
   return { count: dto.count ?? 0, checkedAt: dto.checked_at ?? 0 };
 }
@@ -887,6 +1028,34 @@ export function onProjectsChanged(listener: () => void): () => void {
   let stop: (() => void) | null = null;
   let cancelled = false;
   void listen("horus-projects-changed", () => listener()).then((unlisten) => {
+    if (cancelled) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
+}
+
+/** Fires when a document, folder or version changed. Returns an unsubscribe. */
+export function onDocumentsChanged(listener: () => void): () => void {
+  let stop: (() => void) | null = null;
+  let cancelled = false;
+  void listen("horus-documents-changed", () => listener()).then((unlisten) => {
+    if (cancelled) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
+}
+
+/** Fires when an editor's temporary copy disappeared without a replacement. */
+export function onDocumentFileGone(listener: (documentId: string) => void): () => void {
+  let stop: (() => void) | null = null;
+  let cancelled = false;
+  void listen<string>("horus-document-file-gone", (event) => listener(event.payload)).then((unlisten) => {
     if (cancelled) unlisten();
     else stop = unlisten;
   });
@@ -1327,4 +1496,98 @@ export const ipc = {
   /** One Have I Been Pwned check. Only a five-character hash prefix is sent. */
   keyCheckBreach: async (keyId: string): Promise<BreachResult> =>
     toBreachResult(await call(commands.keyCheckBreach(keyId))),
+  /** Documents in one folder, or every live document with null. */
+  documentList: async (folderId: string | null): Promise<DocumentItem[]> =>
+    (await call(commands.documentList(folderId))).map(toDocument),
+  /** Every live document, for Ctrl+K and the editor's `[[` menu. */
+  documentAll: async (): Promise<DocumentItem[]> =>
+    (await call(commands.documentAll())).map(toDocument),
+  documentFolderList: async (): Promise<DocumentFolder[]> =>
+    (await call(commands.documentFolderList())).map(toDocumentFolder),
+  documentCreateFolder: async (name: string, parentId: string | null): Promise<DocumentFolder> =>
+    toDocumentFolder(await call(commands.documentCreateFolder(name, parentId))),
+  documentRenameFolder: (folderId: string, name: string): Promise<void> =>
+    call(commands.documentRenameFolder(folderId, name)).then(done),
+  documentMoveFolder: (folderId: string, parentId: string | null): Promise<void> =>
+    call(commands.documentMoveFolder(folderId, parentId)).then(done),
+  documentDeleteFolder: (folderId: string): Promise<void> =>
+    call(commands.documentDeleteFolder(folderId)).then(done),
+  documentGet: async (documentId: string): Promise<DocumentItem> =>
+    toDocument(await call(commands.documentGet(documentId))),
+  /** Opens the native file picker in Rust. Null when it was cancelled. */
+  documentImport: async (folderId: string | null): Promise<DocumentItem | null> => {
+    const document = await call(commands.documentImport(folderId));
+    return document && toDocument(document);
+  },
+  /** Opens the native save dialog in Rust. False when it was cancelled. */
+  documentExport: (documentId: string, version: number | null): Promise<boolean> =>
+    call(commands.documentExport(documentId, version)),
+  documentRename: async (documentId: string, name: string): Promise<DocumentItem> =>
+    toDocument(await call(commands.documentRename(documentId, name))),
+  documentMove: async (documentId: string, folderId: string | null): Promise<DocumentItem> =>
+    toDocument(await call(commands.documentMove(documentId, folderId))),
+  documentSetPrivate: async (documentId: string, isPrivate: boolean): Promise<DocumentItem> =>
+    toDocument(await call(commands.documentSetPrivate(documentId, isPrivate))),
+  documentTag: async (documentId: string, tag: string): Promise<DocumentItem> =>
+    toDocument(await call(commands.documentTag(documentId, tag))),
+  documentUntag: async (documentId: string, tag: string): Promise<DocumentItem> =>
+    toDocument(await call(commands.documentUntag(documentId, tag))),
+  documentTrash: (documentId: string): Promise<void> =>
+    call(commands.documentTrash(documentId)).then(done),
+  documentRestore: (documentId: string): Promise<void> =>
+    call(commands.documentRestore(documentId)).then(done),
+  documentPurge: (documentId: string): Promise<void> =>
+    call(commands.documentPurge(documentId)).then(done),
+  documentTrashList: async (): Promise<DocumentItem[]> =>
+    (await call(commands.documentTrashList())).map(toDocument),
+  documentVersions: async (documentId: string): Promise<DocumentVersion[]> =>
+    (await call(commands.documentVersions(documentId))).map(toDocumentVersion),
+  documentRestoreVersion: async (documentId: string, number: number): Promise<DocumentVersion> =>
+    toDocumentVersion(await call(commands.documentRestoreVersion(documentId, number))),
+  /** PDF or image bytes, decoded from base64. Never a path. */
+  documentPreviewBytes: async (documentId: string): Promise<DocumentPreviewBytes> => {
+    const preview = await call(commands.documentPreviewBytes(documentId));
+    return { mime: preview.mime, data: preview.data };
+  },
+  /** Sanitised HTML for a DOCX or ODT. */
+  documentPreviewHtml: (documentId: string): Promise<string> =>
+    call(commands.documentPreviewHtml(documentId)),
+  documentPreviewTable: async (documentId: string): Promise<DocumentTablePreview> => {
+    const preview = await call(commands.documentPreviewTable(documentId));
+    return {
+      sheets: preview.sheets.map((sheet) => ({
+        name: sheet.name,
+        rows: sheet.rows,
+        totalRows: sheet.total_rows ?? 0,
+        totalColumns: sheet.total_columns ?? 0,
+        truncated: sheet.truncated,
+      })),
+      note: preview.note,
+    };
+  },
+  /** Decrypts the current version into a private folder and opens the editor. */
+  documentOpenExternal: async (documentId: string): Promise<DocumentSession> =>
+    toDocumentSession(await call(commands.documentOpenExternal(documentId))),
+  documentDoneEditing: (documentId: string): Promise<void> =>
+    call(commands.documentDoneEditing(documentId)).then(done),
+  documentSessions: async (): Promise<DocumentSession[]> =>
+    (await call(commands.documentSessions())).map(toDocumentSession),
+  /** A boolean only: the webview never sends a path. */
+  documentSetDropTarget: (active: boolean): Promise<void> =>
+    call(commands.documentSetDropTarget(active)).then(done),
+  documentSearch: async (query: string): Promise<DocumentHit[]> =>
+    (await call(commands.documentSearch(query))).map((hit: DocumentHitDto_Serialize) => ({
+      document: toDocument(hit.document),
+      snippet: hit.snippet,
+    })),
+  documentSemanticSearch: async (query: string): Promise<DocumentSemanticHit[]> =>
+    (await call(commands.documentSemanticSearch(query))).map(
+      (hit: DocumentSemanticHitDto_Serialize) => ({
+        document: toDocument(hit.document),
+        snippet: hit.snippet,
+        score: hit.score ?? 0,
+      }),
+    ),
+  documentEmbedBatch: (): Promise<number> =>
+    call(commands.documentEmbedBatch()).then((count) => count ?? 0),
 };

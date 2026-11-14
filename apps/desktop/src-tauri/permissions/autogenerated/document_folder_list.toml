@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-document-folder-list"
+description = "Enables the document_folder_list command without any pre-configured scope."
+commands.allow = ["document_folder_list"]
+
+[[permission]]
+identifier = "deny-document-folder-list"
+description = "Denies the document_folder_list command without any pre-configured scope."
+commands.deny = ["document_folder_list"]

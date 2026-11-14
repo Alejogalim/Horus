@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-document-open-external"
+description = "Enables the document_open_external command without any pre-configured scope."
+commands.allow = ["document_open_external"]
+
+[[permission]]
+identifier = "deny-document-open-external"
+description = "Denies the document_open_external command without any pre-configured scope."
+commands.deny = ["document_open_external"]

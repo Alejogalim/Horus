@@ -20,6 +20,7 @@ use crate::{Error, Result};
 mod backup;
 mod collections;
 mod daily;
+mod documents;
 mod git;
 mod inbox;
 mod index;
@@ -43,6 +44,15 @@ pub use collections::{
     FilterCondition, FilterMatch, ImportMapping, ImportTarget, ParsedCsv, Relation, SortDirection,
     SortKey, ViewKind, ViewOptions, MAX_CSV_BYTES, MAX_TEXT_CHARS,
 };
+pub use documents::{
+    cleanup_open_directories, detect as detect_document, extract_document_text, is_lock_file,
+    open_root, DocumentFolder, DocumentHit, DocumentSemanticHit, DocumentSummary, DocumentVersion,
+    EditingSession, EditingSessions, ExtractedText, LockWatch, PreviewKind, SessionSync,
+    SessionView, StaleDocument, TablePreview, TableSheet, CHUNK_BYTES, DOCUMENT_EMBED_BATCH,
+    FILES_DIR, LOCK_GONE_MS, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_NAME_CHARS, MAX_DOOR_TEXT_CHARS,
+    MAX_PREVIEW_BYTES, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, SESSION_MAX_MS, TEXT_BATCH,
+    VERSIONS_KEPT,
+};
 pub use git::{git_info, ChangedFile, Commit, GitInfo};
 pub use inbox::{
     InboxNote, InboxSuggestion, PageOrigin, SuggestionAccept, INBOX_TITLE, MAX_INBOX_APP_CHARS,
@@ -56,7 +66,8 @@ pub use keys::{
 };
 pub use markdown::{
     markdown_to_page, page_markdown, page_markdown_doc, page_plain_text, page_to_markdown,
-    replace_page_markdown, MarkdownOptions, FRAGMENT as MARKDOWN_FRAGMENT, HIDDEN_PAGE_TEXT,
+    replace_page_markdown, MarkdownOptions, FRAGMENT as MARKDOWN_FRAGMENT, HIDDEN_DOCUMENT_TEXT,
+    HIDDEN_PAGE_TEXT,
 };
 pub use preview::{
     image_mime, read_image, read_text, TextPreview, MAX_IMAGE_BYTES, MAX_TEXT_BYTES,
@@ -177,6 +188,14 @@ fn model_dir_for(database_path: &Path) -> PathBuf {
     semantic::model_dir(database_path.parent().unwrap_or_else(|| Path::new(".")))
 }
 
+/// The encrypted document store sits beside the vault database too.
+fn files_dir_for(database_path: &Path) -> PathBuf {
+    database_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(documents::FILES_DIR)
+}
+
 /// Ids of a live page and every live page inside it, including the page.
 fn live_subtree_ids(conn: &Connection, page_id: Uuid) -> Result<Vec<Uuid>> {
     let mut stmt = conn.prepare(
@@ -209,6 +228,11 @@ pub struct Workspace {
     model_dir: PathBuf,
     /// The loaded embedder, once the owner set it up (or a test fake).
     embedder: Option<Box<dyn semantic::Embedder>>,
+    /// The encrypted document store, beside the vault.
+    files_dir: PathBuf,
+    /// The key that wraps each stored document's own key. It survives a
+    /// passphrase change because it is derived from the database key.
+    files_key: vault::FilesKey,
 }
 
 impl Workspace {
@@ -232,7 +256,10 @@ impl Workspace {
             Store::open(&u.database_path, &u.database_key)
         })?;
         let model_dir = model_dir_for(&unlocked.database_path);
-        let mut workspace = Self::from_store(store, unlocked.device_id, model_dir)?;
+        let files_dir = files_dir_for(&unlocked.database_path);
+        let files_key = unlocked.database_key.files_key()?;
+        let mut workspace =
+            Self::from_store(store, unlocked.device_id, model_dir, files_dir, files_key)?;
         workspace.recovery_key = unlocked.recovery_key.take();
         Ok(workspace)
     }
@@ -244,11 +271,19 @@ impl Workspace {
             return Err(Error::DatabaseUnreadable);
         }
         let model_dir = model_dir_for(&vault.database_path);
+        let files_dir = files_dir_for(&vault.database_path);
+        let files_key = vault.database_key.files_key()?;
         let store = Store::open(&vault.database_path, &vault.database_key)?;
-        Self::from_store(store, vault.device_id, model_dir)
+        Self::from_store(store, vault.device_id, model_dir, files_dir, files_key)
     }
 
-    fn from_store(store: Store, device_id: Uuid, model_dir: PathBuf) -> Result<Self> {
+    fn from_store(
+        store: Store,
+        device_id: Uuid,
+        model_dir: PathBuf,
+        files_dir: PathBuf,
+        files_key: vault::FilesKey,
+    ) -> Result<Self> {
         let mut clock = Hlc::new(device_id);
         let newest: Option<String> = store.conn().query_row(
             "SELECT MAX(h) FROM (
@@ -256,7 +291,9 @@ impl Workspace {
                  UNION ALL SELECT MAX(hlc) FROM page_docs
                  UNION ALL SELECT MAX(hlc) FROM page_updates
                  UNION ALL SELECT MAX(hlc) FROM projects
-                 UNION ALL SELECT MAX(hlc) FROM keys)",
+                 UNION ALL SELECT MAX(hlc) FROM keys
+                 UNION ALL SELECT MAX(hlc) FROM documents
+                 UNION ALL SELECT MAX(hlc) FROM document_folders)",
             [],
             |r| r.get(0),
         )?;
@@ -270,9 +307,12 @@ impl Workspace {
             recovery_key: None,
             model_dir,
             embedder: None,
+            files_dir,
+            files_key,
         };
         workspace.purge_expired_trash(now_ms())?;
         workspace.purge_expired_key_trash(now_ms())?;
+        workspace.purge_expired_document_trash(now_ms())?;
         // Tasks, People, Journal, Reading and Money are ready from the first
         // minute. The method is idempotent, so a reopen adds nothing.
         workspace.ensure_builtin_collections()?;
@@ -793,6 +833,8 @@ impl Workspace {
         page_id: Uuid,
         titles: &dyn Fn(Uuid) -> Option<String>,
         visible: &dyn Fn(Uuid) -> bool,
+        document_titles: &dyn Fn(Uuid) -> Option<String>,
+        document_visible: &dyn Fn(Uuid) -> bool,
     ) -> Result<String> {
         let loaded = self.load_page(page_id)?;
         markdown::page_markdown(
@@ -801,6 +843,8 @@ impl Workspace {
             &markdown::MarkdownOptions {
                 titles: Some(titles),
                 link_visible: Some(visible),
+                document_titles: Some(document_titles),
+                document_visible: Some(document_visible),
                 ..markdown::MarkdownOptions::default()
             },
         )
@@ -818,12 +862,16 @@ impl Workspace {
         &self,
         page_id: Uuid,
         visible: &dyn Fn(Uuid) -> bool,
+        document_titles: &dyn Fn(Uuid) -> Option<String>,
+        document_visible: &dyn Fn(Uuid) -> bool,
     ) -> Result<String> {
         let loaded = self.load_page(page_id)?;
         markdown::page_plain_text(
             &loaded.state,
             &markdown::MarkdownOptions {
                 link_visible: Some(visible),
+                document_titles: Some(document_titles),
+                document_visible: Some(document_visible),
                 ..markdown::MarkdownOptions::default()
             },
         )

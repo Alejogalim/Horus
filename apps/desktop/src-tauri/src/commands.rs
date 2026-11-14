@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use horus_core::domain::{
-    self, BackupInfo, ClipboardGuard, FileEntry, FolderSummary, PageState, PageSummary,
-    ProjectSummary, Workspace,
+    self, BackupInfo, ClipboardGuard, EditingSessions, FileEntry, FolderSummary, PageState,
+    PageSummary, ProjectSummary, Workspace,
 };
 use horus_core::projects::{self as plain_projects, ProjectStore};
 use horus_core::vault::{self, RecoveryKey};
@@ -63,15 +63,29 @@ pub struct AppState {
     /// The last secret copied from Keys, so lock and the 30-second timer can
     /// take it back off the clipboard.
     clipboard: Mutex<ClipboardGuard>,
+    /// Document editing sessions (a decrypted copy open in an editor).
+    documents: Mutex<EditingSessions>,
+    /// Tells the window that a document or its versions changed.
+    document_changed: Arc<dyn Fn() + Send + Sync>,
+    /// True while the Documents screen is on top, so a drop imports documents
+    /// rather than adding a project or a picture.
+    documents_drop_target: AtomicBool,
 }
 
 impl AppState {
     pub fn new(data_dir: PathBuf, app: Option<tauri::AppHandle>) -> horus_core::Result<Self> {
         let projects = ProjectStore::open(&data_dir)?;
-        let project_changed: Arc<dyn Fn() + Send + Sync> = match app {
+        let project_changed: Arc<dyn Fn() + Send + Sync> = match app.clone() {
             Some(handle) => Arc::new(move || {
                 use tauri::Emitter;
                 let _ = handle.emit("horus-projects-changed", ());
+            }),
+            None => Arc::new(|| {}),
+        };
+        let document_changed: Arc<dyn Fn() + Send + Sync> = match app.clone() {
+            Some(handle) => Arc::new(move || {
+                use tauri::Emitter;
+                let _ = handle.emit("horus-documents-changed", ());
             }),
             None => Arc::new(|| {}),
         };
@@ -85,7 +99,55 @@ impl AppState {
             close_pending: AtomicBool::new(false),
             door: Mutex::new(None),
             clipboard: Mutex::new(ClipboardGuard::new()),
+            documents: Mutex::new(EditingSessions::new()),
+            document_changed,
+            documents_drop_target: AtomicBool::new(false),
         })
+    }
+
+    /// The document editing sessions, for the commands and their watchers.
+    pub(crate) fn documents_sessions(&self) -> std::sync::MutexGuard<'_, EditingSessions> {
+        self.documents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Tell the window that a document changed.
+    pub(crate) fn notify_document_changed(&self) {
+        (self.document_changed)();
+    }
+
+    /// The window says whether the Documents screen is on top, so a drop knows
+    /// where its files should go. A boolean, never a path.
+    pub fn set_documents_drop_target(&self, active: bool) {
+        self.documents_drop_target.store(active, Ordering::SeqCst);
+    }
+
+    pub fn documents_drop_target(&self) -> bool {
+        self.documents_drop_target.load(Ordering::SeqCst)
+    }
+
+    /// Import files dropped onto the Documents section. Paths come from the
+    /// operating system, never from the webview. Returns how many arrived, or
+    /// `None` while locked.
+    pub fn import_dropped_documents(&self, paths: &[PathBuf]) -> Option<usize> {
+        if !self.session.is_unlocked() {
+            return None;
+        }
+        let files: Vec<&PathBuf> = paths.iter().filter(|path| path.is_file()).collect();
+        if files.is_empty() {
+            return Some(0);
+        }
+        let mut imported = 0;
+        for path in files {
+            if self.with_workspace(|ws| ws.import_path(path, None)).is_ok() {
+                imported += 1;
+            }
+        }
+        if imported > 0 {
+            self.notify_document_changed();
+        }
+        Some(imported)
     }
 
     /// The Keys clipboard guard, shared by the copy command, its timer and
@@ -793,7 +855,11 @@ pub async fn vault_unlock(
     // may use Projects so the door can answer while locked.
     state.prepare_projects_after_unlock()?;
     // Catch the index up in the background, so the first search is fast.
-    std::thread::spawn(move || index_stale_pages(&app));
+    let index_app = app.clone();
+    std::thread::spawn(move || index_stale_pages(&index_app));
+    // Extract document text next to the page index, one document at a time,
+    // decrypting under the lock and parsing outside it.
+    crate::document_commands::start_text_catch_up(&app);
     // The door runs while Horus runs and at least one app is paired.
     state.sync_door_transports();
     Ok(())
@@ -816,6 +882,10 @@ pub async fn vault_lock(app: tauri::AppHandle, state: State<'_, AppState>) -> Ip
         state.clipboard_guard().clear_at_lock(&clipboard);
     })
     .await;
+    // Every editor's temporary copy is synced once more, then deleted before
+    // the keys are dropped.
+    crate::document_commands::sync_and_stop_sessions(&state);
+    state.set_documents_drop_target(false);
     state.session.lock();
     // The door stays up if mirrored apps exist, but every non-Projects tool now
     // answers `locked`; a lock is exactly what makes that true.
@@ -963,7 +1033,7 @@ fn system_command(target: &std::ffi::OsStr) -> std::process::Command {
 }
 
 /// Hand a path or URL to the system's default program for it.
-fn open_with_system(target: &std::ffi::OsStr) -> IpcResult<()> {
+pub(crate) fn open_with_system(target: &std::ffi::OsStr) -> IpcResult<()> {
     let mut child = system_command(target)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

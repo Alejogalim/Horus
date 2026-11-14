@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import { PageIcon } from "../features/life/PageIcon";
 import { keySubtitle, kindLabel } from "../features/keys/keysModel";
-import type { KeyItem, SearchHit, SemanticHit } from "../lib/ipc";
+import type {
+  DocumentHit,
+  DocumentSemanticHit,
+  KeyItem,
+  SearchHit,
+  SemanticHit,
+} from "../lib/ipc";
 import { shortSnippet } from "../lib/semantic";
 import { Icon } from "./Icon";
 
@@ -29,8 +35,13 @@ interface Props {
   semanticSearch?: (query: string) => Promise<SemanticHit[]>;
   /** Searches Keys; results get their own group and only open the item. */
   keySearch?: (query: string) => Promise<KeyItem[]>;
+  /** Searches document names and extracted text. */
+  documentSearch?: (query: string) => Promise<DocumentHit[]>;
+  /** Searches documents by meaning, listed beside page hits. */
+  documentSemanticSearch?: (query: string) => Promise<DocumentSemanticHit[]>;
   onOpenPage?: (pageId: string) => void;
   onOpenKey?: (keyId: string) => void;
+  onOpenDocument?: (documentId: string) => void;
 }
 
 interface Entry extends PaletteItem {
@@ -64,8 +75,11 @@ export function CommandPalette({
   search,
   semanticSearch,
   keySearch,
+  documentSearch,
+  documentSemanticSearch,
   onOpenPage,
   onOpenKey,
+  onOpenDocument,
 }: Props) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
@@ -76,6 +90,11 @@ export function CommandPalette({
     hits: [],
   });
   const [keys, setKeys] = useState<{ query: string; hits: KeyItem[] }>({ query: "", hits: [] });
+  const [files, setFiles] = useState<{ query: string; hits: DocumentHit[] }>({ query: "", hits: [] });
+  const [fileMeaning, setFileMeaning] = useState<{ query: string; hits: DocumentSemanticHit[] }>({
+    query: "",
+    hits: [],
+  });
 
   const wanted = query.trim();
   useEffect(() => {
@@ -136,6 +155,46 @@ export function CommandPalette({
     };
   }, [keySearch, wanted]);
 
+  // Documents have their own indexes: words in the name or extracted text, and
+  // the same "by meaning" switch as pages.
+  useEffect(() => {
+    if (!documentSearch || wanted.length < 2) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      documentSearch(wanted).then(
+        (hits) => {
+          if (!cancelled) setFiles({ query: wanted, hits });
+        },
+        () => {
+          if (!cancelled) setFiles({ query: wanted, hits: [] });
+        },
+      );
+    }, SEARCH_DELAY_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [documentSearch, wanted]);
+
+  useEffect(() => {
+    if (!byMeaning || !documentSemanticSearch || wanted.length < 2) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      documentSemanticSearch(wanted).then(
+        (hits) => {
+          if (!cancelled) setFileMeaning({ query: wanted, hits });
+        },
+        () => {
+          if (!cancelled) setFileMeaning({ query: wanted, hits: [] });
+        },
+      );
+    }, SEMANTIC_DELAY_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [byMeaning, documentSemanticSearch, wanted]);
+
   const matched = filter(items, query, showAll);
   const titled = new Set(matched.filter((item) => item.group === "Pages").map((item) => item.id));
   // Content hits, minus pages already listed whose only match is the title.
@@ -174,11 +233,33 @@ export function CommandPalette({
           run: () => onOpenKey?.(key.id),
         }))
       : [];
+  const documentEntries: Entry[] =
+    !byMeaning && wanted.length >= 2 && files.query === wanted
+      ? files.hits.map((hit) => ({
+          id: hit.document.id,
+          group: "Documents",
+          label: hit.document.name || "Untitled",
+          snippet: hit.snippet.split(String.fromCharCode(2)).join("").split(String.fromCharCode(3)).join(""),
+          run: () => onOpenDocument?.(hit.document.id),
+        }))
+      : [];
+  const documentMeaning: Entry[] =
+    byMeaning && wanted.length >= 2 && fileMeaning.query === wanted
+      ? fileMeaning.hits.map((hit) => ({
+          id: hit.document.id,
+          group: "Documents by meaning",
+          label: hit.document.name || "Untitled",
+          snippet: hit.snippet,
+          run: () => onOpenDocument?.(hit.document.id),
+        }))
+      : [];
   const results: Entry[] = [
     ...matched.filter((item) => item.group === "Pages"),
     ...hits,
     ...meaning,
     ...keyEntries,
+    ...documentEntries,
+    ...documentMeaning,
     ...matched.filter((item) => item.group !== "Pages"),
   ];
   const active = Math.min(index, Math.max(results.length - 1, 0));
@@ -190,8 +271,8 @@ export function CommandPalette({
   };
 
   const label = byMeaning
-    ? "Describe what the page is about"
-    : (placeholder ?? "Find a page, search inside pages, or run a command");
+    ? "Describe what the page or document is about"
+    : (placeholder ?? "Find a page or document, search inside them, or run a command");
 
   return (
     <div className="overlay" onMouseDown={onClose}>

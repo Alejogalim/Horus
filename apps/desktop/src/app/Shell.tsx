@@ -4,6 +4,7 @@ import { HorusMark } from "../components/HorusMark";
 import { Icon } from "../components/Icon";
 import { ShortcutSheet } from "../components/ShortcutSheet";
 import { CollectionsScreen } from "../features/collections/CollectionsScreen";
+import { DocumentsScreen } from "../features/documents/DocumentsScreen";
 import { IconPicker } from "../features/life/IconPicker";
 import { LifeScreen } from "../features/life/LifeScreen";
 import { QuickCapture } from "../features/life/QuickCapture";
@@ -15,14 +16,27 @@ import { ConnectedAppsPanel } from "../features/apps/ConnectedAppsPanel";
 import { KeysScreen } from "../features/keys/KeysScreen";
 import { VaultPanel } from "../features/vault/VaultPanel";
 import { autoLockMinutes, shouldLock } from "../lib/autoLock";
-import { ipc, type Page, type Project } from "../lib/ipc";
-import { EXPORT_PAGE, OPEN_PAGE, setPageTitles, TEMPLATE_EVENT } from "../lib/pageTitles";
+import {
+  ipc,
+  onDocumentsChanged,
+  type DocumentItem,
+  type Page,
+  type Project,
+} from "../lib/ipc";
+import {
+  EXPORT_PAGE,
+  OPEN_DOCUMENT,
+  OPEN_PAGE,
+  setDocumentTitles,
+  setPageTitles,
+  TEMPLATE_EVENT,
+} from "../lib/pageTitles";
 import { moveChoices, withDescendants } from "../lib/pageTree";
 import { CLOSE_BLOCKED, saveAll } from "../lib/saveRegistry";
 import { currentTheme, setTheme, type Theme } from "../lib/theme";
 import { revealTheme } from "../lib/transition";
 
-export type Section = "life" | "projects" | "collections" | "keys";
+export type Section = "life" | "projects" | "collections" | "keys" | "documents";
 
 /** What the sections can read and do. Owned here so both share one copy. */
 export interface Workspace {
@@ -95,6 +109,10 @@ export function Shell() {
   const [selected, setSelected] = useState<string | null>(null);
   /** The key open in the Keys section, if any. Never causes a reveal. */
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  /** The document open in Documents, if any. */
+  const [selectedDocument, setSelectedDocument] = useState<string | null>(null);
+  /** Live documents, for Ctrl+K and for `[[document]]` links in pages. */
+  const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [theme, setThemeState] = useState<Theme>(currentTheme);
   const [locking, setLocking] = useState(false);
@@ -127,11 +145,32 @@ export function Shell() {
     setPages(await ipc.pageList());
   }, []);
 
+  const reloadDocuments = useCallback(async () => {
+    try {
+      setDocuments(await ipc.documentAll());
+    } catch {
+      // A failed poll keeps the names links already resolve against.
+    }
+  }, []);
+
+  // The listener fires from Rust, not from a render; a tick later keeps the
+  // state write out of the effect body.
+  useEffect(
+    () =>
+      onDocumentsChanged(() => {
+        window.setTimeout(() => void reloadDocuments(), 0);
+      }),
+    [reloadDocuments],
+  );
+
+  useEffect(() => setDocumentTitles(documents), [documents]);
+
   useEffect(() => {
-    Promise.all([ipc.pageList(), ipc.projectList()])
-      .then(([loadedPages, loadedProjects]) => {
+    Promise.all([ipc.pageList(), ipc.projectList(), ipc.documentAll()])
+      .then(([loadedPages, loadedProjects, loadedDocuments]) => {
         setPages(loadedPages);
         setProjects(loadedProjects);
+        setDocuments(loadedDocuments);
       })
       .catch(() => report("Your vault's contents couldn't be loaded. Lock it and unlock it again."))
       .finally(() => setLoaded(true));
@@ -156,6 +195,12 @@ export function Shell() {
             status = batch.status;
             setSemanticReady(status.ready);
             if (batch.indexed === 0) break;
+            await new Promise((resolve) => window.setTimeout(resolve, 30));
+          }
+          // Documents are a second source for search by meaning.
+          while (status.ready && !cancelled) {
+            const indexed = await ipc.documentEmbedBatch();
+            if (cancelled || indexed === 0) break;
             await new Promise((resolve) => window.setTimeout(resolve, 30));
           }
         } catch {
@@ -200,6 +245,12 @@ export function Shell() {
   const openKey = useCallback((keyId: string) => {
     setSection("keys");
     setSelectedKey(keyId);
+  }, []);
+
+  /** Opens a document from Ctrl+K or a `[[document]]` link in a page. */
+  const openDocument = useCallback((documentId: string) => {
+    setSection("documents");
+    setSelectedDocument(documentId);
   }, []);
 
   const newPage = useCallback(
@@ -336,6 +387,12 @@ export function Shell() {
     window.addEventListener(OPEN_PAGE, onOpen);
     return () => window.removeEventListener(OPEN_PAGE, onOpen);
   }, [openPage]);
+
+  useEffect(() => {
+    const onOpen = (event: Event) => openDocument((event as CustomEvent<string>).detail);
+    window.addEventListener(OPEN_DOCUMENT, onOpen);
+    return () => window.removeEventListener(OPEN_DOCUMENT, onOpen);
+  }, [openDocument]);
 
   // The editor's slash menu asks for the template picker.
   useEffect(() => {
@@ -500,6 +557,7 @@ export function Shell() {
         "2": () => setSection("projects"),
         "3": () => setSection("collections"),
         "4": () => setSection("keys"),
+        "5": () => setSection("documents"),
       };
       const shifted: Record<string, () => void> = {
         l: () => void lock(),
@@ -611,6 +669,13 @@ export function Shell() {
         label: "Go to Keys",
         keys: "Ctrl 4",
         run: () => setSection("keys"),
+      },
+      {
+        id: "documents",
+        group: "Actions",
+        label: "Go to Documents",
+        keys: "Ctrl 5",
+        run: () => setSection("documents"),
       },
       {
         id: "new-from-template",
@@ -892,6 +957,15 @@ export function Shell() {
           <Icon name="keys" />
           <span className="sr-only">Keys</span>
         </button>
+        <button
+          className="ribbon-btn"
+          aria-current={section === "documents" ? "true" : undefined}
+          onClick={() => setSection("documents")}
+          title="Documents (Ctrl+5)"
+        >
+          <Icon name="documents" />
+          <span className="sr-only">Documents</span>
+        </button>
         <div className="ribbon-spacer" />
         <button className="ribbon-btn" onClick={() => setOverlay("palette")} title="Search and commands (Ctrl+K)">
           <Icon name="search" />
@@ -930,10 +1004,18 @@ export function Shell() {
         <ProjectsScreen workspace={workspace} />
       ) : section === "collections" ? (
         <CollectionsScreen workspace={workspace} />
-      ) : (
+      ) : section === "keys" ? (
         <KeysScreen
           selectedKeyId={selectedKey}
           onSelectKey={setSelectedKey}
+          sidebarOpen={sidebarOpen}
+          toggleSidebar={toggleSidebar}
+          onReport={report}
+        />
+      ) : (
+        <DocumentsScreen
+          selectedId={selectedDocument}
+          onSelect={setSelectedDocument}
           sidebarOpen={sidebarOpen}
           toggleSidebar={toggleSidebar}
           onReport={report}
@@ -947,8 +1029,11 @@ export function Shell() {
           search={ipc.search}
           semanticSearch={semanticReady ? ipc.semanticSearch : undefined}
           keySearch={ipc.keySearch}
+          documentSearch={ipc.documentSearch}
+          documentSemanticSearch={semanticReady ? ipc.documentSemanticSearch : undefined}
           onOpenPage={openPage}
           onOpenKey={openKey}
+          onOpenDocument={openDocument}
         />
       )}
       {moving && (

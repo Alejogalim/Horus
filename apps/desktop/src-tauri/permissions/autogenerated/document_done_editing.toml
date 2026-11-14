@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-document-done-editing"
+description = "Enables the document_done_editing command without any pre-configured scope."
+commands.allow = ["document_done_editing"]
+
+[[permission]]
+identifier = "deny-document-done-editing"
+description = "Denies the document_done_editing command without any pre-configured scope."
+commands.deny = ["document_done_editing"]

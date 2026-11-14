@@ -23,7 +23,14 @@ import { registerSaver } from "../../lib/saveRegistry";
 import type { SaveState } from "../../lib/saveIndicator";
 import { createUpdateBatcher } from "../../lib/updateBatcher";
 import { toMarkdown, type DocNode } from "../../lib/markdown";
-import { allPageTitles, EXPORT_PAGE, pageTitle, requestOpenPage } from "../../lib/pageTitles";
+import {
+  allDocumentTitles,
+  allPageTitles,
+  documentTitle,
+  EXPORT_PAGE,
+  pageTitle,
+  requestOpenPage,
+} from "../../lib/pageTitles";
 import {
   BlockKeys,
   Callout,
@@ -128,7 +135,7 @@ export const PageEditor = memo(function PageEditor({
     const onExport = () => {
       const editor = editorRef.current;
       if (!editor) return;
-      const markdown = toMarkdown(titleNow, editor.getJSON() as DocNode, pageTitle);
+      const markdown = toMarkdown(titleNow, editor.getJSON() as DocNode, pageTitle, documentTitle);
       ipc.exportMarkdown(titleNow || "Untitled", markdown).then(
         (saved) => {
           if (saved) onReport("Exported. The file is a plain, unencrypted copy of this page.");
@@ -400,12 +407,15 @@ function Surface({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const items = slash ? filterCommands(slash.query, inTable) : [];
+  /** Pages first, then documents; both are linked with the same node. */
   const pageChoices = linkMenu
-    ? allPageTitles()
-        .filter(
-          (candidate) =>
-            candidate.id !== pageId && candidate.title.toLowerCase().includes(linkMenu.query.toLowerCase()),
-        )
+    ? [
+        ...allPageTitles()
+          .filter((candidate) => candidate.id !== pageId)
+          .map((candidate) => ({ ...candidate, document: false })),
+        ...allDocumentTitles().map((candidate) => ({ ...candidate, document: true })),
+      ]
+        .filter((candidate) => candidate.title.toLowerCase().includes(linkMenu.query.toLowerCase()))
         .slice(0, MAX_LINK_CHOICES)
     : [];
   const menuLength = slash ? items.length : pageChoices.length;
@@ -469,13 +479,22 @@ function Surface({
     setSlash(null);
   };
 
-  const choosePage = (editor: Editor, target: { id: string; title: string }, state: SlashState) => {
+  const choosePage = (
+    editor: Editor,
+    target: { id: string; title: string; document: boolean },
+    state: SlashState,
+  ) => {
     editor
       .chain()
       .focus()
       .deleteRange({ from: state.from, to: editor.state.selection.from })
       .insertContent([
-        { type: "pageLink", attrs: { pageId: target.id, label: target.title } },
+        {
+          type: "pageLink",
+          attrs: target.document
+            ? { pageId: "", documentId: target.id, label: target.title }
+            : { pageId: target.id, documentId: "", label: target.title },
+        },
         { type: "text", text: " " },
       ])
       .run();
@@ -675,14 +694,16 @@ function Surface({
           ref={menuRef}
           className="slash"
           role="listbox"
-          aria-label="Link to a page"
+          aria-label="Link to a page or document"
           data-above={linkMenu.above || undefined}
           style={{ left: linkMenu.left, top: linkMenu.top }}
           onMouseDown={(event) => event.preventDefault()}
         >
           {pageChoices.length === 0 && (
             <p className="slash-empty">
-              {linkMenu.query ? `No page called “${linkMenu.query}”` : "No other pages to link to yet"}
+              {linkMenu.query
+                ? `No page or document called “${linkMenu.query}”`
+                : "No other pages or documents to link to yet"}
             </p>
           )}
           {pageChoices.map((target, index) => (
@@ -694,7 +715,9 @@ function Surface({
               onMouseEnter={() => setSlashIndex(index)}
               onClick={() => choosePage(editor, target, linkMenu)}
             >
-              <span className="slash-label">{target.title}</span>
+              <span className="slash-label">
+                {target.document ? `\u{1F4C4} ${target.title}` : target.title}
+              </span>
             </button>
           ))}
         </div>

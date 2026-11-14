@@ -7,6 +7,8 @@ import type { Page } from "./ipc";
 
 let titles = new Map<string, string>();
 let icons = new Map<string, string | null>();
+/** Document ids to their names, for `[[document]]` links. */
+let documents = new Map<string, string>();
 const listeners = new Set<() => void>();
 
 export function setPageTitles(pages: Page[]): void {
@@ -34,6 +36,28 @@ export function onPageTitles(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
   };
+}
+
+/** The name of a live document, or undefined if it was deleted. */
+export function documentTitle(documentId: string): string | undefined {
+  return documents.get(documentId);
+}
+
+/** Every live document, for the `[[` menu. */
+export function allDocumentTitles(): { id: string; title: string }[] {
+  return [...documents].map(([id, title]) => ({ id, title }));
+}
+
+/** Replaces the document names links resolve against. */
+export function setDocumentTitles(items: { id: string; name: string }[]): void {
+  documents = new Map(items.map((item) => [item.id, item.name || "Untitled"]));
+  for (const listener of listeners) listener();
+}
+
+/** Asks the shell to open a document; fired from document links. */
+export const OPEN_DOCUMENT = "horus:open-document";
+export function requestOpenDocument(documentId: string): void {
+  window.dispatchEvent(new CustomEvent<string>(OPEN_DOCUMENT, { detail: documentId }));
 }
 
 /** Asks the shell to open a page; fired from page links in the editor. */

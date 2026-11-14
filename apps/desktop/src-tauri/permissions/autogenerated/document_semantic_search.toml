@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-document-semantic-search"
+description = "Enables the document_semantic_search command without any pre-configured scope."
+commands.allow = ["document_semantic_search"]
+
+[[permission]]
+identifier = "deny-document-semantic-search"
+description = "Denies the document_semantic_search command without any pre-configured scope."
+commands.deny = ["document_semantic_search"]

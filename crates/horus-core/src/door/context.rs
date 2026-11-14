@@ -88,6 +88,21 @@ impl<'a> DoorContext<'a> {
         self.visibility.tags_of(page_id)
     }
 
+    /// Whether the app may read a document's name and extracted text.
+    pub fn can_read_document(&self, document_id: Uuid) -> bool {
+        self.visibility.can_read_document(document_id)
+    }
+
+    /// Refuse a document the app may not see, with `not_found` for the same
+    /// reason a page is refused that way.
+    pub fn require_document(&self, document_id: Uuid) -> Result<(), DoorError> {
+        if self.can_read_document(document_id) {
+            Ok(())
+        } else {
+            Err(DoorError::not_found("that document does not exist"))
+        }
+    }
+
     /// Whether the app may read a collection. Private collections and ones
     /// outside the app's allow-list are refused.
     pub fn can_read_collection(&self, collection_id: Uuid) -> bool {

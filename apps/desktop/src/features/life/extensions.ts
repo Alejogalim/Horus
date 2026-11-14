@@ -16,7 +16,14 @@ import {
 } from "@tiptap/core";
 import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import katex from "katex";
-import { onPageTitles, pageIcon, pageTitle, requestOpenPage } from "../../lib/pageTitles";
+import {
+  documentTitle,
+  onPageTitles,
+  pageIcon,
+  pageTitle,
+  requestOpenDocument,
+  requestOpenPage,
+} from "../../lib/pageTitles";
 import { pageIconGlyph } from "./PageIcon";
 
 export type CalloutTone = "note" | "idea" | "warning";
@@ -149,6 +156,11 @@ export const PageLink = Node.create({
         parseHTML: (element) => element.getAttribute("data-page-id") ?? "",
         renderHTML: (attributes) => ({ "data-page-id": attributes.pageId as string }),
       },
+      documentId: {
+        default: "",
+        parseHTML: (element) => element.getAttribute("data-document-id") ?? "",
+        renderHTML: (attributes) => ({ "data-document-id": attributes.documentId as string }),
+      },
       label: {
         default: "",
         parseHTML: (element) => element.textContent ?? "",
@@ -156,7 +168,7 @@ export const PageLink = Node.create({
       },
     };
   },
-  parseHTML: () => [{ tag: "a[data-page-id]" }],
+  parseHTML: () => [{ tag: "a[data-page-id], a[data-document-id]" }],
   renderHTML: ({ node, HTMLAttributes }) => [
     "a",
     mergeAttributes(HTMLAttributes, { class: "page-link" }),
@@ -166,9 +178,17 @@ export const PageLink = Node.create({
   addNodeView() {
     return ({ node }) => {
       const pageId = String(node.attrs.pageId);
+      const documentId = String(node.attrs.documentId ?? "");
       const dom = document.createElement("a");
       dom.className = "page-link";
       const paint = () => {
+        if (documentId) {
+          const name = documentTitle(documentId);
+          dom.textContent = `\u{1F4C4} ${name ?? (String(node.attrs.label) || "Untitled")}`;
+          dom.toggleAttribute("data-missing", name === undefined);
+          dom.title = name === undefined ? "This document no longer exists" : "Open document";
+          return;
+        }
         const title = pageTitle(pageId);
         const icon = pageIconGlyph(pageIcon(pageId));
         dom.textContent = `${icon ? `${icon} ` : ""}${title ?? (String(node.attrs.label) || "Untitled")}`;
@@ -179,7 +199,11 @@ export const PageLink = Node.create({
       const stop = onPageTitles(paint);
       dom.addEventListener("click", (event) => {
         event.preventDefault();
-        if (pageTitle(pageId) !== undefined) requestOpenPage(pageId);
+        if (documentId) {
+          if (documentTitle(documentId) !== undefined) requestOpenDocument(documentId);
+        } else if (pageTitle(pageId) !== undefined) {
+          requestOpenPage(pageId);
+        }
       });
       return { dom, destroy: stop };
     };

@@ -320,6 +320,62 @@ export const commands = {
 	 *  count and a time.
 	 */
 	keyCheckBreach: (keyId: string) => __TAURI_INVOKE<BreachResultDto>("key_check_breach", { keyId }),
+	documentList: (folderId: string | null) => __TAURI_INVOKE<DocumentDto_Serialize[]>("document_list", { folderId }),
+	/**  Every live document, for the command palette and the editor's `[[` menu. */
+	documentAll: () => __TAURI_INVOKE<DocumentDto_Serialize[]>("document_all"),
+	documentFolderList: () => __TAURI_INVOKE<DocumentFolderDto_Serialize[]>("document_folder_list"),
+	documentCreateFolder: (name: string, parentId: string | null) => __TAURI_INVOKE<DocumentFolderDto_Serialize>("document_create_folder", { name, parentId }),
+	documentRenameFolder: (folderId: string, name: string) => __TAURI_INVOKE<null>("document_rename_folder", { folderId, name }),
+	documentMoveFolder: (folderId: string, parentId: string | null) => __TAURI_INVOKE<null>("document_move_folder", { folderId, parentId }),
+	documentDeleteFolder: (folderId: string) => __TAURI_INVOKE<null>("document_delete_folder", { folderId }),
+	documentGet: (documentId: string) => __TAURI_INVOKE<DocumentDto_Serialize>("document_get", { documentId }),
+	/**
+	 *  Choose a file with the system dialog and import it. Resolves to null when
+	 *  the dialog was cancelled.
+	 */
+	documentImport: (folderId: string | null) => __TAURI_INVOKE<DocumentDto_Serialize | null>("document_import", { folderId }),
+	/**
+	 *  Write one version's original bytes where the system save dialog points.
+	 *  Resolves to false when the dialog was cancelled.
+	 */
+	documentExport: (documentId: string, version: number | null) => __TAURI_INVOKE<boolean>("document_export", { documentId, version }),
+	documentRename: (documentId: string, name: string) => __TAURI_INVOKE<DocumentDto_Serialize>("document_rename", { documentId, name }),
+	documentMove: (documentId: string, folderId: string | null) => __TAURI_INVOKE<DocumentDto_Serialize>("document_move", { documentId, folderId }),
+	documentSetPrivate: (documentId: string, isPrivate: boolean) => __TAURI_INVOKE<DocumentDto_Serialize>("document_set_private", { documentId, isPrivate }),
+	documentTag: (documentId: string, tag: string) => __TAURI_INVOKE<DocumentDto_Serialize>("document_tag", { documentId, tag }),
+	documentUntag: (documentId: string, tag: string) => __TAURI_INVOKE<DocumentDto_Serialize>("document_untag", { documentId, tag }),
+	documentTrash: (documentId: string) => __TAURI_INVOKE<null>("document_trash", { documentId }),
+	documentRestore: (documentId: string) => __TAURI_INVOKE<null>("document_restore", { documentId }),
+	documentPurge: (documentId: string) => __TAURI_INVOKE<null>("document_purge", { documentId }),
+	documentTrashList: () => __TAURI_INVOKE<DocumentDto_Serialize[]>("document_trash_list"),
+	documentVersions: (documentId: string) => __TAURI_INVOKE<DocumentVersionDto[]>("document_versions", { documentId }),
+	/**  Bring an old version back as a new one. Nothing is destroyed. */
+	documentRestoreVersion: (documentId: string, number: number | null) => __TAURI_INVOKE<DocumentVersionDto>("document_restore_version", { documentId, number }),
+	documentPreviewBytes: (documentId: string) => __TAURI_INVOKE<DocumentPreviewBytesDto>("document_preview_bytes", { documentId }),
+	documentPreviewHtml: (documentId: string) => __TAURI_INVOKE<string>("document_preview_html", { documentId }),
+	documentPreviewTable: (documentId: string) => __TAURI_INVOKE<TablePreviewDto_Serialize>("document_preview_table", { documentId }),
+	/**
+	 *  Decrypt the current version into a private temporary folder and open it in
+	 *  the system's default application. Opening the same document again shows the
+	 *  session already running rather than making a second copy.
+	 */
+	documentOpenExternal: (documentId: string) => __TAURI_INVOKE<SessionDto>("document_open_external", { documentId }),
+	/**  "Done editing": one last sync, then the temporary copy is deleted. */
+	documentDoneEditing: (documentId: string) => __TAURI_INVOKE<null>("document_done_editing", { documentId }),
+	/**  The editing sessions in progress, for the "Editing in your app" state. */
+	documentSessions: () => __TAURI_INVOKE<SessionDto[]>("document_sessions"),
+	/**
+	 *  Called by the Documents screen while it is on top, so a file dropped on the
+	 *  window imports into Documents. Sends a boolean, never a path.
+	 */
+	documentSetDropTarget: (active: boolean) => __TAURI_INVOKE<null>("document_set_drop_target", { active }),
+	documentSearch: (query: string) => __TAURI_INVOKE<DocumentHitDto_Serialize[]>("document_search", { query }),
+	documentSemanticSearch: (query: string) => __TAURI_INVOKE<DocumentSemanticHitDto_Serialize[]>("document_semantic_search", { query }),
+	/**
+	 *  Embed the next batch of documents. The shell repeats this while it returns
+	 *  a full batch, beside the page embedding batches.
+	 */
+	documentEmbedBatch: () => __TAURI_INVOKE<number | null>("document_embed_batch"),
 };
 
 /* Types */
@@ -478,6 +534,105 @@ export type CsvPreviewDto = {
 	errors: string[],
 	/**  A collection name guessed from the file name. */
 	suggested_name: string,
+};
+
+export type DocumentDto = DocumentDto_Serialize | DocumentDto_Deserialize;
+
+export type DocumentDto_Deserialize = {
+	id: string,
+	name: string,
+	kind: string,
+	mime: string,
+	size: number | null,
+	current_version: number | null,
+	folder_id?: string | null,
+	private: boolean,
+	created_at: number | null,
+	updated_at: number | null,
+	deleted_at?: number | null,
+	tags: string[],
+	/**  `pdf`, `html`, `table`, `image` or `none`. */
+	preview: string,
+	opens_externally: boolean,
+};
+
+export type DocumentDto_Serialize = {
+	id: string,
+	name: string,
+	kind: string,
+	mime: string,
+	size: number | null,
+	current_version: number | null,
+	folder_id: string | null,
+	private: boolean,
+	created_at: number | null,
+	updated_at: number | null,
+	deleted_at: number | null,
+	tags: string[],
+	/**  `pdf`, `html`, `table`, `image` or `none`. */
+	preview: string,
+	opens_externally: boolean,
+};
+
+export type DocumentFolderDto = DocumentFolderDto_Serialize | DocumentFolderDto_Deserialize;
+
+export type DocumentFolderDto_Deserialize = {
+	id: string,
+	name: string,
+	parent_id?: string | null,
+	position: string,
+	created_at: number | null,
+	updated_at: number | null,
+};
+
+export type DocumentFolderDto_Serialize = {
+	id: string,
+	name: string,
+	parent_id: string | null,
+	position: string,
+	created_at: number | null,
+	updated_at: number | null,
+};
+
+export type DocumentHitDto = DocumentHitDto_Serialize | DocumentHitDto_Deserialize;
+
+export type DocumentHitDto_Deserialize = {
+	document: DocumentDto_Deserialize,
+	snippet: string,
+};
+
+export type DocumentHitDto_Serialize = {
+	document: DocumentDto_Serialize,
+	snippet: string,
+};
+
+export type DocumentPreviewBytesDto = {
+	mime: string,
+	/**  Base64 of the decrypted bytes. Never a path. */
+	data: string,
+};
+
+export type DocumentSemanticHitDto = DocumentSemanticHitDto_Serialize | DocumentSemanticHitDto_Deserialize;
+
+export type DocumentSemanticHitDto_Deserialize = {
+	document: DocumentDto_Deserialize,
+	snippet: string,
+	score: number | null,
+};
+
+export type DocumentSemanticHitDto_Serialize = {
+	document: DocumentDto_Serialize,
+	snippet: string,
+	score: number | null,
+};
+
+export type DocumentVersionDto = {
+	id: string,
+	number: number | null,
+	size: number | null,
+	sha256: string,
+	created_at: number | null,
+	source: string,
 };
 
 /**
@@ -1078,6 +1233,7 @@ export type ScopeInput_Deserialize = {
 	tags: string[],
 	subtrees: string[],
 	collections?: string[],
+	document_folders?: string[],
 };
 
 export type ScopeInput_Serialize = {
@@ -1085,6 +1241,7 @@ export type ScopeInput_Serialize = {
 	tags: string[],
 	subtrees: string[],
 	collections: string[],
+	document_folders: string[],
 };
 
 export type SearchHitDto = SearchHitDto_Serialize | SearchHitDto_Deserialize;
@@ -1139,9 +1296,38 @@ export type SemanticStatusDto = {
 	vector_bytes: number | null,
 };
 
+export type SessionDto = {
+	document_id: string,
+	file_name: string,
+	started_at: number | null,
+	last_synced_at: number | null,
+	/**  True when a session for this document was already open. */
+	reused: boolean,
+};
+
 export type SuggestionAcceptDto = {
 	applied: boolean,
 	page_changed: boolean,
+};
+
+export type TablePreviewDto = TablePreviewDto_Serialize | TablePreviewDto_Deserialize;
+
+export type TablePreviewDto_Deserialize = {
+	sheets: TableSheetDto[],
+	note?: string | null,
+};
+
+export type TablePreviewDto_Serialize = {
+	sheets: TableSheetDto[],
+	note: string | null,
+};
+
+export type TableSheetDto = {
+	name: string,
+	rows: string[][],
+	total_rows: number | null,
+	total_columns: number | null,
+	truncated: boolean,
 };
 
 export type TagDto = {

@@ -64,14 +64,21 @@ fn semantic_search(ctx: &DoorContext, input: Value) -> DoorResult<ToolOutput> {
         // label is the target's title when the link was made, exactly as in
         // `search`; a snippet must not name a page this app cannot see.
         let pages = workspace.list_pages().map_err(DoorError::from)?;
-        let hidden: Vec<String> = pages
+        let mut hidden: Vec<String> = pages
             .iter()
             .filter(|page| !ctx.can_read_page(page.id))
             .map(|page| page.title.trim().to_owned())
-            // A one- or two-character title would redact half the vault; it
-            // carries no real information, so it is left alone.
             .filter(|title| title.chars().count() >= 3)
             .collect();
+        hidden.extend(
+            workspace
+                .all_documents()
+                .map_err(DoorError::from)?
+                .into_iter()
+                .filter(|document| !ctx.can_read_document(document.id))
+                .map(|document| document.name.trim().to_owned())
+                .filter(|name| name.chars().count() >= 3),
+        );
         (hits, hidden)
     };
     let count = hits.len();

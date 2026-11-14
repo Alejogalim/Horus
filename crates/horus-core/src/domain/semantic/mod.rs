@@ -147,6 +147,29 @@ impl Workspace {
     }
 }
 
+/// The helpers the document index shares with the page index. Vectors and
+/// hashes must use one format, so both sources go through these.
+pub(crate) fn document_text_hash(text: &str) -> String {
+    store::text_hash(text)
+}
+
+pub(crate) fn document_vector_to_blob(vector: &[f32]) -> Vec<u8> {
+    store::vector_to_blob(vector)
+}
+
+pub(crate) fn document_blob_to_vector(bytes: &[u8], dimension: usize) -> Result<Vec<f32>> {
+    store::blob_to_vector(bytes, dimension)
+}
+
+pub(crate) fn document_cosine(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+/// A short, single-paragraph preview of a chunk.
+pub(crate) fn make_snippet(text: &str) -> String {
+    snippet(text)
+}
+
 /// A short, single-paragraph preview of a chunk.
 pub(super) fn snippet(text: &str) -> String {
     let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
