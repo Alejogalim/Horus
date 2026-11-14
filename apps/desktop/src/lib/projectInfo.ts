@@ -102,24 +102,33 @@ export const projectInfo = {
   },
   /**
    * Every file in the project (same skip rules and 50,000-entry cap as the
-   * summary), for quick open and recent files. Placeholder: empty until 1B.
+   * summary), for quick open and recent files.
    */
-  files: async (projectId: string): Promise<ProjectFile[]> => (void projectId, []),
+  files: async (projectId: string): Promise<ProjectFile[]> => {
+    const files = await ipc.projectFiles(projectId);
+    return files.map((file) => ({
+      path: file.path,
+      size: file.size ?? 0,
+      modifiedAt: file.modified_at,
+    }));
+  },
   /**
    * A text file of the project for the preview pane. Rejects with code
    * "invalid_input" for a path outside the project or a folder.
    */
-  readText: async (projectId: string, relPath: string): Promise<TextPreview> => (
-    void projectId,
-    { text: `Preview of ${relPath} is not available yet.`, truncated: false, binary: false, size: 0 }
-  ),
+  readText: async (projectId: string, relPath: string): Promise<TextPreview> => {
+    const preview = await ipc.projectReadText(projectId, relPath);
+    return {
+      text: preview.text,
+      truncated: preview.truncated,
+      binary: preview.binary,
+      size: preview.size ?? 0,
+    };
+  },
   /**
    * A picture of the project as a `data:` URL (PNG, JPEG, GIF, WebP, SVG is
    * refused). Rejects for anything else or files over 5 MB.
    */
-  readImage: async (projectId: string, relPath: string): Promise<string> => {
-    void projectId;
-    void relPath;
-    throw new Error("not available yet");
-  },
+  readImage: (projectId: string, relPath: string): Promise<string> =>
+    ipc.projectReadImage(projectId, relPath),
 };

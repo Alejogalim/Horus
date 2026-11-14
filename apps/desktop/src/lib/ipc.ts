@@ -10,6 +10,8 @@ import {
   type PageDto_Serialize,
   type ProjectSummaryDto_Serialize,
   type GitInfoDto_Serialize,
+  type ProjectFileDto_Serialize,
+  type TextPreviewDto,
   type VaultStatus,
 } from "./bindings";
 import { base64ToBytes, bytesToBase64 } from "./base64";
@@ -211,6 +213,15 @@ export const ipc = {
   /** Read-only git facts; null when the folder is not a repository. */
   projectGit: (projectId: string): Promise<GitInfoDto_Serialize | null> =>
     call(commands.projectGit(projectId)),
+  /** Every file of the project, from the same walk as the summary. */
+  projectFiles: (projectId: string): Promise<ProjectFileDto_Serialize[]> =>
+    call(commands.projectFiles(projectId)),
+  /** A text file of the project for the preview pane, at most 256 KB. */
+  projectReadText: (projectId: string, relPath: string): Promise<TextPreviewDto> =>
+    call(commands.projectReadText(projectId, relPath)),
+  /** A picture of the project as a `data:` URL. */
+  projectReadImage: (projectId: string, relPath: string): Promise<string> =>
+    call(commands.projectReadImage(projectId, relPath)),
   pageLoad: async (pageId: string): Promise<PageState> => {
     const loaded = await call(commands.pageLoad(pageId));
     return { page: toPage(loaded.page), state: base64ToBytes(loaded.state) };

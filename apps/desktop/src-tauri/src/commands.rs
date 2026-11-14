@@ -263,6 +263,48 @@ pub struct FileEntryDto {
     pub is_dir: bool,
 }
 
+#[derive(Debug, Serialize, Type)]
+pub struct ProjectFileDto {
+    /// Relative to the project folder, `/` separated.
+    pub path: String,
+    pub size: f64,
+    /// Unix milliseconds.
+    pub modified_at: Option<f64>,
+}
+
+impl From<domain::FileInfo> for ProjectFileDto {
+    fn from(f: domain::FileInfo) -> Self {
+        Self {
+            path: f.path,
+            size: f.size as f64,
+            modified_at: f.modified_at.map(|ms| ms as f64),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct TextPreviewDto {
+    /// At most 256 KB, as UTF-8 (invalid bytes replaced).
+    pub text: String,
+    /// True when the file was longer than what is returned.
+    pub truncated: bool,
+    /// True for a binary file; `text` is then empty.
+    pub binary: bool,
+    /// Full size of the file in bytes.
+    pub size: f64,
+}
+
+impl From<domain::TextPreview> for TextPreviewDto {
+    fn from(p: domain::TextPreview) -> Self {
+        Self {
+            text: p.text,
+            truncated: p.truncated,
+            binary: p.binary,
+            size: p.size as f64,
+        }
+    }
+}
+
 impl From<ProjectSummary> for ProjectDto {
     fn from(p: ProjectSummary) -> Self {
         Self {
@@ -1071,6 +1113,22 @@ impl From<domain::GitInfo> for GitInfoDto {
     }
 }
 
+/// The project's folder walk: the cached one while it is still valid, else a
+/// fresh walk. Walking a large folder is slow, so it keeps off the async
+/// worker threads.
+async fn cached_walk(state: &AppState, id: Uuid) -> IpcResult<FolderSummary> {
+    let root = state.with_workspace(|ws| ws.project_root(id))?;
+    let modified = domain::folder_modified_ms(&root);
+    if let Some(cached) = state.cached_summary(id, modified) {
+        return Ok(cached);
+    }
+    let walked = tauri::async_runtime::spawn_blocking(move || domain::folder_summary(&root))
+        .await
+        .map_err(|_| IpcError::internal())?;
+    state.store_summary(id, modified, walked.clone());
+    Ok(walked)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn project_summary(
@@ -1079,17 +1137,62 @@ pub async fn project_summary(
 ) -> IpcResult<ProjectSummaryDto> {
     state.with_workspace(|_| Ok(()))?;
     let id = parse_project_id(&project_id)?;
+    Ok(cached_walk(state.inner(), id).await?.into())
+}
+
+/// Every file of the project, for quick open and the recent-files list. Uses
+/// the same walk as the summary.
+#[tauri::command]
+#[specta::specta]
+pub async fn project_files(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> IpcResult<Vec<ProjectFileDto>> {
+    state.with_workspace(|_| Ok(()))?;
+    let id = parse_project_id(&project_id)?;
+    Ok(cached_walk(state.inner(), id)
+        .await?
+        .file_list
+        .into_iter()
+        .map(ProjectFileDto::from)
+        .collect())
+}
+
+/// A text file of the project for the preview pane, at most 256 KB. Binary
+/// files come back flagged; anything outside the folder or skipped by the walk
+/// is refused.
+#[tauri::command]
+#[specta::specta]
+pub async fn project_read_text(
+    state: State<'_, AppState>,
+    project_id: String,
+    rel_path: String,
+) -> IpcResult<TextPreviewDto> {
+    state.with_workspace(|_| Ok(()))?;
+    let id = parse_project_id(&project_id)?;
     let root = state.with_workspace(|ws| ws.project_root(id))?;
-    let modified = domain::folder_modified_ms(&root);
-    if let Some(cached) = state.cached_summary(id, modified) {
-        return Ok(cached.into());
-    }
-    // Walking a large folder is slow: keep it off the async worker threads.
-    let walked = tauri::async_runtime::spawn_blocking(move || domain::folder_summary(&root))
+    let preview = tauri::async_runtime::spawn_blocking(move || domain::read_text(&root, &rel_path))
         .await
         .map_err(|_| IpcError::internal())?;
-    state.store_summary(id, modified, walked.clone());
-    Ok(walked.into())
+    Ok(preview?.into())
+}
+
+/// A picture of the project as a `data:` URL (PNG, JPEG, GIF or WebP, up to
+/// 5 MB, judged by its bytes). Anything else is refused.
+#[tauri::command]
+#[specta::specta]
+pub async fn project_read_image(
+    state: State<'_, AppState>,
+    project_id: String,
+    rel_path: String,
+) -> IpcResult<String> {
+    state.with_workspace(|_| Ok(()))?;
+    let id = parse_project_id(&project_id)?;
+    let root = state.with_workspace(|ws| ws.project_root(id))?;
+    let image = tauri::async_runtime::spawn_blocking(move || domain::read_image(&root, &rel_path))
+        .await
+        .map_err(|_| IpcError::internal())?;
+    Ok(image?)
 }
 
 /// Read-only git facts: branch, recent commits and uncommitted changes. Null

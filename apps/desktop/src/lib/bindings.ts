@@ -52,6 +52,22 @@ export const commands = {
 	 *  when the folder is not a repository or git is not installed.
 	 */
 	projectGit: (projectId: string) => __TAURI_INVOKE<GitInfoDto_Serialize | null>("project_git", { projectId }),
+	/**
+	 *  Every file of the project, for quick open and the recent-files list. Uses
+	 *  the same walk as the summary.
+	 */
+	projectFiles: (projectId: string) => __TAURI_INVOKE<ProjectFileDto_Serialize[]>("project_files", { projectId }),
+	/**
+	 *  A text file of the project for the preview pane, at most 256 KB. Binary
+	 *  files come back flagged; anything outside the folder or skipped by the walk
+	 *  is refused.
+	 */
+	projectReadText: (projectId: string, relPath: string) => __TAURI_INVOKE<TextPreviewDto>("project_read_text", { projectId, relPath }),
+	/**
+	 *  A picture of the project as a `data:` URL (PNG, JPEG, GIF or WebP, up to
+	 *  5 MB, judged by its bytes). Anything else is refused.
+	 */
+	projectReadImage: (projectId: string, relPath: string) => __TAURI_INVOKE<string>("project_read_image", { projectId, relPath }),
 	/**  Where the vault lives on this device, so the user can see and back it up. */
 	vaultLocation: () => __TAURI_INVOKE<string>("vault_location"),
 	/**
@@ -260,6 +276,24 @@ export type ProjectDto_Serialize = {
 	available: boolean,
 };
 
+export type ProjectFileDto = ProjectFileDto_Serialize | ProjectFileDto_Deserialize;
+
+export type ProjectFileDto_Deserialize = {
+	/**  Relative to the project folder, `/` separated. */
+	path: string,
+	size: number | null,
+	/**  Unix milliseconds. */
+	modified_at?: number | null,
+};
+
+export type ProjectFileDto_Serialize = {
+	/**  Relative to the project folder, `/` separated. */
+	path: string,
+	size: number | null,
+	/**  Unix milliseconds. */
+	modified_at: number | null,
+};
+
 export type ProjectSummaryDto = ProjectSummaryDto_Serialize | ProjectSummaryDto_Deserialize;
 
 export type ProjectSummaryDto_Deserialize = {
@@ -307,6 +341,17 @@ export type SearchHitDto_Serialize = {
 	page: PageDto_Serialize,
 	/**  Text around the match. Matched words sit between U+0002 and U+0003. */
 	snippet: string,
+};
+
+export type TextPreviewDto = {
+	/**  At most 256 KB, as UTF-8 (invalid bytes replaced). */
+	text: string,
+	/**  True when the file was longer than what is returned. */
+	truncated: boolean,
+	/**  True for a binary file; `text` is then empty. */
+	binary: boolean,
+	/**  Full size of the file in bytes. */
+	size: number | null,
 };
 
 export type VaultStatus = "no_vault" | "locked" | "unlocked";

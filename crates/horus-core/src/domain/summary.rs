@@ -89,6 +89,16 @@ pub struct LanguageInfo {
     pub files: u64,
 }
 
+/// One file the walk saw, for quick open and the recent-files list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileInfo {
+    /// Relative to the project folder, `/` separated.
+    pub path: String,
+    pub size: u64,
+    /// Unix milliseconds.
+    pub modified_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
 pub struct FolderSummary {
     pub readme: Option<ReadmeExcerpt>,
@@ -101,6 +111,9 @@ pub struct FolderSummary {
     pub modified_at: Option<i64>,
     /// True when the walk stopped at [`MAX_WALK_ENTRIES`].
     pub truncated: bool,
+    /// Every file the walk saw, relative to the root. One walk fills both the
+    /// summary and this list.
+    pub file_list: Vec<FileInfo>,
 }
 
 /// The folder's own modification time, Unix milliseconds. The summary is
@@ -155,13 +168,25 @@ pub fn folder_summary(root: &Path) -> FolderSummary {
             summary.files += 1;
             let Ok(meta) = entry.metadata() else { continue };
             summary.bytes += meta.len();
-            if let Some(modified) = meta
+            let modified_at = meta
                 .modified()
                 .ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            {
-                let ms = modified.as_millis() as i64;
+                .map(|d| d.as_millis() as i64);
+            if let Some(ms) = modified_at {
                 summary.modified_at = Some(summary.modified_at.map_or(ms, |seen| seen.max(ms)));
+            }
+            if let Ok(rel) = entry.path().strip_prefix(root) {
+                let path = rel
+                    .components()
+                    .filter_map(|c| c.as_os_str().to_str())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                summary.file_list.push(FileInfo {
+                    path,
+                    size: meta.len(),
+                    modified_at,
+                });
             }
             // Like GitHub's bar: only code and markup count. Data files
             // (JSON, lock files, generated output) and unknown types are left
@@ -286,6 +311,26 @@ mod tests {
         );
         assert!(!summary.truncated);
         assert!(summary.modified_at.is_some());
+        let mut paths: Vec<&str> = summary.file_list.iter().map(|f| f.path.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(
+            paths,
+            [
+                "README.md",
+                "graph.json",
+                "notes.xyz",
+                "src/main.rs",
+                "src/nested/leaf.ts",
+            ],
+            "one walk lists every file too"
+        );
+        let main = summary
+            .file_list
+            .iter()
+            .find(|f| f.path == "src/main.rs")
+            .unwrap();
+        assert_eq!(main.size, 100);
+        assert!(main.modified_at.is_some());
         assert_eq!(
             summary.languages,
             [

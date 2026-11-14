@@ -20,14 +20,16 @@ use crate::{Error, Result};
 mod backup;
 mod git;
 mod index;
+mod preview;
 mod projects;
 mod summary;
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
 pub use git::{git_info, ChangedFile, Commit, GitInfo};
 pub use index::{PageGraph, SearchHit, INDEX_BATCH, MAX_SEARCH_RESULTS};
+pub use preview::{read_image, read_text, TextPreview, MAX_IMAGE_BYTES, MAX_TEXT_BYTES};
 pub use projects::{FileEntry, ProjectSummary, MAX_DIR_ENTRIES};
 pub use summary::{
-    folder_modified_ms, folder_summary, FolderSummary, LanguageInfo, ReadmeExcerpt,
+    folder_modified_ms, folder_summary, FileInfo, FolderSummary, LanguageInfo, ReadmeExcerpt,
     MAX_WALK_ENTRIES,
 };
 
