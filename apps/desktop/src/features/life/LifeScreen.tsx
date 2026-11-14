@@ -94,9 +94,16 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
     }
     const list = listRef.current;
     if (!list) return;
-    // Measured from the list itself: offsetTop would be relative to the row's
-    // own animated list item.
-    const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+    // Sum offsetTop up to the list: that is the resting layout position, so
+    // the rows' entry animation (a transform) cannot shift the marker.
+    let top = 0;
+    for (
+      let node: HTMLElement | null = row;
+      node && node !== list;
+      node = node.offsetParent as HTMLElement | null
+    ) {
+      top += node.offsetTop;
+    }
     // First placement appears in place; later ones slide.
     if (!pillPlaced.current) pill.style.transition = "none";
     pill.style.transform = `translateY(${top}px)`;
