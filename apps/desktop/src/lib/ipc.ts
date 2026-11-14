@@ -86,6 +86,21 @@ export interface InboxNote {
   originApp: string;
 }
 
+export interface InboxSuggestion {
+  id: string;
+  targetPageId: string;
+  targetTitle: string;
+  /** The app that proposed the edit. */
+  originApp: string;
+  /** The Markdown the page would become. */
+  proposal: string;
+  /** The page's Markdown right now. */
+  base: string;
+  createdAt: number;
+  /** True when the target changed since the suggestion was made. */
+  pageChanged: boolean;
+}
+
 export class IpcCallError extends Error {
   readonly code: ErrorCode;
   constructor(code: ErrorCode, message: string) {
@@ -269,4 +284,27 @@ export const ipc = {
     const origins = await call(commands.inboxOrigins());
     return Object.fromEntries(origins.map((origin) => [origin.page_id, origin.app]));
   },
+  /** Suggested edits waiting for review, with the page's current Markdown. */
+  inboxSuggestions: async (): Promise<InboxSuggestion[]> =>
+    (await call(commands.inboxSuggestions())).map((suggestion) => ({
+      id: suggestion.id,
+      targetPageId: suggestion.target_page_id,
+      targetTitle: suggestion.target_title,
+      originApp: suggestion.origin_app,
+      proposal: suggestion.proposal,
+      base: suggestion.base,
+      createdAt: suggestion.created_at ?? 0,
+      pageChanged: suggestion.page_changed,
+    })),
+  /** Apply a proposal; with `force` it wins over a page that changed. */
+  inboxAcceptSuggestion: async (
+    suggestionId: string,
+    force: boolean,
+  ): Promise<{ applied: boolean; pageChanged: boolean }> => {
+    const outcome = await call(commands.inboxAcceptSuggestion(suggestionId, force));
+    return { applied: outcome.applied, pageChanged: outcome.page_changed };
+  },
+  /** Drop a proposal without touching the page. */
+  inboxRejectSuggestion: (suggestionId: string): Promise<void> =>
+    call(commands.inboxRejectSuggestion(suggestionId)).then(done),
 };

@@ -14,12 +14,16 @@ CREATE INDEX pages_by_inbox ON pages (inbox_pending)
 -- Suggested edits wait in the Inbox against an existing page. They are not
 -- pages themselves: accepting one writes a normal Yjs update to the target.
 CREATE TABLE inbox_suggestions (
-    id             TEXT PRIMARY KEY NOT NULL,
-    target_page_id TEXT NOT NULL REFERENCES pages(id),
-    origin_app     TEXT NOT NULL,
-    proposal       TEXT NOT NULL,
-    created_at     INTEGER NOT NULL,
-    hlc            TEXT NOT NULL,
-    device_id      TEXT NOT NULL
+    id                TEXT PRIMARY KEY NOT NULL,
+    target_page_id    TEXT NOT NULL REFERENCES pages(id),
+    origin_app        TEXT NOT NULL,
+    proposal          TEXT NOT NULL,
+    -- The target's hybrid logical clock when the suggestion was made, so
+    -- accepting it can warn if the page changed since. The clock, not the
+    -- millisecond timestamp, so two writes in one millisecond still differ.
+    target_hlc        TEXT NOT NULL,
+    created_at        INTEGER NOT NULL,
+    hlc               TEXT NOT NULL,
+    device_id         TEXT NOT NULL
 );
 CREATE INDEX inbox_suggestions_by_target ON inbox_suggestions (target_page_id);

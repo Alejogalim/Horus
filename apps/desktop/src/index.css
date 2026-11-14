@@ -3422,3 +3422,76 @@ button.twisty:hover {
 .inbox-item-actions .btn {
   padding: 0.4rem 0.8rem;
 }
+
+/* Suggested edits: the proposal as a line difference. */
+.inbox-section {
+  margin-top: 2rem;
+}
+.inbox-section-title {
+  padding: 0 0.2rem 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.diff {
+  margin-top: 0.8rem;
+  max-height: 22rem;
+  overflow: auto;
+  padding: 0.35rem 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--base) 70%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.diff-line {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0 0.6rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.diff-sign {
+  flex: none;
+  width: 1ch;
+  color: var(--faint);
+  user-select: none;
+}
+.diff-text {
+  min-width: 0;
+}
+.diff-removed {
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+}
+.diff-removed .diff-sign,
+.diff-removed .diff-text {
+  color: color-mix(in srgb, var(--red) 80%, var(--text));
+}
+.diff-added {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.diff-added .diff-sign {
+  color: var(--text);
+}
+.diff-same .diff-text {
+  color: var(--muted);
+}
+.inbox-warning {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.8rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  font-size: 0.85rem;
+}
+.inbox-warning .icon {
+  margin-top: 0.15em;
+  color: var(--red);
+}

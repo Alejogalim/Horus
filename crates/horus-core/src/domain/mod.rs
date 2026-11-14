@@ -29,11 +29,14 @@ mod projects;
 mod summary;
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
 pub use git::{git_info, ChangedFile, Commit, GitInfo};
-pub use inbox::{InboxNote, PageOrigin, INBOX_TITLE, MAX_INBOX_APP_CHARS};
+pub use inbox::{
+    InboxNote, InboxSuggestion, PageOrigin, SuggestionAccept, INBOX_TITLE, MAX_INBOX_APP_CHARS,
+    MAX_INBOX_BODY_BYTES,
+};
 pub use index::{PageGraph, SearchHit, INDEX_BATCH, MAX_SEARCH_RESULTS};
 pub use markdown::{
     markdown_to_page, page_markdown, page_markdown_doc, page_plain_text, page_to_markdown,
-    MarkdownOptions, FRAGMENT as MARKDOWN_FRAGMENT,
+    replace_page_markdown, MarkdownOptions, FRAGMENT as MARKDOWN_FRAGMENT,
 };
 pub use preview::{
     image_mime, read_image, read_text, TextPreview, MAX_IMAGE_BYTES, MAX_TEXT_BYTES,

@@ -135,6 +135,15 @@ export const commands = {
 	inboxDiscard: (pageId: string) => __TAURI_INVOKE<null>("inbox_discard", { pageId }),
 	/**  Which app wrote each page, for the "from <app>" badge after it is kept. */
 	inboxOrigins: () => __TAURI_INVOKE<PageOriginDto[]>("inbox_origins"),
+	/**  Suggested edits waiting for review, with their page's current Markdown. */
+	inboxSuggestions: () => __TAURI_INVOKE<InboxSuggestionDto[]>("inbox_suggestions"),
+	/**
+	 *  Apply a suggestion to its page. `force` accepts a page that changed since
+	 *  the suggestion was made.
+	 */
+	inboxAcceptSuggestion: (suggestionId: string, force: boolean) => __TAURI_INVOKE<SuggestionAcceptDto>("inbox_accept_suggestion", { suggestionId, force }),
+	/**  Drop a suggested edit without touching the page. */
+	inboxRejectSuggestion: (suggestionId: string) => __TAURI_INVOKE<null>("inbox_reject_suggestion", { suggestionId }),
 };
 
 /* Types */
@@ -213,6 +222,21 @@ export type InboxStatusDto = {
 	page_id: string,
 	/**  How many things wait: notes plus suggested edits. */
 	count: number | null,
+};
+
+export type InboxSuggestionDto = {
+	id: string,
+	target_page_id: string,
+	target_title: string,
+	origin_app: string,
+	/**  The Markdown the page would become. */
+	proposal: string,
+	/**  The page's Markdown right now, to build the difference. */
+	base: string,
+	/**  Unix milliseconds. */
+	created_at: number | null,
+	/**  True when the target changed since the suggestion was made. */
+	page_changed: boolean,
 };
 
 /**  The single error type that crosses the IPC boundary. */
@@ -386,6 +410,11 @@ export type SearchHitDto_Serialize = {
 	page: PageDto_Serialize,
 	/**  Text around the match. Matched words sit between U+0002 and U+0003. */
 	snippet: string,
+};
+
+export type SuggestionAcceptDto = {
+	applied: boolean,
+	page_changed: boolean,
 };
 
 export type TextPreviewDto = {

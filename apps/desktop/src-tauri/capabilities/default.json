@@ -50,6 +50,9 @@
     "allow-inbox-list",
     "allow-inbox-keep",
     "allow-inbox-discard",
-    "allow-inbox-origins"
+    "allow-inbox-origins",
+    "allow-inbox-suggestions",
+    "allow-inbox-accept-suggestion",
+    "allow-inbox-reject-suggestion"
   ]
 }

@@ -34,8 +34,34 @@ pub struct PageOriginDto {
     pub app: String,
 }
 
+#[derive(Debug, Serialize, Type)]
+pub struct InboxSuggestionDto {
+    pub id: String,
+    pub target_page_id: String,
+    pub target_title: String,
+    pub origin_app: String,
+    /// The Markdown the page would become.
+    pub proposal: String,
+    /// The page's Markdown right now, to build the difference.
+    pub base: String,
+    /// Unix milliseconds.
+    pub created_at: f64,
+    /// True when the target changed since the suggestion was made.
+    pub page_changed: bool,
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct SuggestionAcceptDto {
+    pub applied: bool,
+    pub page_changed: bool,
+}
+
 fn parse_page_id(id: &str) -> IpcResult<Uuid> {
     Uuid::parse_str(id).map_err(|_| IpcError::new(ErrorCode::InvalidInput, "invalid page id"))
+}
+
+fn parse_suggestion_id(id: &str) -> IpcResult<Uuid> {
+    Uuid::parse_str(id).map_err(|_| IpcError::new(ErrorCode::InvalidInput, "invalid suggestion id"))
 }
 
 /// The Inbox page and how many items wait in it. Creates the page on first use.
@@ -104,4 +130,56 @@ pub async fn inbox_origins(state: State<'_, AppState>) -> IpcResult<Vec<PageOrig
             })
             .collect())
     })
+}
+
+/// Suggested edits waiting for review, with their page's current Markdown.
+#[tauri::command]
+#[specta::specta]
+pub async fn inbox_suggestions(state: State<'_, AppState>) -> IpcResult<Vec<InboxSuggestionDto>> {
+    state.with_workspace(|ws| {
+        Ok(ws
+            .list_suggestions()?
+            .into_iter()
+            .map(|suggestion| InboxSuggestionDto {
+                id: suggestion.id.to_string(),
+                target_page_id: suggestion.target_page_id.to_string(),
+                target_title: suggestion.target_title,
+                origin_app: suggestion.origin_app,
+                proposal: suggestion.proposal,
+                base: suggestion.base,
+                created_at: suggestion.created_at as f64,
+                page_changed: suggestion.page_changed,
+            })
+            .collect())
+    })
+}
+
+/// Apply a suggestion to its page. `force` accepts a page that changed since
+/// the suggestion was made.
+#[tauri::command]
+#[specta::specta]
+pub async fn inbox_accept_suggestion(
+    state: State<'_, AppState>,
+    suggestion_id: String,
+    force: bool,
+) -> IpcResult<SuggestionAcceptDto> {
+    state.with_workspace(|_| Ok(()))?;
+    let id = parse_suggestion_id(&suggestion_id)?;
+    let outcome = state.with_workspace(|ws: &mut Workspace| ws.accept_suggestion(id, force))?;
+    Ok(SuggestionAcceptDto {
+        applied: outcome.applied,
+        page_changed: outcome.page_changed,
+    })
+}
+
+/// Drop a suggested edit without touching the page.
+#[tauri::command]
+#[specta::specta]
+pub async fn inbox_reject_suggestion(
+    state: State<'_, AppState>,
+    suggestion_id: String,
+) -> IpcResult<()> {
+    state.with_workspace(|_| Ok(()))?;
+    let id = parse_suggestion_id(&suggestion_id)?;
+    state.with_workspace(|ws: &mut Workspace| ws.reject_suggestion(id))
 }

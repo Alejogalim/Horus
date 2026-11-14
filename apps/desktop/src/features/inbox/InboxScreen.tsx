@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { CommandPalette, type PaletteItem } from "../../components/CommandPalette";
-import { ipc, type InboxNote, type Page } from "../../lib/ipc";
+import { ipc, type InboxNote, type InboxSuggestion, type Page } from "../../lib/ipc";
+import { lineDiff } from "./diff";
 import { filingTargets } from "./inboxModel";
 
 const WAITING_REFRESH_MS = 5000;
@@ -19,16 +20,21 @@ interface Props {
 
 export function InboxScreen({ inboxPageId, pages, openPage, report, onChanged }: Props) {
   const [notes, setNotes] = useState<InboxNote[]>([]);
+  const [suggestions, setSuggestions] = useState<InboxSuggestion[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busyNote, setBusyNote] = useState<string | null>(null);
+  const [busySuggestion, setBusySuggestion] = useState<string | null>(null);
   /** The note whose "Keep" picker is open. */
   const [picking, setPicking] = useState<string | null>(null);
+  /** The suggestion that needs a second look because its page changed. */
+  const [confirming, setConfirming] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const waiting = await ipc.inboxList();
+      const [waiting, proposals] = await Promise.all([ipc.inboxList(), ipc.inboxSuggestions()]);
       setNotes(waiting);
+      setSuggestions(proposals);
       setError(null);
     } catch {
       setError("The Inbox couldn't be read.");
@@ -53,7 +59,7 @@ export function InboxScreen({ inboxPageId, pages, openPage, report, onChanged }:
   const keep = useCallback(
     async (note: InboxNote, parentId: string | null) => {
       setPicking(null);
-      setBusy(note.page.id);
+      setBusyNote(note.page.id);
       try {
         await ipc.inboxKeep(note.page.id, parentId);
         const where = parentId
@@ -65,7 +71,7 @@ export function InboxScreen({ inboxPageId, pages, openPage, report, onChanged }:
       } catch {
         report("The note couldn't be filed. Try again.");
       } finally {
-        setBusy(null);
+        setBusyNote(null);
       }
     },
     [load, onChanged, pages, report],
@@ -73,7 +79,7 @@ export function InboxScreen({ inboxPageId, pages, openPage, report, onChanged }:
 
   const discard = useCallback(
     async (note: InboxNote) => {
-      setBusy(note.page.id);
+      setBusyNote(note.page.id);
       try {
         await ipc.inboxDiscard(note.page.id);
         report(`“${note.page.title || "Untitled"}” moved to the trash.`);
@@ -82,7 +88,47 @@ export function InboxScreen({ inboxPageId, pages, openPage, report, onChanged }:
       } catch {
         report("The note couldn't be discarded.");
       } finally {
-        setBusy(null);
+        setBusyNote(null);
+      }
+    },
+    [load, onChanged, report],
+  );
+
+  const accept = useCallback(
+    async (suggestion: InboxSuggestion, force = false) => {
+      setBusySuggestion(suggestion.id);
+      try {
+        const outcome = await ipc.inboxAcceptSuggestion(suggestion.id, force);
+        if (!outcome.applied) {
+          // The page changed since it was read: ask before overwriting.
+          setConfirming(suggestion.id);
+          return;
+        }
+        setConfirming(null);
+        report(`Accepted the edit to “${suggestion.targetTitle || "Untitled"}”.`);
+        onChanged();
+        await load();
+      } catch {
+        report("The suggested edit couldn't be applied.");
+      } finally {
+        setBusySuggestion(null);
+      }
+    },
+    [load, onChanged, report],
+  );
+
+  const reject = useCallback(
+    async (suggestion: InboxSuggestion) => {
+      setBusySuggestion(suggestion.id);
+      try {
+        await ipc.inboxRejectSuggestion(suggestion.id);
+        report("The suggested edit was rejected. The page is unchanged.");
+        onChanged();
+        await load();
+      } catch {
+        report("The suggested edit couldn't be rejected.");
+      } finally {
+        setBusySuggestion(null);
       }
     },
     [load, onChanged, report],
@@ -114,15 +160,17 @@ export function InboxScreen({ inboxPageId, pages, openPage, report, onChanged }:
     ];
   }, [inboxPageId, keep, notes, pages, picking]);
 
+  const waiting = notes.length + suggestions.length;
+
   return (
     <article className="doc inbox">
       <header className="doc-head">
         <p className="doc-meta">
-          <span>{notes.length === 0 ? "Nothing waiting" : `${notes.length} waiting`}</span>
+          <span>{waiting === 0 ? "Nothing waiting" : `${waiting} waiting`}</span>
         </p>
         <h1 className="doc-title">Inbox</h1>
         <p className="inbox-lead">
-          Notes your apps wrote. Open one to read it, then keep it where it belongs or discard it.
+          What your apps sent: new notes and proposed edits. Nothing touches your pages until you accept it.
         </p>
       </header>
 
@@ -133,53 +181,140 @@ export function InboxScreen({ inboxPageId, pages, openPage, report, onChanged }:
         </p>
       )}
 
-      {!error && loading && notes.length === 0 && (
+      {!error && loading && waiting === 0 && (
         <div className="skeleton" role="status" aria-label="Reading the Inbox">
           <span />
           <span />
         </div>
       )}
 
-      {!error && !loading && notes.length === 0 && (
-        <p className="inbox-empty">Nothing waiting. Notes your apps write will appear here.</p>
+      {!error && !loading && waiting === 0 && (
+        <p className="inbox-empty">Nothing waiting. Notes and edits your apps send will appear here.</p>
+      )}
+
+      {suggestions.length > 0 && (
+        <section className="inbox-section" aria-label="Suggested edits">
+          <h2 className="inbox-section-title">Suggested edits</h2>
+          <ul className="inbox-list">
+            {suggestions.map((suggestion) => {
+              const changed = suggestion.pageChanged || confirming === suggestion.id;
+              return (
+                <li key={suggestion.id} className="inbox-item">
+                  <button
+                    className="inbox-item-title"
+                    onClick={() => openPage(suggestion.targetPageId)}
+                    title="Open the page this edit is for"
+                  >
+                    {suggestion.targetTitle || "Untitled"}
+                  </button>
+                  <p className="inbox-item-meta">
+                    <span className="origin-badge">from {suggestion.originApp || "an app"}</span>
+                    {suggestion.createdAt > 0 && (
+                      <span className="inbox-date">
+                        {SHORT_DATE.format(new Date(suggestion.createdAt))}
+                      </span>
+                    )}
+                  </p>
+                  <ol className="diff" aria-label="Proposed changes">
+                    {lineDiff(suggestion.base, suggestion.proposal).map((line, index) => (
+                      <li key={index} className={`diff-line diff-${line.kind}`}>
+                        <span className="diff-sign" aria-hidden="true">
+                          {line.kind === "added" ? "+" : line.kind === "removed" ? "−" : " "}
+                        </span>
+                        <span className="diff-text">{line.text || " "}</span>
+                      </li>
+                    ))}
+                  </ol>
+                  {changed && (
+                    <p className="inbox-warning" role="alert">
+                      <Icon name="alert" />
+                      This page changed since the suggestion was made. Accepting replaces its body with the
+                      proposal above.
+                    </p>
+                  )}
+                  <div className="inbox-item-actions">
+                    {confirming === suggestion.id ? (
+                      <>
+                        <button
+                          className="btn btn-primary"
+                          disabled={busySuggestion === suggestion.id}
+                          onClick={() => void accept(suggestion, true)}
+                        >
+                          Accept anyway
+                        </button>
+                        <button className="btn btn-quiet" onClick={() => setConfirming(null)}>
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          className="btn btn-primary"
+                          disabled={busySuggestion === suggestion.id}
+                          onClick={() =>
+                            suggestion.pageChanged
+                              ? setConfirming(suggestion.id)
+                              : void accept(suggestion)
+                          }
+                        >
+                          Accept
+                        </button>
+                        <button
+                          className="btn btn-quiet"
+                          disabled={busySuggestion === suggestion.id}
+                          onClick={() => void reject(suggestion)}
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
 
       {notes.length > 0 && (
-        <ul className="inbox-list">
-          {notes.map((note) => (
-            <li key={note.page.id} className="inbox-item">
-              <button
-                className="inbox-item-title"
-                onClick={() => openPage(note.page.id)}
-                title="Open this note"
-              >
-                {note.page.title || "Untitled"}
-              </button>
-              <p className="inbox-item-meta">
-                <span className="origin-badge">from {note.originApp || "an app"}</span>
-                {note.page.createdAt > 0 && (
-                  <span className="inbox-date">{SHORT_DATE.format(new Date(note.page.createdAt))}</span>
-                )}
-              </p>
-              <div className="inbox-item-actions">
+        <section className="inbox-section" aria-label="New notes">
+          {suggestions.length > 0 && <h2 className="inbox-section-title">New notes</h2>}
+          <ul className="inbox-list">
+            {notes.map((note) => (
+              <li key={note.page.id} className="inbox-item">
                 <button
-                  className="btn btn-primary"
-                  disabled={busy === note.page.id}
-                  onClick={() => setPicking(note.page.id)}
+                  className="inbox-item-title"
+                  onClick={() => openPage(note.page.id)}
+                  title="Open this note"
                 >
-                  Keep
+                  {note.page.title || "Untitled"}
                 </button>
-                <button
-                  className="btn btn-quiet"
-                  disabled={busy === note.page.id}
-                  onClick={() => void discard(note)}
-                >
-                  Discard
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
+                <p className="inbox-item-meta">
+                  <span className="origin-badge">from {note.originApp || "an app"}</span>
+                  {note.page.createdAt > 0 && (
+                    <span className="inbox-date">{SHORT_DATE.format(new Date(note.page.createdAt))}</span>
+                  )}
+                </p>
+                <div className="inbox-item-actions">
+                  <button
+                    className="btn btn-primary"
+                    disabled={busyNote === note.page.id}
+                    onClick={() => setPicking(note.page.id)}
+                  >
+                    Keep
+                  </button>
+                  <button
+                    className="btn btn-quiet"
+                    disabled={busyNote === note.page.id}
+                    onClick={() => void discard(note)}
+                  >
+                    Discard
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {picking && (

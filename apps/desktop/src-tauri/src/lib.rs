@@ -57,6 +57,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
         inbox_commands::inbox_keep,
         inbox_commands::inbox_discard,
         inbox_commands::inbox_origins,
+        inbox_commands::inbox_suggestions,
+        inbox_commands::inbox_accept_suggestion,
+        inbox_commands::inbox_reject_suggestion,
     ])
 }
 

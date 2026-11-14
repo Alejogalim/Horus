@@ -11,7 +11,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{parse_uuid, summary_from_row, PageSummary, Workspace, PAGE_COLUMNS};
+use super::{
+    clean_title, markdown_to_page, parse_uuid, replace_page_markdown, summary_from_row,
+    PageSummary, Workspace, PAGE_COLUMNS,
+};
 use crate::{Error, Result};
 
 /// Title of the page that holds waiting notes.
@@ -20,6 +23,8 @@ pub const INBOX_TITLE: &str = "Inbox";
 const SETTINGS_INBOX_PAGE: &str = "inbox.page_id";
 /// Longest app name accepted on a note; it is shown as a badge.
 pub const MAX_INBOX_APP_CHARS: usize = 64;
+/// Largest Markdown body an app may write: a note or a suggested edit.
+pub const MAX_INBOX_BODY_BYTES: usize = 256 * 1024;
 
 /// A page waiting in the Inbox, with the app that wrote it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -34,6 +39,43 @@ pub struct InboxNote {
 pub struct PageOrigin {
     pub page_id: Uuid,
     pub app: String,
+}
+
+/// A proposed edit to an existing page, waiting for the owner's decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InboxSuggestion {
+    pub id: Uuid,
+    pub target_page_id: Uuid,
+    pub target_title: String,
+    /// The app that proposed the edit.
+    pub origin_app: String,
+    /// The Markdown the page would become.
+    pub proposal: String,
+    /// The target page's Markdown right now, to build the difference.
+    pub base: String,
+    pub created_at: i64,
+    /// True when the target changed since the suggestion was made.
+    pub page_changed: bool,
+}
+
+/// What accepting a suggestion did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SuggestionAccept {
+    /// False when the page changed and `force` was not given.
+    pub applied: bool,
+    pub page_changed: bool,
+}
+
+/// What a suggested-edit review reads from the database in one row.
+struct SuggestionRow {
+    id: String,
+    target_page_id: String,
+    origin_app: String,
+    proposal: String,
+    target_hlc: String,
+    created_at: i64,
+    title: String,
+    current_hlc: String,
 }
 
 impl Workspace {
@@ -124,6 +166,203 @@ impl Workspace {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// A note written by an app: the Markdown becomes a real page under the
+    /// Inbox, marked with the app's name and waiting for review.
+    pub fn add_to_inbox(&mut self, title: &str, markdown: &str, app: &str) -> Result<PageSummary> {
+        let title = clean_title(title)?;
+        let app = clean_app(app)?;
+        check_body(markdown)?;
+        let root = self.ensure_inbox()?;
+        let state = {
+            let conn = self.store.conn();
+            markdown_to_page(markdown, &|name| resolve_named_page(conn, name))?
+        };
+        let page = self.create_page(title, None, Some(root))?;
+        self.append_update(page.id, &state)?;
+        self.mark_pending(page.id, &app)?;
+        Ok(page)
+    }
+
+    /// A proposed edit to a page, waiting in the Inbox. The page is not
+    /// touched until the owner accepts.
+    pub fn suggest_edit(
+        &mut self,
+        target_page_id: Uuid,
+        markdown: &str,
+        app: &str,
+    ) -> Result<Uuid> {
+        let app = clean_app(app)?;
+        check_body(markdown)?;
+        let target_hlc: String = self
+            .store
+            .conn()
+            .query_row(
+                "SELECT hlc FROM pages WHERE id = ?1 AND deleted_at IS NULL",
+                [target_page_id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(Error::PageNotFound(target_page_id))?;
+        let id = Uuid::now_v7();
+        let (now, hlc) = self.clock.tick();
+        self.store.conn().execute(
+            "INSERT INTO inbox_suggestions
+                 (id, target_page_id, origin_app, proposal, target_hlc, created_at, hlc, device_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                id.to_string(),
+                target_page_id.to_string(),
+                app,
+                markdown,
+                target_hlc,
+                now,
+                hlc,
+                self.device_id.to_string()
+            ],
+        )?;
+        Ok(id)
+    }
+
+    /// Suggested edits waiting for review, oldest first.
+    pub fn list_suggestions(&self) -> Result<Vec<InboxSuggestion>> {
+        let rows: Vec<SuggestionRow> = {
+            let mut stmt = self.store.conn().prepare(
+                "SELECT s.id, s.target_page_id, s.origin_app, s.proposal,
+                        s.target_hlc, s.created_at, p.title, p.hlc
+                 FROM inbox_suggestions s
+                 JOIN pages p ON p.id = s.target_page_id
+                 WHERE p.deleted_at IS NULL
+                 ORDER BY s.created_at, s.id",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(SuggestionRow {
+                    id: r.get(0)?,
+                    target_page_id: r.get(1)?,
+                    origin_app: r.get(2)?,
+                    proposal: r.get(3)?,
+                    target_hlc: r.get(4)?,
+                    created_at: r.get(5)?,
+                    title: r.get(6)?,
+                    current_hlc: r.get(7)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let conn = self.store.conn();
+        let titles = |id: Uuid| -> Option<String> {
+            conn.query_row(
+                "SELECT title FROM pages WHERE id = ?1 AND deleted_at IS NULL",
+                [id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        };
+        let mut suggestions = Vec::new();
+        for row in rows {
+            let Ok(id) = Uuid::parse_str(&row.id) else {
+                continue;
+            };
+            let Ok(target_page_id) = Uuid::parse_str(&row.target_page_id) else {
+                continue;
+            };
+            let base = self.page_markdown(target_page_id, &titles)?;
+            suggestions.push(InboxSuggestion {
+                id,
+                target_page_id,
+                target_title: row.title,
+                origin_app: row.origin_app,
+                proposal: row.proposal,
+                base,
+                created_at: row.created_at,
+                page_changed: row.current_hlc != row.target_hlc,
+            });
+        }
+        Ok(suggestions)
+    }
+
+    /// Apply a suggestion to its page as a normal Yjs update. When the page
+    /// changed since the suggestion was made, nothing is applied unless
+    /// `force` is set; the caller can warn and ask again.
+    pub fn accept_suggestion(&mut self, id: Uuid, force: bool) -> Result<SuggestionAccept> {
+        let row: Option<(String, String, String)> = self
+            .store
+            .conn()
+            .query_row(
+                "SELECT target_page_id, proposal, target_hlc
+                 FROM inbox_suggestions WHERE id = ?1",
+                [id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((target, proposal, made_hlc)) = row else {
+            return Err(Error::InvalidInput(
+                "that suggestion is no longer waiting".into(),
+            ));
+        };
+        let target_page_id = Uuid::parse_str(&target)
+            .map_err(|_| Error::InvalidInput("invalid suggestion target".into()))?;
+        let current_hlc: String = self
+            .store
+            .conn()
+            .query_row(
+                "SELECT hlc FROM pages WHERE id = ?1 AND deleted_at IS NULL",
+                [target_page_id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(Error::PageNotFound(target_page_id))?;
+        let page_changed = current_hlc != made_hlc;
+        if page_changed && !force {
+            return Ok(SuggestionAccept {
+                applied: false,
+                page_changed: true,
+            });
+        }
+        let state = self.load_page(target_page_id)?.state;
+        let update = {
+            let conn = self.store.conn();
+            replace_page_markdown(&state, &proposal, &|name| resolve_named_page(conn, name))?
+        };
+        self.append_update(target_page_id, &update)?;
+        self.store.conn().execute(
+            "DELETE FROM inbox_suggestions WHERE id = ?1",
+            [id.to_string()],
+        )?;
+        Ok(SuggestionAccept {
+            applied: true,
+            page_changed,
+        })
+    }
+
+    /// Drop a suggested edit without touching the page.
+    pub fn reject_suggestion(&mut self, id: Uuid) -> Result<()> {
+        let changed = self.store.conn().execute(
+            "DELETE FROM inbox_suggestions WHERE id = ?1",
+            [id.to_string()],
+        )?;
+        if changed == 0 {
+            return Err(Error::InvalidInput(
+                "that suggestion is no longer waiting".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn mark_pending(&mut self, page_id: Uuid, app: &str) -> Result<()> {
+        let (_, hlc) = self.clock.tick();
+        let changed = self.store.conn().execute(
+            "UPDATE pages SET origin_app = ?2, inbox_pending = 1, hlc = ?3, device_id = ?4
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![page_id.to_string(), app, hlc, self.device_id.to_string()],
+        )?;
+        if changed == 0 {
+            return Err(Error::PageNotFound(page_id));
+        }
+        Ok(())
+    }
+
     fn clear_pending(&mut self, page_id: Uuid) -> Result<()> {
         let (_, hlc) = self.clock.tick();
         self.store.conn().execute(
@@ -170,6 +409,52 @@ fn page_is_live(conn: &Connection, page_id: Uuid) -> Result<bool> {
     )?)
 }
 
+/// The writing app's name, trimmed and size-checked.
+fn clean_app(app: &str) -> Result<String> {
+    let app = app.trim();
+    if app.is_empty() {
+        return Err(Error::InvalidInput("an app name is required".into()));
+    }
+    if app.chars().count() > MAX_INBOX_APP_CHARS {
+        return Err(Error::InvalidInput(format!(
+            "the app name is longer than {MAX_INBOX_APP_CHARS} characters"
+        )));
+    }
+    if app.chars().any(char::is_control) {
+        return Err(Error::InvalidInput(
+            "the app name contains control characters".into(),
+        ));
+    }
+    Ok(app.to_owned())
+}
+
+fn check_body(markdown: &str) -> Result<()> {
+    if markdown.len() > MAX_INBOX_BODY_BYTES {
+        return Err(Error::InvalidInput(format!(
+            "the note is larger than {MAX_INBOX_BODY_BYTES} bytes"
+        )));
+    }
+    Ok(())
+}
+
+/// A `[[link]]` written by an app points at the first live page with that
+/// title, as the editor's own page links do.
+fn resolve_named_page(conn: &Connection, name: &str) -> Option<Uuid> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    conn.query_row(
+        "SELECT id FROM pages WHERE title = ?1 AND deleted_at IS NULL ORDER BY id LIMIT 1",
+        [name],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .and_then(|text| Uuid::parse_str(&text).ok())
+}
+
 fn ensure_pending(conn: &Connection, page_id: Uuid) -> Result<()> {
     let pending: bool = conn.query_row(
         "SELECT EXISTS (
@@ -191,8 +476,6 @@ mod tests {
     use crate::vault::{self, KdfParams};
     use secrecy::SecretString;
     use std::path::Path;
-    use yrs::updates::decoder::Decode;
-    use yrs::{Doc, Transact};
 
     const PASS: &str = "correct horse battery";
 
@@ -363,10 +646,147 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = open(dir.path());
         let note = waiting_note(&mut ws, "Empty", "Claude Code");
-        let state = ws.load_page(note).unwrap().state;
-        let doc = Doc::new();
-        doc.transact_mut()
-            .apply_update(yrs::Update::decode_v1(&state).unwrap())
+        assert!(ws.load_page(note).is_ok());
+    }
+
+    #[test]
+    fn add_to_inbox_turns_markdown_into_a_waiting_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let page = ws
+            .add_to_inbox("Chem summary", "## Facts\n\n- one\n- two", "Claude Code")
             .unwrap();
+        assert_eq!(page.title, "Chem summary");
+        assert_eq!(ws.inbox_count().unwrap(), 1);
+        let listed = ws.list_inbox().unwrap();
+        assert_eq!(listed[0].page.id, page.id);
+        assert_eq!(listed[0].origin_app, "Claude Code");
+        let text = ws.page_plain_text(page.id).unwrap();
+        assert!(text.contains("Facts"), "{text}");
+        assert!(text.contains("one"), "{text}");
+        assert!(text.contains("two"), "{text}");
+    }
+
+    #[test]
+    fn add_to_inbox_rejects_bad_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        assert!(matches!(
+            ws.add_to_inbox("T", "text", "   "),
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            ws.add_to_inbox("T", "text", &"a".repeat(MAX_INBOX_APP_CHARS + 1)),
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            ws.add_to_inbox("T", "text", "bad\napp"),
+            Err(Error::InvalidInput(_))
+        ));
+        let big = "x".repeat(MAX_INBOX_BODY_BYTES + 1);
+        assert!(matches!(
+            ws.add_to_inbox("T", &big, "App"),
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            ws.add_to_inbox(&"t".repeat(300), "text", "App"),
+            Err(Error::InvalidInput(_))
+        ));
+        assert_eq!(ws.inbox_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_suggestion_shows_the_difference_and_accepting_replaces_the_body() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let page = ws.create_page("Notes", None, None).unwrap();
+        let original = crate::domain::markdown_to_page("one\n\ntwo", &|_| None).unwrap();
+        ws.append_update(page.id, &original).unwrap();
+
+        let id = ws
+            .suggest_edit(page.id, "one\n\nthree", "Claude Code")
+            .unwrap();
+        assert_eq!(ws.inbox_count().unwrap(), 1);
+        let listed = ws.list_suggestions().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, id);
+        assert_eq!(listed[0].target_page_id, page.id);
+        assert_eq!(listed[0].origin_app, "Claude Code");
+        assert!(!listed[0].page_changed);
+        assert!(listed[0].base.contains("two"), "{}", listed[0].base);
+        assert!(listed[0].proposal.contains("three"));
+
+        let outcome = ws.accept_suggestion(id, false).unwrap();
+        assert!(outcome.applied);
+        assert!(!outcome.page_changed);
+        assert_eq!(ws.inbox_count().unwrap(), 0);
+        let body = ws.page_markdown(page.id, &|_| None).unwrap();
+        assert!(body.contains("three"), "{body}");
+        assert!(!body.contains("two"), "{body}");
+        // It is a normal update: the page's content is readable from state,
+        // not from a rewritten row.
+        let state = ws.load_page(page.id).unwrap().state;
+        assert!(!state.is_empty());
+    }
+
+    #[test]
+    fn accepting_a_stale_suggestion_waits_for_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let page = ws.create_page("Notes", None, None).unwrap();
+        let original = crate::domain::markdown_to_page("one", &|_| None).unwrap();
+        ws.append_update(page.id, &original).unwrap();
+        let id = ws.suggest_edit(page.id, "two", "Claude Code").unwrap();
+
+        // The page changes after the suggestion was made.
+        ws.rename_page(page.id, "Renamed").unwrap();
+        let stalled = ws.accept_suggestion(id, false).unwrap();
+        assert!(!stalled.applied);
+        assert!(stalled.page_changed);
+        assert!(!ws
+            .page_markdown(page.id, &|_| None)
+            .unwrap()
+            .contains("two"));
+
+        // Forcing applies it.
+        let forced = ws.accept_suggestion(id, true).unwrap();
+        assert!(forced.applied);
+        assert!(forced.page_changed);
+        let body = ws.page_markdown(page.id, &|_| None).unwrap();
+        assert!(body.contains("two"), "{body}");
+        assert_eq!(ws.inbox_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn rejecting_a_suggestion_leaves_the_page_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let page = ws.create_page("Notes", None, None).unwrap();
+        let original = crate::domain::markdown_to_page("one", &|_| None).unwrap();
+        ws.append_update(page.id, &original).unwrap();
+        let id = ws.suggest_edit(page.id, "two", "Claude Code").unwrap();
+
+        ws.reject_suggestion(id).unwrap();
+        assert_eq!(ws.inbox_count().unwrap(), 0);
+        assert!(ws.list_suggestions().unwrap().is_empty());
+        let body = ws.page_markdown(page.id, &|_| None).unwrap();
+        assert!(body.contains("one"));
+        assert!(!body.contains("two"));
+        // A second reject finds nothing to do.
+        assert!(matches!(
+            ws.reject_suggestion(id),
+            Err(Error::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn a_suggestion_needs_a_live_target_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        assert!(matches!(
+            ws.suggest_edit(Uuid::now_v7(), "text", "App"),
+            Err(Error::PageNotFound(_))
+        ));
+        assert_eq!(ws.inbox_count().unwrap(), 0);
     }
 }

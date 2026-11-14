@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-inbox-accept-suggestion"
+description = "Enables the inbox_accept_suggestion command without any pre-configured scope."
+commands.allow = ["inbox_accept_suggestion"]
+
+[[permission]]
+identifier = "deny-inbox-accept-suggestion"
+description = "Denies the inbox_accept_suggestion command without any pre-configured scope."
+commands.deny = ["inbox_accept_suggestion"]

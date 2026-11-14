@@ -49,6 +49,9 @@ const COMMANDS: &[&str] = &[
     "inbox_keep",
     "inbox_discard",
     "inbox_origins",
+    "inbox_suggestions",
+    "inbox_accept_suggestion",
+    "inbox_reject_suggestion",
 ];
 
 fn main() {
