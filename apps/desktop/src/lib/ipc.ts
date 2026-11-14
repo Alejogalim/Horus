@@ -1116,8 +1116,12 @@ export const ipc = {
   projectContent: async (projectId: string): Promise<ProjectContent> =>
     toProjectContent(await call(commands.projectContent(projectId))),
   /** Write a plain Markdown note into a project as its owner. */
-  projectNoteAdd: async (projectId: string, markdown: string): Promise<ProjectNote> =>
-    toProjectNote(await call(commands.projectNoteAdd(projectId, markdown))),
+  projectNoteAdd: async (
+    projectId: string,
+    markdown: string,
+    about: string | null = null,
+  ): Promise<ProjectNote> =>
+    toProjectNote(await call(commands.projectNoteAdd(projectId, markdown, about))),
   /** Draft tours waiting for review, for one project or every project. */
   projectPendingTours: async (projectId: string | null = null): Promise<PendingTour[]> =>
     (await call(commands.projectPendingTours(projectId))).map(toPendingTour),

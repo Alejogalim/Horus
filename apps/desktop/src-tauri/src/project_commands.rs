@@ -270,16 +270,23 @@ pub async fn project_content(
     })
 }
 
-/// The owner writes a plain Markdown note into a project. No origin app.
+/// The owner writes a plain Markdown note into a project, optionally about one
+/// of its folders or files (`about` is `folder:<path>` or `file:<path>`; the
+/// path is checked against the project root). No origin app.
 #[tauri::command]
 #[specta::specta]
 pub async fn project_note_add(
     state: State<'_, AppState>,
     project_id: String,
     markdown: String,
+    about: Option<String>,
 ) -> IpcResult<ProjectNoteDto> {
     let id = parse_id(&project_id)?;
-    state.with_projects(|store| Ok(store.add_note(id, &markdown, None)?.into()))
+    state.with_projects(|store| {
+        Ok(store
+            .add_note_about(id, &markdown, about.as_deref())?
+            .into())
+    })
 }
 
 /// Every draft tour waiting for review, or one project's.

@@ -420,6 +420,27 @@ impl ProjectStore {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// The owner's note, optionally about one folder or file of the project.
+    /// `about` uses the target syntax (`folder:<path>`, `file:<path>`,
+    /// `project`); a path that is not inside the project is refused, so the
+    /// note is never saved without the link the owner asked for.
+    pub fn add_note_about(
+        &mut self,
+        project_id: Uuid,
+        markdown: &str,
+        about: Option<&str>,
+    ) -> Result<ProjectNote> {
+        let target = match about.map(str::trim).filter(|raw| !raw.is_empty()) {
+            Some(raw) => Some(self.normalise_target(project_id, raw)?),
+            None => None,
+        };
+        let note = self.add_note(project_id, markdown, None)?;
+        if let Some(target) = target.filter(|target| target != "project") {
+            self.add_link(project_id, &format!("note:{}", note.id), &target, None)?;
+        }
+        Ok(note)
+    }
+
     pub fn add_link(
         &mut self,
         project_id: Uuid,
@@ -1352,5 +1373,55 @@ mod tests {
         assert_eq!(tour.stops(), draft.steps);
         assert_eq!(store.pending_tour_count().unwrap(), 0);
         assert_eq!(store.tours(project).unwrap().len(), 1);
+    }
+    #[test]
+    fn a_note_can_be_about_a_folder_or_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src")).unwrap();
+        std::fs::write(root.path().join("src/main.rs"), "fn main() {}").unwrap();
+        let mut store = ProjectStore::open(dir.path()).unwrap();
+        let project = store.add_project(root.path()).unwrap().id;
+
+        let on_folder = store
+            .add_note_about(project, "Folder note", Some("folder:src"))
+            .unwrap();
+        let on_file = store
+            .add_note_about(project, "File note", Some("file:src/main.rs"))
+            .unwrap();
+        let plain = store.add_note_about(project, "Project note", None).unwrap();
+        let whole = store
+            .add_note_about(project, "Whole project", Some("project"))
+            .unwrap();
+
+        let links = store.links(project).unwrap();
+        assert!(links
+            .iter()
+            .any(|l| l.source == format!("note:{}", on_folder.id) && l.target == "folder:src"));
+        assert!(links
+            .iter()
+            .any(|l| l.source == format!("note:{}", on_file.id) && l.target == "file:src/main.rs"));
+        assert!(!links
+            .iter()
+            .any(|l| l.source == format!("note:{}", plain.id)));
+        assert!(!links
+            .iter()
+            .any(|l| l.source == format!("note:{}", whole.id)));
+        assert_eq!(store.notes(project).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_note_about_a_path_outside_the_project_is_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut store = ProjectStore::open(dir.path()).unwrap();
+        let project = store.add_project(root.path()).unwrap().id;
+        assert!(store
+            .add_note_about(project, "Nope", Some("file:../secret"))
+            .is_err());
+        assert!(store
+            .add_note_about(project, "Missing", Some("file:nothing.rs"))
+            .is_err());
+        assert!(store.notes(project).unwrap().is_empty());
     }
 }

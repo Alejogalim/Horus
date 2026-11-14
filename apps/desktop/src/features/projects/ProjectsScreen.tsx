@@ -40,6 +40,8 @@ import {
   type Show,
   type Target,
 } from "./graphModel";
+import { NoteComposer } from "./NoteComposer";
+import { notesAbout } from "./notesAbout";
 
 /** Projects opened automatically when the screen loads. */
 const AUTO_OPEN = 4;
@@ -415,9 +417,13 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
     await focusPath(project, tour.steps[0]!.path);
   };
 
-  const saveNote = async (project: Project, markdown: string): Promise<boolean> => {
+  const saveNote = async (
+    project: Project,
+    markdown: string,
+    about: string | null = null,
+  ): Promise<boolean> => {
     try {
-      await ipc.projectNoteAdd(project.id, markdown);
+      await ipc.projectNoteAdd(project.id, markdown, about);
       report("Note saved.");
       await reloadContent();
       return true;
@@ -999,16 +1005,10 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                         <li className="inspector-none">None yet</li>
                       )}
                   </ul>
-                  <button
-                    className="btn btn-quiet btn-wide"
-                    onClick={() => {
-                      setView("projects");
-                      setOpened(target.project.id);
-                    }}
-                  >
-                    <Icon name="plus" />
-                    New note
-                  </button>
+                  <NoteComposer
+                    about="this project"
+                    onSave={(markdown) => saveNote(target.project, markdown)}
+                  />
                   {(content.get(target.project.id)?.apps.length ?? 0) > 0 && (
                     <>
                       <p className="inspector-label">Agent activity</p>
@@ -1061,6 +1061,32 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
                   >
                     Open
                   </button>
+                  {(() => {
+                    const about = `${target.entry.isDir ? "folder" : "file"}:${target.entry.relPath}`;
+                    const here = notesAbout(content.get(target.project.id), about);
+                    return (
+                      <>
+                        <p className="inspector-label">Notes on this {target.entry.isDir ? "folder" : "file"}</p>
+                        <ul className="inspector-list">
+                          {here.map((note) => (
+                            <li key={note.id}>
+                              <button
+                                className="inspector-link"
+                                onClick={() => setSelected(noteNode(note.id))}
+                              >
+                                {note.title || "Untitled"}
+                              </button>
+                            </li>
+                          ))}
+                          {here.length === 0 && <li className="inspector-none">None yet</li>}
+                        </ul>
+                        <NoteComposer
+                          about={`this ${target.entry.isDir ? "folder" : "file"}`}
+                          onSave={(markdown) => saveNote(target.project, markdown, about)}
+                        />
+                      </>
+                    );
+                  })()}
                 </>
               )}
 

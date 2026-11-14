@@ -269,8 +269,12 @@ export const commands = {
 	 */
 	semanticRebuild: () => __TAURI_INVOKE<SemanticStatusDto>("semantic_rebuild"),
 	projectContent: (projectId: string) => __TAURI_INVOKE<ProjectContentDto_Serialize>("project_content", { projectId }),
-	/**  The owner writes a plain Markdown note into a project. No origin app. */
-	projectNoteAdd: (projectId: string, markdown: string) => __TAURI_INVOKE<ProjectNoteDto_Serialize>("project_note_add", { projectId, markdown }),
+	/**
+	 *  The owner writes a plain Markdown note into a project, optionally about one
+	 *  of its folders or files (`about` is `folder:<path>` or `file:<path>`; the
+	 *  path is checked against the project root). No origin app.
+	 */
+	projectNoteAdd: (projectId: string, markdown: string, about: string | null) => __TAURI_INVOKE<ProjectNoteDto_Serialize>("project_note_add", { projectId, markdown, about }),
 	/**  Every draft tour waiting for review, or one project's. */
 	projectPendingTours: (projectId: string | null) => __TAURI_INVOKE<PendingTourDto_Serialize[]>("project_pending_tours", { projectId }),
 	/**  Turn a draft into a real tour the Map can play. */
