@@ -2671,6 +2671,334 @@ button.twisty:hover {
   margin-top: 0.3rem;
 }
 
+/* ---------- Project file tree and preview ---------- */
+
+.project-explorer {
+  display: grid;
+  grid-template-columns: minmax(12rem, 0.8fr) minmax(0, 2fr);
+  gap: 0.9rem;
+  min-height: 22rem;
+  margin-bottom: 1.2rem;
+}
+@media (max-width: 820px) {
+  .project-explorer {
+    grid-template-columns: 1fr;
+  }
+}
+.project-files,
+.preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+}
+.project-files {
+  padding: 0.7rem 0.5rem 0.8rem 0.75rem;
+}
+.project-files-hint {
+  float: right;
+  color: var(--faint);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.tree {
+  display: flex;
+  flex-direction: column;
+  max-height: 26rem;
+  margin-top: 0.3rem;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.tree-empty {
+  padding: 0.5rem 0;
+}
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: 100%;
+  padding: 0.18rem 0.4rem 0.18rem 0;
+  border-radius: 4px;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    color 0.12s;
+}
+.tree-row:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.tree-row[aria-current="true"] {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  color: var(--text);
+}
+.tree-lead {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.tree-guide {
+  flex: none;
+  width: 0.7rem;
+  height: 1rem;
+  border-left: 1px solid var(--line);
+}
+.tree-arrow {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 0.85rem;
+  height: 0.85rem;
+  color: var(--faint);
+}
+.tree-arrow svg {
+  width: 0.7rem;
+  height: 0.7rem;
+  transition: transform 0.12s var(--ease-in-out);
+}
+.tree-arrow[data-open] svg {
+  transform: rotate(90deg);
+}
+.tree-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.5rem;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  color: var(--faint);
+  background: var(--hover);
+}
+.tree-icon svg {
+  width: 0.85rem;
+  height: 0.85rem;
+}
+.tree-icon-dir {
+  background: none;
+  color: var(--muted);
+}
+.tree-icon-code {
+  color: var(--red);
+}
+.tree-icon-data {
+  color: color-mix(in srgb, var(--red) 50%, var(--muted));
+}
+.tree-icon-doc {
+  color: var(--muted);
+}
+.tree-icon-image {
+  color: var(--red-deep);
+}
+.tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview {
+  overflow: hidden;
+}
+.preview-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 2rem 1rem;
+  color: var(--faint);
+}
+.preview-empty .icon {
+  width: 1.5rem;
+  height: 1.5rem;
+  opacity: 0.6;
+}
+.preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.6rem 0.75rem 0.1rem;
+}
+.preview-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.86rem;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preview-open {
+  flex: none;
+  padding: 0.15rem 0.55rem;
+}
+.preview-path {
+  padding: 0 0.75rem 0.5rem;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preview-note {
+  padding: 0.25rem 0.75rem 0.6rem;
+}
+.preview-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  max-height: 30rem;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  line-height: 1.55;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.preview-lines {
+  flex: none;
+  padding: 0.6rem 0.5rem 1rem 0.75rem;
+  color: var(--faint);
+  text-align: right;
+  user-select: none;
+  border-right: 1px solid var(--line);
+  opacity: 0.7;
+}
+.preview-code {
+  flex: 1;
+  min-width: 0;
+  padding: 0.6rem 0.9rem 1rem;
+  overflow: visible;
+  color: var(--text);
+  tab-size: 2;
+  white-space: pre;
+}
+.preview-image {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  padding: 0.9rem;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+.preview-image img {
+  max-width: 100%;
+  max-height: 28rem;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.recent-list {
+  display: grid;
+  gap: 0.1rem;
+}
+.recent-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.22rem 0.4rem;
+  border-radius: 4px;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    color 0.12s;
+}
+.recent-row:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.recent-row[aria-current="true"] {
+  color: var(--text);
+}
+.recent-name {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-when {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--faint);
+}
+
+/* highlight.js classes, mapped to theme tokens so both themes read well. */
+.hljs-comment,
+.hljs-quote {
+  color: var(--faint);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-section,
+.hljs-doctag,
+.hljs-type,
+.hljs-name,
+.hljs-strong {
+  color: var(--red);
+}
+.hljs-string,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-addition,
+.hljs-meta-string {
+  color: color-mix(in srgb, var(--red) 40%, var(--muted));
+}
+.hljs-number,
+.hljs-regexp,
+.hljs-link,
+.hljs-meta,
+.hljs-template-tag {
+  color: var(--red-deep);
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-title.class_,
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: var(--text);
+}
+.hljs-built_in,
+.hljs-params,
+.hljs-property,
+.hljs-selector-attr,
+.hljs-selector-pseudo {
+  color: var(--muted);
+}
+.hljs-deletion {
+  color: var(--red);
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+
 @media (max-width: 720px) {
   .dashboard,
   .project-page {

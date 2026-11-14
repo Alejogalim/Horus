@@ -1,13 +1,16 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Workspace } from "../../app/Shell";
+import { CommandPalette, type PaletteItem } from "../../components/CommandPalette";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
 import { IpcCallError, ipc, type FileEntry, type PageGraph, type Project } from "../../lib/ipc";
+import { projectInfo, type ProjectFile } from "../../lib/projectInfo";
 import { Graph, type FocusTarget } from "./Graph";
 import { ProjectCards } from "./ProjectCards";
 import { ProjectPage } from "./ProjectPage";
 import {
   buildGraph,
+  entryNode,
   firstMatch,
   foldersIn,
   pageSignature,
@@ -47,6 +50,16 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
   const [query, setQuery] = useState("");
   const [focus, setFocus] = useState<FocusTarget | null>(null);
   const [pageGraph, setPageGraph] = useState<PageGraph>(NO_GRAPH);
+  /** The file previewed on the project page, relative to its folder. */
+  const [preview, setPreview] = useState<string | null>(null);
+  /** The project's whole file list, for quick open and recent files; null while unread. */
+  const [files, setFiles] = useState<ProjectFile[] | null>(null);
+  const [quickOpen, setQuickOpen] = useState(false);
+  /** The `open` map as of the last render, for callbacks that must not re-subscribe. */
+  const openNow = useRef(open);
+  useEffect(() => {
+    openNow.current = open;
+  }, [open]);
 
   const graph = useMemo(() => buildGraph(projects, pages, open, pageGraph, show), [projects, pages, open, pageGraph, show]);
   const target = selected ? graph.targets.get(selected) : undefined;
@@ -109,6 +122,92 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
     });
   };
 
+  /** The project's whole file list, for quick open and recent files. */
+  const openedId = openedProject?.id ?? null;
+  useEffect(() => {
+    setPreview(null);
+    setFiles(null);
+    if (!openedId) return;
+    let live = true;
+    projectInfo.files(openedId).then(
+      (list) => {
+        if (live) setFiles(list);
+      },
+      () => {
+        if (live) setFiles([]);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [openedId]);
+
+  // The tree needs the project's root, even for a project that was not among
+  // the few opened on load.
+  useEffect(() => {
+    if (!openedProject || !openedProject.available) return;
+    const root = projectNode(openedProject.id);
+    if (openNow.current.has(root)) return;
+    void expand(root, openedProject, "");
+  }, [expand, openedProject]);
+
+  /** Opens every ancestor folder of a file, then previews it. */
+  const revealFile = useCallback((project: Project, relPath: string) => {
+    const folders = relPath.split("/").slice(0, -1);
+    const targets = [{ nodeId: projectNode(project.id), relDir: "" }];
+    let dir = "";
+    for (const part of folders) {
+      dir = dir ? `${dir}/${part}` : part;
+      targets.push({ nodeId: entryNode(project.id, dir), relDir: dir });
+    }
+    void Promise.all(
+      targets.map(async ({ nodeId, relDir }) => {
+        if (openNow.current.has(nodeId)) return null;
+        try {
+          return [nodeId, await ipc.projectEntries(project.id, relDir)] as const;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((results) =>
+      setOpen((current) => {
+        const next = new Map(current);
+        for (const result of results) if (result) next.set(result[0], result[1]);
+        return next;
+      }),
+    );
+    setSelected(entryNode(project.id, relPath));
+    setPreview(relPath);
+  }, []);
+
+  // Ctrl+P on the project page: the quick open picker over the whole file list.
+  const onProjectPage = view === "projects" && openedProject !== null;
+  useEffect(() => {
+    if (!onProjectPage) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.ctrlKey === false && event.metaKey === false) return;
+      if (event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== "p") return;
+      event.preventDefault();
+      setQuickOpen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onProjectPage]);
+
+  const quickItems = useMemo<PaletteItem[]>(() => {
+    if (!openedProject) return [];
+    return [...(files ?? [])]
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+      .map((file) => ({
+        id: file.path,
+        group: "Files",
+        label: file.path,
+        run: () => revealFile(openedProject, file.path),
+      }));
+  }, [files, openedProject, revealFile]);
+
+
   const toggle = (nodeId: string, node: Target) => {
     if (node.kind === "note" || node.kind === "tag") return;
     if (node.kind === "entry" && !node.entry.isDir) return;
@@ -155,10 +254,6 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
   // Follow the disk: re-read every expanded folder, and the project list. Each
   // update only happens when something actually differs, so an idle graph
   // keeps its settled layout.
-  const openNow = useRef(open);
-  useEffect(() => {
-    openNow.current = open;
-  }, [open]);
   const reloadProjects = workspace.reloadProjects;
   useEffect(() => {
     let folderTimer: number | undefined;
@@ -608,13 +703,25 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
               <ProjectPage
                 project={openedProject}
                 pages={pages}
+                open={open}
+                files={files}
+                preview={preview}
                 onBack={() => setOpened(null)}
                 onMap={() => showOnMap(openedProject)}
                 onOpenFolder={() => void openInSystem(openedProject, "")}
+                onOpenFile={(relPath) => void openInSystem(openedProject, relPath)}
+                onToggleFolder={(relDir) => {
+                  const nodeId = entryNode(openedProject.id, relDir);
+                  if (open.has(nodeId)) collapse(nodeId);
+                  else void expand(nodeId, openedProject, relDir);
+                }}
+                onPreview={setPreview}
+                onRevealFile={(relPath) => revealFile(openedProject, relPath)}
                 onRelink={() => void relink(openedProject)}
                 onRename={(name) => rename(openedProject, name)}
                 onNewNote={() => void workspace.newPage(openedProject.id)}
                 onOpenPage={workspace.openPage}
+                onReport={report}
               />
             ) : (
               <ProjectCards
@@ -629,6 +736,15 @@ export const ProjectsScreen = memo(function ProjectsScreen({ workspace }: { work
           </div>
         )}
       </main>
+
+      {quickOpen && openedProject && (
+        <CommandPalette
+          items={quickItems}
+          onClose={() => setQuickOpen(false)}
+          showAll
+          placeholder="Open a file in this project…"
+        />
+      )}
     </>
   );
 });
