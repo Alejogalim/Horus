@@ -5,9 +5,9 @@
 //! vector file exists outside the database.
 //!
 //! The model is downloaded only when the owner clicks "Download" in the vault
-//! settings; [`Workspace::prepare_embedder`] with `download = false` merely
-//! loads a model that is already on disk. Tests use [`FakeEmbedder`], so no
-//! test or CI run needs the network or a real model.
+//! settings, and that fetch runs outside the vault lock. [`Workspace::prepare_embedder`]
+//! merely loads a model that is already on disk. Tests use [`FakeEmbedder`], so
+//! no test or CI run needs the network or a real model.
 
 mod changes;
 mod chunk;
@@ -91,15 +91,16 @@ impl Workspace {
         self.embedder.is_some()
     }
 
-    /// Load the model from disk. With `download = false` a missing model is
-    /// simply reported as not ready; with `true` (an explicit owner action) it
-    /// is fetched, with the size shown in the UI first.
-    pub fn prepare_embedder(&mut self, download: bool) -> Result<bool> {
+    /// Load a model that is already on disk. A missing model is simply
+    /// reported as not ready: downloading needs the models folder alone and
+    /// happens outside the vault lock, in the desktop layer. This method never
+    /// fetches anything.
+    pub fn prepare_embedder(&mut self) -> Result<bool> {
         if self.embedder.is_some() {
             return Ok(true);
         }
         let dir = self.model_dir.clone();
-        if !download && model_folder_bytes(&dir) < MODEL_READY_BYTES {
+        if model_folder_bytes(&dir) < MODEL_READY_BYTES {
             return Ok(false);
         }
         let embedder = FastEmbedder::load(&dir)?;

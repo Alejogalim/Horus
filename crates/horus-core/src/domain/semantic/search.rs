@@ -36,7 +36,7 @@ impl Workspace {
         }
         // Loading an already-downloaded model is local and takes a moment; it
         // never fetches anything here. A missing model is a clear error.
-        if !self.prepare_embedder(false)? {
+        if !self.prepare_embedder()? {
             return Err(Error::Embedding(
                 "the local model has not been downloaded yet".into(),
             ));
