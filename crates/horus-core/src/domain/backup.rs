@@ -240,6 +240,7 @@ impl Workspace {
         let name = created_at.to_string();
         let partial = root.join(format!("{name}.partial"));
         fs::create_dir(&partial)?;
+        set_private(&partial, true)?;
         let result = (|| -> Result<()> {
             let target = partial.join(DATABASE_FILE);
             let target = target
@@ -318,6 +319,7 @@ impl Workspace {
         }
 
         if manifest.checked_versions < manifest.total_versions {
+            let before = manifest.checked_versions;
             match verify_blob_batch(
                 &backup_dir,
                 &self.files_key,
@@ -331,6 +333,16 @@ impl Workspace {
                     write_manifest(&root, &manifest)?;
                     return Ok(manifest);
                 }
+            }
+            // A page with no rows while versions are still missing would loop
+            // forever; report it instead.
+            if manifest.checked_versions < manifest.total_versions
+                && manifest.checked_versions == before
+            {
+                let manifest =
+                    manifest.failed("the document list ended before every version was checked");
+                write_manifest(&root, &manifest)?;
+                return Ok(manifest);
             }
         }
 
@@ -704,6 +716,8 @@ pub fn restore_backup_from(vault_dir: &Path, second: Option<&Path>, name: &str) 
 /// their privacy: directories are 0700 and files 0600 on Unix.
 pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     fs::create_dir_all(to)?;
+    // Private before the first byte lands, not only after the copy.
+    set_private(to, true)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let target = to.join(entry.file_name());
@@ -939,6 +953,16 @@ mod tests {
         assert!(manifest.total_versions >= 1);
         assert_eq!(manifest.checked_versions, manifest.total_versions);
         assert!(manifest_path(&backups_dir(dir.path()), &backup.name).is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = manifest_path(&backups_dir(dir.path()), &backup.name);
+            assert_eq!(
+                fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600,
+                "the verification record is private"
+            );
+        }
         // A finished manifest is returned unchanged, not checked again.
         let again = ws.verify_backup(dir.path(), &backup.name).unwrap();
         assert_eq!(again, manifest);
@@ -1005,6 +1029,17 @@ mod tests {
         let copied = copy_backup_to(second.path(), dir.path(), &backup.name).unwrap();
         assert!(copied.join(DATABASE_FILE).is_file());
         assert!(copied.join(HEADER_FILE).is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&copied), 0o700, "the copy's folder is private");
+            assert_eq!(
+                mode(&copied.join(DATABASE_FILE)),
+                0o600,
+                "the copy's files are private"
+            );
+        }
         assert_eq!(
             list_backups_everywhere(dir.path(), Some(second.path()))
                 .unwrap()
