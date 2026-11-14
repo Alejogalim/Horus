@@ -1,9 +1,10 @@
 //! Thin IPC layer: parse input, call `horus-core`, map the result.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as B64;
@@ -15,7 +16,7 @@ use horus_core::vault::{self, RecoveryKey};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
 use specta::Type;
-use tauri::State;
+use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
@@ -31,10 +32,11 @@ const MAX_DROPPED_IMAGE_BYTES: usize = 1_500_000;
 const SUMMARY_TTL: Duration = Duration::from_secs(30);
 
 /// One cached folder walk, tagged with the folder's own modification time.
+/// Shared as an `Arc`, so the summary does not clone the file list it drops.
 struct CachedSummary {
     folder_modified_ms: Option<i64>,
     at: Instant,
-    summary: FolderSummary,
+    summary: Arc<FolderSummary>,
 }
 
 /// Lock status lives in `session`: it holds the open workspace only while
@@ -44,6 +46,9 @@ pub struct AppState {
     session: Session<Workspace>,
     /// Folder walks, so a dashboard refresh does not re-walk every project.
     summaries: Mutex<HashMap<Uuid, CachedSummary>>,
+    /// One gate per project: a second request for the same walk waits for the
+    /// one already running instead of starting another.
+    walks: Mutex<HashMap<Uuid, Arc<tauri::async_runtime::Mutex<()>>>>,
     /// Set while a window close waits for the webview to save its edits.
     pub close_pending: AtomicBool,
 }
@@ -54,6 +59,7 @@ impl AppState {
             data_dir,
             session: Session::new(),
             summaries: Mutex::new(HashMap::new()),
+            walks: Mutex::new(HashMap::new()),
             close_pending: AtomicBool::new(false),
         }
     }
@@ -64,7 +70,7 @@ impl AppState {
         &self,
         project_id: Uuid,
         folder_modified_ms: Option<i64>,
-    ) -> Option<FolderSummary> {
+    ) -> Option<Arc<FolderSummary>> {
         self.summaries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -73,9 +79,24 @@ impl AppState {
             .map(|c| c.summary.clone())
     }
 
+    /// The gate a walk of this project holds, so callers queue instead of
+    /// walking the same folder twice at once.
+    fn walk_gate(&self, project_id: Uuid) -> Arc<tauri::async_runtime::Mutex<()>> {
+        self.walks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(project_id)
+            .or_insert_with(|| Arc::new(tauri::async_runtime::Mutex::new(())))
+            .clone()
+    }
+
     /// Drop a cached walk: the project now points at another folder.
     fn forget_summary(&self, project_id: Uuid) {
         self.summaries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&project_id);
+        self.walks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&project_id);
@@ -92,7 +113,7 @@ impl AppState {
         &self,
         project_id: Uuid,
         folder_modified_ms: Option<i64>,
-        summary: FolderSummary,
+        summary: Arc<FolderSummary>,
     ) {
         self.summaries
             .lock()
@@ -144,13 +165,16 @@ impl AppState {
         if !self.session.is_unlocked() {
             return None;
         }
-        let mime = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-            "png" => "image/png",
-            "jpg" | "jpeg" => "image/jpeg",
-            "gif" => "image/gif",
-            "webp" => "image/webp",
-            _ => return None,
-        };
+        // Check the size before reading, and judge the type by its bytes: a
+        // renamed file is not trusted, and a huge one is never loaded.
+        let size = std::fs::metadata(path).ok()?.len();
+        if size > MAX_DROPPED_IMAGE_BYTES as u64 {
+            return None;
+        }
+        let mut file = std::fs::File::open(path).ok()?;
+        let mut head = [0u8; 12];
+        let read = file.read(&mut head).ok()?;
+        let mime = domain::image_mime(&head[..read])?;
         let bytes = std::fs::read(path).ok()?;
         if bytes.len() > MAX_DROPPED_IMAGE_BYTES {
             return None;
@@ -557,7 +581,11 @@ pub async fn backup_restore(state: State<'_, AppState>, name: String) -> IpcResu
 
 #[tauri::command]
 #[specta::specta]
-pub async fn vault_unlock(state: State<'_, AppState>, passphrase: String) -> IpcResult<()> {
+pub async fn vault_unlock(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+    passphrase: String,
+) -> IpcResult<()> {
     let passphrase = SecretString::from(passphrase);
     state
         .open_session(
@@ -569,7 +597,10 @@ pub async fn vault_unlock(state: State<'_, AppState>, passphrase: String) -> Ipc
                 Ok(workspace)
             },
         )
-        .await
+        .await?;
+    // Catch the index up in the background, so the first search is fast.
+    std::thread::spawn(move || index_stale_pages(&app));
+    Ok(())
 }
 
 /// Drop the workspace: closes the database and zeroes the keys. Also cancels
@@ -621,6 +652,19 @@ pub async fn page_move(
 fn refresh_index_in_batches(state: &AppState) -> IpcResult<()> {
     while state.with_workspace(|ws| ws.refresh_index_batch())? == horus_core::domain::INDEX_BATCH {}
     Ok(())
+}
+
+/// Index stale pages after unlock, one batch at a time, so the first search is
+/// fast. Every batch takes and releases the vault lock, so saves are not stuck
+/// behind it; a search that runs meanwhile still finishes the rest itself.
+fn index_stale_pages(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    while state
+        .with_workspace(|ws| ws.refresh_index_batch())
+        .is_ok_and(|indexed| indexed == horus_core::domain::INDEX_BATCH)
+    {
+        std::thread::yield_now();
+    }
 }
 
 /// Full-text search over page titles and content.
@@ -1035,18 +1079,18 @@ pub struct ProjectSummaryDto {
     pub truncated: bool,
 }
 
-impl From<FolderSummary> for ProjectSummaryDto {
-    fn from(s: FolderSummary) -> Self {
+impl From<&FolderSummary> for ProjectSummaryDto {
+    fn from(s: &FolderSummary) -> Self {
         Self {
-            readme: s.readme.map(|r| ReadmeDto {
+            readme: s.readme.clone().map(|r| ReadmeDto {
                 name: r.name,
                 excerpt: r.excerpt,
             }),
             languages: s
                 .languages
-                .into_iter()
+                .iter()
                 .map(|l| LanguageDto {
-                    name: l.name,
+                    name: l.name.clone(),
                     bytes: l.bytes as f64,
                     files: l.files as f64,
                 })
@@ -1116,15 +1160,23 @@ impl From<domain::GitInfo> for GitInfoDto {
 /// The project's folder walk: the cached one while it is still valid, else a
 /// fresh walk. Walking a large folder is slow, so it keeps off the async
 /// worker threads.
-async fn cached_walk(state: &AppState, id: Uuid) -> IpcResult<FolderSummary> {
+async fn cached_walk(state: &AppState, id: Uuid) -> IpcResult<Arc<FolderSummary>> {
     let root = state.with_workspace(|ws| ws.project_root(id))?;
     let modified = domain::folder_modified_ms(&root);
+    if let Some(cached) = state.cached_summary(id, modified) {
+        return Ok(cached);
+    }
+    // One walk per project at a time: a request that arrives while another is
+    // walking waits here, then finds its result in the cache.
+    let gate = state.walk_gate(id);
+    let _running = gate.lock().await;
     if let Some(cached) = state.cached_summary(id, modified) {
         return Ok(cached);
     }
     let walked = tauri::async_runtime::spawn_blocking(move || domain::folder_summary(&root))
         .await
         .map_err(|_| IpcError::internal())?;
+    let walked = Arc::new(walked);
     state.store_summary(id, modified, walked.clone());
     Ok(walked)
 }
@@ -1137,7 +1189,9 @@ pub async fn project_summary(
 ) -> IpcResult<ProjectSummaryDto> {
     state.with_workspace(|_| Ok(()))?;
     let id = parse_project_id(&project_id)?;
-    Ok(cached_walk(state.inner(), id).await?.into())
+    Ok(ProjectSummaryDto::from(
+        &*cached_walk(state.inner(), id).await?,
+    ))
 }
 
 /// Every file of the project, for quick open and the recent-files list. Uses
@@ -1153,7 +1207,8 @@ pub async fn project_files(
     Ok(cached_walk(state.inner(), id)
         .await?
         .file_list
-        .into_iter()
+        .iter()
+        .cloned()
         .map(ProjectFileDto::from)
         .collect())
 }

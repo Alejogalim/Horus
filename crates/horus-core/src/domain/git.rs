@@ -21,6 +21,23 @@ const MAX_COMMITS_ARG: &str = "-10";
 /// Field separator inside one formatted log line (a control character that
 /// commit subjects practically never contain).
 const SEP: char = '\u{1f}';
+/// How many uncommitted entries are read before the rest is dropped.
+const MAX_CHANGED_FILES: usize = 2_000;
+/// The most output any one git command may bring back.
+const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+
+/// Top-level arguments passed before every subcommand, so nothing the
+/// project's own configuration names can run: no fsmonitor hook, no untracked
+/// cache helper, no hooks.
+const SAFE_ARGS: &[&str] = &[
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.untrackedCache=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "--no-optional-locks",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Commit {
@@ -52,11 +69,15 @@ pub struct GitInfo {
 /// git is not installed).
 pub fn git_info(root: &Path) -> Option<GitInfo> {
     let deadline = Instant::now() + GIT_TIMEOUT;
-    let branch = run_git(root, &["rev-parse", "--abbrev-ref", "HEAD"], deadline)?;
+    // `symbolic-ref` names the branch even in a repository with no commits,
+    // where `rev-parse HEAD` fails; on a detached HEAD it fails and gives None.
+    let branch = run_git(root, &["symbolic-ref", "--short", "HEAD"], deadline)?;
     let branch = branch.trim();
-    let branch = (!branch.is_empty() && branch != "HEAD").then(|| branch.to_owned());
+    let branch = (!branch.is_empty()).then(|| branch.to_owned());
 
-    let log = run_git(
+    // A repository with no commits makes `log` fail: that is an empty list,
+    // not an error.
+    let commits = run_git(
         root,
         &[
             "log",
@@ -64,11 +85,11 @@ pub fn git_info(root: &Path) -> Option<GitInfo> {
             &format!("--format=%h{SEP}%an{SEP}%ct{SEP}%s"),
         ],
         deadline,
-    )?;
-    let commits = parse_log(&log);
+    )
+    .map(|log| parse_log(&log))
+    .unwrap_or_default();
 
-    // An empty repository has a branch but no commits; `status` still works.
-    let changed = run_git(root, &["status", "--porcelain"], deadline)
+    let changed = run_git(root, &["status", "--porcelain", "-z"], deadline)
         .map(|out| parse_status(&out))
         .unwrap_or_default();
 
@@ -101,19 +122,38 @@ fn parse_log(log: &str) -> Vec<Commit> {
         .collect()
 }
 
+/// Parse `status --porcelain -z`: NUL-separated records of a two-letter code,
+/// a space and the path. A rename or copy is followed by its own record with
+/// the original path, which is skipped: the list shows where the file is now.
 fn parse_status(out: &str) -> Vec<ChangedFile> {
-    out.lines()
-        .filter_map(|line| {
-            if line.len() < 4 {
-                return None;
-            }
-            let (status, path) = line.split_at(2);
-            Some(ChangedFile {
-                path: path[1..].to_owned(),
-                status: status.to_owned(),
-            })
-        })
-        .collect()
+    let mut changed = Vec::new();
+    let mut records = out.split('\0');
+    while let Some(record) = records.next() {
+        if changed.len() >= MAX_CHANGED_FILES {
+            break;
+        }
+        if record.len() < 4 {
+            continue;
+        }
+        let (status, path) = record.split_at(2);
+        if status.contains(['R', 'C']) {
+            records.next();
+        }
+        changed.push(ChangedFile {
+            path: path[1..].to_owned(),
+            status: status.to_owned(),
+        });
+    }
+    changed
+}
+
+/// The empty file git should read instead of the machine's or user's config.
+fn null_device() -> &'static str {
+    if cfg!(windows) {
+        "NUL"
+    } else {
+        "/dev/null"
+    }
 }
 
 /// Run one git read with fixed arguments. Returns its standard output as
@@ -122,9 +162,15 @@ fn run_git(root: &Path, args: &[&str], deadline: Instant) -> Option<String> {
     let mut child = Command::new("git")
         .arg("-C")
         .arg(root)
+        // Config overrides first: nothing the project configures may run.
+        .args(SAFE_ARGS)
         .args(args)
-        // Reading must never take a lock or write to the repository.
+        // Reading must never take a lock, prompt, or use the machine's or a
+        // user's own git configuration.
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", null_device())
+        .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -133,12 +179,22 @@ fn run_git(root: &Path, args: &[&str], deadline: Instant) -> Option<String> {
         .ok()?;
 
     // Drain the output on another thread, so a large answer cannot fill the
-    // pipe and deadlock while the child is being waited for.
+    // pipe and deadlock while the child is being waited for. The pipe is read
+    // to the end, but only the start is kept.
     let mut stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stdout.read_to_string(&mut text);
-        text
+        let mut kept = Vec::new();
+        let mut chunk = [0u8; 64 * 1024];
+        loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let room = MAX_OUTPUT_BYTES.saturating_sub(kept.len());
+                    kept.extend_from_slice(&chunk[..n.min(room)]);
+                }
+            }
+        }
+        String::from_utf8_lossy(&kept).into_owned()
     });
 
     loop {
@@ -230,11 +286,85 @@ mod tests {
         // Reading changed nothing in the repository.
         let status = run_git(
             root,
-            &["status", "--porcelain"],
+            &["status", "--porcelain", "-z"],
             Instant::now() + GIT_TIMEOUT,
         )
         .unwrap();
         assert_eq!(parse_status(&status), info.changed);
+    }
+
+    #[test]
+    fn an_empty_repository_shows_its_branch_and_no_commits() {
+        if !git_available() {
+            eprintln!("git is not installed: skipping");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-b", "trunk"]);
+
+        let info = git_info(root).expect("a repository without commits is still a repository");
+        assert_eq!(info.branch.as_deref(), Some("trunk"));
+        assert!(info.commits.is_empty());
+        assert!(info.changed.is_empty());
+    }
+
+    #[test]
+    fn the_projects_own_config_cannot_run_a_command() {
+        if !git_available() {
+            eprintln!("git is not installed: skipping");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-b", "trunk"]);
+        std::fs::write(root.join("one.txt"), "one").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-m", "First commit"]);
+
+        // A repository that asks git to run a program on every status.
+        let marker = root.join("fsmonitor-ran");
+        let script = root.join("fsmonitor.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        git(
+            root,
+            &["config", "core.fsmonitor", script.to_str().unwrap()],
+        );
+        // Only meaningful when plain git status would actually run it.
+        if git_runs_fsmonitor(root) {
+            std::fs::remove_file(&marker).unwrap();
+            git_info(root).expect("the repository should be read");
+            assert!(
+                !marker.exists(),
+                "git ran a command named by the project's config"
+            );
+        }
+    }
+
+    /// Whether this git version runs a string `core.fsmonitor` on `status`.
+    /// Older versions ignore it, in which case the test above cannot tell.
+    fn git_runs_fsmonitor(root: &Path) -> bool {
+        let marker = root.join("fsmonitor-ran");
+        let ran = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["status", "--porcelain"])
+            .env("GIT_CONFIG_GLOBAL", null_device())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        ran && marker.exists()
     }
 
     #[test]
@@ -263,7 +393,10 @@ mod tests {
         );
         assert!(parse_log("garbage").is_empty());
 
-        let status = parse_status(" M src/main.rs\n?? new file.txt\n");
+        // NUL-separated, as `status --porcelain -z` prints it. A rename's
+        // second record is the old path and is dropped.
+        let status =
+            parse_status(" M src/main.rs\0?? new file.txt\0R  new name.txt\0old name.txt\0");
         assert_eq!(
             status,
             [
@@ -275,7 +408,15 @@ mod tests {
                     path: "new file.txt".into(),
                     status: "??".into()
                 },
+                ChangedFile {
+                    path: "new name.txt".into(),
+                    status: "R ".into()
+                },
             ]
         );
+
+        // The list stops at its cap instead of following a huge answer.
+        let many = "?? f\0".repeat(MAX_CHANGED_FILES + 10);
+        assert_eq!(parse_status(&many).len(), MAX_CHANGED_FILES);
     }
 }

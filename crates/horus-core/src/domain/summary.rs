@@ -248,16 +248,27 @@ fn top_languages(counts: HashMap<&'static str, (u64, u64)>) -> Vec<LanguageInfo>
     all
 }
 
-/// The first ~2 KB of the folder's README, cut at a word.
+/// The first ~2 KB of the folder's README, cut at a word. Only a regular file
+/// inside the project is read: a symlink could point at anything.
 fn readme_excerpt(root: &Path) -> Option<ReadmeExcerpt> {
+    let root = root.canonicalize().ok()?;
     for name in README_NAMES {
         let path = root.join(name);
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let Ok(path) = path.canonicalize() else {
+            continue;
+        };
+        if !path.starts_with(&root) {
+            continue;
+        }
         let Ok(file) = std::fs::File::open(&path) else {
             continue;
         };
-        if !file.metadata().is_ok_and(|m| m.is_file()) {
-            continue;
-        }
         let mut buf = Vec::new();
         if file.take(README_BYTES).read_to_end(&mut buf).is_err() {
             continue;
@@ -391,5 +402,25 @@ mod tests {
         assert!(readme.excerpt.len() as u64 <= README_BYTES);
         assert!(full.starts_with(&readme.excerpt), "{}", readme.excerpt);
         assert!(readme.excerpt.ends_with("charlie"), "{}", readme.excerpt);
+    }
+
+    #[test]
+    fn a_symlinked_readme_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("secret.txt");
+        fs::write(&secret, "SECRET").unwrap();
+        let root = dir.path().join("project");
+        fs::create_dir(&root).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&secret, root.join("README.md")).unwrap();
+        #[cfg(not(unix))]
+        fs::write(root.join("README.md"), "SECRET").unwrap();
+
+        let root = root.canonicalize().unwrap();
+        let summary = folder_summary(&root);
+        #[cfg(unix)]
+        assert_eq!(summary.readme, None, "a symlinked README must be refused");
+        #[cfg(not(unix))]
+        assert!(summary.readme.is_some(), "a regular README is still read");
     }
 }

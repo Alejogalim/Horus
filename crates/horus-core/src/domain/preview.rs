@@ -33,32 +33,52 @@ pub struct TextPreview {
     pub size: u64,
 }
 
-/// Resolve `rel_path` inside `root`. Refuses folders, anything outside the
-/// folder (including through a symlink), and anything the summary walk skips:
-/// hidden entries and dependency/build folders.
-fn resolve_file(root: &Path, rel_path: &str) -> Result<PathBuf> {
-    let invalid = || Error::InvalidInput("no such file in this project".into());
-    if rel_path.is_empty() {
-        return Err(invalid());
+/// Whether a relative path is one the summary walk would show: no hidden
+/// entry, and no skipped folder unless it is the last component.
+fn is_visible(rel: &Path) -> bool {
+    let components: Vec<_> = rel.components().collect();
+    if components.is_empty() {
+        return false;
     }
-    let components: Vec<_> = Path::new(rel_path).components().collect();
     for (index, component) in components.iter().enumerate() {
         let Component::Normal(name) = component else {
-            return Err(invalid());
+            return false;
         };
-        let name = name.to_str().ok_or_else(invalid)?;
+        let Some(name) = name.to_str() else {
+            return false;
+        };
         if name.starts_with('.') {
-            return Err(invalid());
+            return false;
         }
         if index + 1 < components.len() && SKIPPED_DIRS.contains(&name) {
-            return Err(invalid());
+            return false;
         }
     }
-    root.join(rel_path)
+    true
+}
+
+/// Resolve `rel_path` inside `root`. Refuses folders, anything outside the
+/// folder (including through a symlink), and anything the summary walk skips:
+/// hidden entries and dependency/build folders. The rule is applied again to
+/// the resolved path, so an in-project symlink cannot reach `.env` or
+/// `node_modules`.
+fn resolve_file(root: &Path, rel_path: &str) -> Result<PathBuf> {
+    let invalid = || Error::InvalidInput("no such file in this project".into());
+    if !is_visible(Path::new(rel_path)) {
+        return Err(invalid());
+    }
+    let root = root.canonicalize().map_err(|_| invalid())?;
+    let path = root
+        .join(rel_path)
         .canonicalize()
         .ok()
-        .filter(|path| path.starts_with(root) && path.is_file())
-        .ok_or_else(invalid)
+        .filter(|path| path.starts_with(&root) && path.is_file())
+        .ok_or_else(invalid)?;
+    let rel = path.strip_prefix(&root).map_err(|_| invalid())?;
+    if !is_visible(rel) {
+        return Err(invalid());
+    }
+    Ok(path)
 }
 
 /// Read at most [`MAX_TEXT_BYTES`] of a text file. A binary file (a NUL byte
@@ -103,7 +123,7 @@ pub fn read_image(root: &Path, rel_path: &str) -> Result<String> {
 }
 
 /// The picture type from its magic bytes, so a renamed file is not trusted.
-fn image_mime(bytes: &[u8]) -> Option<&'static str> {
+pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
@@ -188,6 +208,22 @@ mod tests {
             std::os::unix::fs::symlink(dir.path().join("outside.txt"), root.join("link.txt"))
                 .unwrap();
             assert!(read_text(&root, "link.txt").is_err(), "a symlink escape");
+
+            // In-project links still cannot reach what the walk hides.
+            std::os::unix::fs::symlink(root.join(".env"), root.join("notes.txt")).unwrap();
+            assert!(
+                read_text(&root, "notes.txt").is_err(),
+                "a symlink to a hidden file"
+            );
+            std::os::unix::fs::symlink(
+                root.join("node_modules/pkg/index.js"),
+                root.join("docs.txt"),
+            )
+            .unwrap();
+            assert!(
+                read_text(&root, "docs.txt").is_err(),
+                "a symlink into a skipped folder"
+            );
         }
     }
 
