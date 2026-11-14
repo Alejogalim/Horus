@@ -641,7 +641,11 @@ pub async fn vault_recover(
                 Workspace::open(vault::recover(&dir, &key, &new_passphrase)?)
             },
         )
-        .await
+        .await?;
+    // Recovering also unlocks: finish the one-time projects move here too.
+    state.prepare_projects_after_unlock()?;
+    state.sync_door_transports();
+    Ok(())
 }
 
 /// Run a slow vault-file operation (Argon2) off the async threads. Only
