@@ -36,6 +36,8 @@ declare global {
     __horusDropped?: (added: number) => void;
     /** Called by the Rust side with a picture read from disk, at the drop point. */
     __horusDropImage?: (image: { src: string; name: string; x: number; y: number }) => void;
+    /** Called by the Rust side after files dropped on Documents were imported. */
+    __horusDocumentsDropped?: (count: number) => void;
   }
 }
 

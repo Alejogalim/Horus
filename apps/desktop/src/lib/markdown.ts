@@ -21,13 +21,19 @@ const MARK_WRAP: Record<string, [string, string]> = {
   underline: ["<u>", "</u>"],
 };
 
-function inline(nodes: DocNode[] | undefined, titles: TitleLookup): string {
+function inline(nodes: DocNode[] | undefined, titles: TitleLookup, documents?: TitleLookup): string {
   let out = "";
   for (const node of nodes ?? []) {
     if (node.type === "hardBreak") {
       // A backslash break, so no exported line ends in a space.
       out += "\\\n";
     } else if (node.type === "pageLink") {
+      const documentId = String(node.attrs?.documentId ?? "");
+      if (documentId) {
+        const name = documents?.(documentId) ?? String(node.attrs?.label ?? "Untitled");
+        out += `[[${name}]]`;
+        continue;
+      }
       const id = String(node.attrs?.pageId ?? "");
       out += `[[${titles(id) ?? String(node.attrs?.label ?? "Untitled")}]]`;
     } else if (node.type === "image") {
@@ -56,7 +62,7 @@ function inline(nodes: DocNode[] | undefined, titles: TitleLookup): string {
       const link = marks.find((mark) => mark.type === "link");
       out += link ? `[${text}](${String(link.attrs?.href ?? "")})` : text;
     } else {
-      out += inline(node.content, titles);
+      out += inline(node.content, titles, documents);
     }
   }
   return out;
@@ -72,7 +78,7 @@ function indent(text: string, prefix: string, firstPrefix = prefix, blank = ""):
 
 const quote = (text: string) => indent(text, "> ", "> ", ">");
 
-function list(node: DocNode, titles: TitleLookup): string {
+function list(node: DocNode, titles: TitleLookup, documents?: TitleLookup): string {
   const start = Number(node.attrs?.start ?? 1);
   return (node.content ?? [])
     .map((item, index) => {
@@ -84,18 +90,18 @@ function list(node: DocNode, titles: TitleLookup): string {
             : "- ";
       // Blocks inside one item are separated by a single newline for the
       // first nested list, a blank line otherwise.
-      const body = blocks(item.content, titles, "\n");
+      const body = blocks(item.content, titles, documents, "\n");
       return indent(body, " ".repeat(marker.length), marker);
     })
     .join("\n");
 }
 
-function cellText(cell: DocNode, titles: TitleLookup): string {
-  return blocks(cell.content, titles, " ").replace(/\n/g, " ").replace(/\|/g, "\\|").trim();
+function cellText(cell: DocNode, titles: TitleLookup, documents?: TitleLookup): string {
+  return blocks(cell.content, titles, documents, " ").replace(/\n/g, " ").replace(/\|/g, "\\|").trim();
 }
 
-function table(node: DocNode, titles: TitleLookup): string {
-  const rows = (node.content ?? []).map((row) => (row.content ?? []).map((cell) => cellText(cell, titles)));
+function table(node: DocNode, titles: TitleLookup, documents?: TitleLookup): string {
+  const rows = (node.content ?? []).map((row) => (row.content ?? []).map((cell) => cellText(cell, titles, documents)));
   const width = Math.max(0, ...rows.map((row) => row.length));
   if (width === 0) return "";
   const line = (cells: string[]) => `| ${Array.from({ length: width }, (_, i) => cells[i] ?? "").join(" | ")} |`;
@@ -103,21 +109,21 @@ function table(node: DocNode, titles: TitleLookup): string {
   return [line(head), line(Array.from({ length: width }, () => "---")), ...body.map(line)].join("\n");
 }
 
-function block(node: DocNode, titles: TitleLookup): string {
+function block(node: DocNode, titles: TitleLookup, documents?: TitleLookup): string {
   switch (node.type) {
     case "paragraph":
-      return inline(node.content, titles);
+      return inline(node.content, titles, documents);
     case "heading":
-      return `${"#".repeat(Math.min(6, Math.max(1, Number(node.attrs?.level ?? 1))))} ${inline(node.content, titles)}`;
+      return `${"#".repeat(Math.min(6, Math.max(1, Number(node.attrs?.level ?? 1))))} ${inline(node.content, titles, documents)}`;
     case "bulletList":
     case "orderedList":
     case "taskList":
-      return list(node, titles);
+      return list(node, titles, documents);
     case "blockquote":
-      return quote(blocks(node.content, titles));
+      return quote(blocks(node.content, titles, documents));
     case "callout": {
       const tone = String(node.attrs?.tone ?? "note").toUpperCase();
-      return quote(`**${tone}**\n\n${blocks(node.content, titles)}`);
+      return quote(`**${tone}**\n\n${blocks(node.content, titles, documents)}`);
     }
     case "codeBlock": {
       const code = (node.content ?? []).map((child) => child.text ?? "").join("");
@@ -126,26 +132,36 @@ function block(node: DocNode, titles: TitleLookup): string {
     case "horizontalRule":
       return "---";
     case "table":
-      return table(node, titles);
+      return table(node, titles, documents);
     case "image":
       return `![${escapeAlt(String(node.attrs?.name ?? "image"))}]()`;
     case "mathBlock":
       return `$$\n${String(node.attrs?.latex ?? "")}\n$$`;
     default:
-      return node.content ? blocks(node.content, titles) : inline([node], titles);
+      return node.content ? blocks(node.content, titles, documents) : inline([node], titles, documents);
   }
 }
 
-function blocks(nodes: DocNode[] | undefined, titles: TitleLookup, separator = "\n\n"): string {
+function blocks(
+  nodes: DocNode[] | undefined,
+  titles: TitleLookup,
+  documents?: TitleLookup,
+  separator = "\n\n",
+): string {
   return (nodes ?? [])
-    .map((node) => block(node, titles))
+    .map((node) => block(node, titles, documents))
     .filter((text) => text !== "")
     .join(separator);
 }
 
 /** The whole page: its title as a top heading, then its content. */
-export function toMarkdown(title: string, doc: DocNode, titles: TitleLookup): string {
-  const body = blocks(doc.content, titles);
+export function toMarkdown(
+  title: string,
+  doc: DocNode,
+  titles: TitleLookup,
+  documents?: TitleLookup,
+): string {
+  const body = blocks(doc.content, titles, documents);
   const page = `# ${title || "Untitled"}\n${body ? `\n${body}\n` : ""}`;
   // No line ends in a space: a hard break is a backslash, not two spaces.
   return page.replace(/[ \t]+$/gm, "");

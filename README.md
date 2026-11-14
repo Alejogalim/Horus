@@ -56,7 +56,7 @@ pnpm test                                      # Vitest
 
 Your real vault lives in the app data folder (`~/.local/share/app.horus.desktop` on Linux) and survives restarts; the unlock screen shows the exact path.
 
-In debug builds these environment variables skip the system dialogs so a flow can be tested unattended: `HORUS_SAVE_DIR` for the single-page and vault Markdown export destinations, `HORUS_PICK_FOLDER` for the folder picker used by import and projects, and `HORUS_PICK_CSV` for the file chosen by a collection's CSV import. They are ignored in release builds.
+In debug builds these environment variables skip the system dialogs so a flow can be tested unattended: `HORUS_SAVE_DIR` for the single-page and vault Markdown export destinations and for a document export, `HORUS_PICK_FOLDER` for the folder picker used by import and projects, `HORUS_PICK_CSV` for the file chosen by a collection's CSV import, and `HORUS_PICK_FILE` for the file chosen when adding a document. They are ignored in release builds. Editing sessions put their temporary decrypted copy under `$XDG_RUNTIME_DIR` (or `<data dir>/open/` in debug builds without one) and delete it at lock and at exit.
 
 Connectors (the programs that import data from Vklass and Google) are developed separately from the app: start at [`connectors/README.md`](connectors/README.md).
 

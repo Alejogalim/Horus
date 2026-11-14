@@ -28,7 +28,8 @@ export type IconName =
   | "keys"
   | "copy"
   | "eye"
-  | "collections";
+  | "collections"
+  | "documents";
 
 const PATHS: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -123,6 +124,12 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M3 12s3.4-6 9-6 9 6 9 6-3.4 6-9 6-9-6-9-6z" />
       <circle cx="12" cy="12" r="2.6" />
+    </>
+  ),
+  documents: (
+    <>
+      <path d="M7 3h7l4 4v14H7z" />
+      <path d="M14 3v4h4M10 12h6M10 16h6" />
     </>
   ),
   collections: (

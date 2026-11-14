@@ -19,6 +19,8 @@ interface Fixture {
   title: string;
   /** Page id to current title, for `[[links]]`. */
   pages: Record<string, string>;
+  /** Document id to current name, for `[[document]]` links. */
+  documents?: Record<string, string>;
   doc: DocNode;
 }
 
@@ -45,7 +47,12 @@ describe("the shared Markdown fixtures", () => {
     test(`${name} exports the committed Markdown`, () => {
       const fixture = read(name);
       const expected = readFileSync(join(DIR, `${name}.md`), "utf8");
-      const markdown = toMarkdown(fixture.title, fixture.doc, (id) => fixture.pages[id]);
+      const markdown = toMarkdown(
+        fixture.title,
+        fixture.doc,
+        (id) => fixture.pages[id],
+        (id) => fixture.documents?.[id],
+      );
       expect(markdown).toBe(expected);
     });
   }

@@ -54,7 +54,7 @@ What is left to build, organised by feature. Last updated 14 November 2026: Mile
 | Projects | Done (Feature 2): a plain `projects.db` (notes, tags, links, tours, activity), the door answers `list_projects`, `get_project` and `project_graph` **while locked**, agents write notes, tags, links, tour steps and draft tours, activity marks in the graph, a cross-project map, and tours written by agents |
 | Life and the door | Done (Feature 1): MCP and HTTP door with pairing, scopes, Private and a log; Inbox; Markdown export and import; collections; search by meaning; tags, drag to reorder, daily note, quick capture, math, icons, templates |
 | Keys | Done (Feature 3): reveal, copy and clear, generator, label search, opt-in leak check, no door |
-| Documents | Not started |
+| Documents | Done (Feature 5): encrypted chunked file store, previews (PDF, DOCX/ODT, images, spreadsheets), export of the identical original, versions, open in any editor with automatic save-back, folders, tags, Private, search by words and meaning, and the door with extracted text only |
 | Calendar | Being built separately by a collaborator. Connector contract and fake connector exist in `connectors/` |
 | Release | Not started. Linux CI only |
 

@@ -31,6 +31,11 @@ export const KNOWN_SCOPES: { id: string; label: string; hint: string }[] = [
     label: "Write to projects",
     hint: "Add notes, tags, links, tour steps and draft tours. Never changes files on disk.",
   },
+  {
+    id: "documents:read",
+    label: "Read documents",
+    hint: "Read document names and extracted text. Never the original files or where they are stored.",
+  },
 ];
 
 /** The scopes a new app gets: reading Life, which is the whole first door. */
@@ -105,6 +110,12 @@ export function scopeLabel(id: string): string {
 }
 
 /** The scope sections to offer when editing an existing app. */
-export function scopesFrom(sections: string[], tags: string[], subtrees: string[]): ScopeInput {
-  return { sections, tags, subtrees };
+export function scopesFrom(
+  sections: string[],
+  tags: string[],
+  subtrees: string[],
+  collections: string[] = [],
+  documentFolders: string[] = [],
+): ScopeInput {
+  return { sections, tags, subtrees, collections, document_folders: documentFolders };
 }
