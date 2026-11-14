@@ -515,6 +515,12 @@
     "ast_hash": "5c253a667612912b27b983779f70e882",
     "semantic_hash": ""
   },
+  "docs/ROADMAP.md": {
+    "mtime": 1794616562.6904006,
+    "seen": 1794616569.857405,
+    "ast_hash": "0b78fcea2f4e3752231d1a3dc3db7d3f",
+    "semantic_hash": ""
+  },
   "pnpm-lock.yaml": {
     "mtime": 1794586051.2606091,
     "seen": 1794611660.53329,
