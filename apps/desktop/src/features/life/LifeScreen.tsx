@@ -227,6 +227,16 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
                               <Icon name="move" />
                               <span className="sr-only">Move {item.title || "Untitled"}</span>
                             </button>
+                            <button
+                              className="row-btn"
+                              title="Export page and subpages as Markdown"
+                              onClick={() => workspace.exportPage(item.id)}
+                            >
+                              <Icon name="folder" />
+                              <span className="sr-only">
+                                Export {item.title || "Untitled"} and its subpages as Markdown
+                              </span>
+                            </button>
                           </>
                         )}
                         <button

@@ -28,6 +28,8 @@ export interface Workspace {
   toggleSidebar: () => void;
   /** Opens a page in Life, from anywhere. */
   openPage: (pageId: string) => void;
+  /** Opens the Markdown dialog for this page and its subpages. */
+  exportPage: (pageId: string) => void;
   newPage: (projectId?: string | null, parentId?: string | null) => Promise<void>;
   /** Opens the picker for choosing which page this one goes inside. */
   chooseParent: (pageId: string) => void;
@@ -95,6 +97,12 @@ export function Shell() {
   const openPage = useCallback((pageId: string) => {
     setSection("life");
     setSelected(pageId);
+  }, []);
+
+  const exportPage = useCallback((pageId: string) => {
+    setSection("life");
+    setSelected(pageId);
+    setOverlay("transfer");
   }, []);
 
   const newPage = useCallback(
@@ -509,6 +517,7 @@ export function Shell() {
       sidebarOpen,
       toggleSidebar,
       openPage,
+      exportPage,
       newPage,
       chooseParent: setMoving,
       renamePage,
@@ -522,6 +531,7 @@ export function Shell() {
     }),
     [
       addProject,
+      exportPage,
       loaded,
       newPage,
       openPage,
