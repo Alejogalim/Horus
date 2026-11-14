@@ -12,6 +12,7 @@ import {
   type GitInfoDto_Serialize,
   type ProjectFileDto_Serialize,
   type TextPreviewDto,
+  type InboxNoteDto_Serialize,
   type VaultStatus,
 } from "./bindings";
 import { base64ToBytes, bytesToBase64 } from "./base64";
@@ -70,6 +71,19 @@ export interface PageState {
   page: Page;
   /** Full Yjs state as a v1 update. */
   state: Uint8Array;
+}
+
+export interface InboxStatus {
+  /** The pinned Inbox page, created on first use. */
+  pageId: string;
+  /** Notes plus suggested edits waiting for review. */
+  count: number;
+}
+
+export interface InboxNote {
+  page: Page;
+  /** The app that wrote the note, e.g. "Claude Code". */
+  originApp: string;
 }
 
 export class IpcCallError extends Error {
@@ -233,4 +247,26 @@ export const ipc = {
     call(commands.appCloseReady(saved)).then(() => undefined),
   pageAppendUpdate: (pageId: string, update: Uint8Array): Promise<void> =>
     call(commands.pageAppendUpdate(pageId, bytesToBase64(update))).then(() => undefined),
+  /** The Inbox page, created on first use, and its waiting count. */
+  inboxStatus: async (): Promise<InboxStatus> => {
+    const status = await call(commands.inboxStatus());
+    return { pageId: status.page_id, count: status.count ?? 0 };
+  },
+  /** Notes waiting in the Inbox, oldest first. */
+  inboxList: async (): Promise<InboxNote[]> =>
+    (await call(commands.inboxList())).map((note: InboxNoteDto_Serialize) => ({
+      page: toPage(note.page),
+      originApp: note.origin_app,
+    })),
+  /** File a note under a page, or at the top level with null. */
+  inboxKeep: (pageId: string, parentId: string | null): Promise<void> =>
+    call(commands.inboxKeep(pageId, parentId)).then(done),
+  /** Send a waiting note to the trash. */
+  inboxDiscard: (pageId: string): Promise<void> =>
+    call(commands.inboxDiscard(pageId)).then(done),
+  /** Pages written by an app, keyed by page id, for the "from <app>" badge. */
+  inboxOrigins: async (): Promise<Record<string, string>> => {
+    const origins = await call(commands.inboxOrigins());
+    return Object.fromEntries(origins.map((origin) => [origin.page_id, origin.app]));
+  },
 };

@@ -1,5 +1,6 @@
 mod commands;
 mod error;
+mod inbox_commands;
 mod session;
 
 use tauri::Manager;
@@ -51,6 +52,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::project_relink,
         commands::export_markdown,
         commands::app_close_ready,
+        inbox_commands::inbox_status,
+        inbox_commands::inbox_list,
+        inbox_commands::inbox_keep,
+        inbox_commands::inbox_discard,
+        inbox_commands::inbox_origins,
     ])
 }
 

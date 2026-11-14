@@ -45,6 +45,11 @@
     "allow-project-rename",
     "allow-project-relink",
     "allow-export-markdown",
-    "allow-app-close-ready"
+    "allow-app-close-ready",
+    "allow-inbox-status",
+    "allow-inbox-list",
+    "allow-inbox-keep",
+    "allow-inbox-discard",
+    "allow-inbox-origins"
   ]
 }

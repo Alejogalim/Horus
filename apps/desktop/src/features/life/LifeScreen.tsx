@@ -1,7 +1,8 @@
-import { lazy, memo, Suspense, useLayoutEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Workspace } from "../../app/Shell";
 import { HorusMark } from "../../components/HorusMark";
 import { Icon } from "../../components/Icon";
+import { InboxScreen } from "../inbox/InboxScreen";
 import { ipc, type Page } from "../../lib/ipc";
 import { treeRows } from "../../lib/pageTree";
 // The editor (Tiptap, ProseMirror, Yjs) is the heaviest part; load it on demand.
@@ -10,6 +11,8 @@ const PageEditor = lazy(() => import("./PageEditor").then((m) => ({ default: m.P
 const SHORT_DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TRASH_DAYS = 30;
+/** How often the sidebar count checks for notes written by other apps. */
+const INBOX_POLL_MS = 4000;
 
 function EditorSkeleton() {
   return (
@@ -30,6 +33,68 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
   const { pages, projects, loaded, selected, sidebarOpen } = workspace;
   /** The trash, while its view is open. */
   const [trash, setTrash] = useState<Page[] | null>(null);
+  /** The pinned Inbox page and how many notes wait in it. */
+  const [inboxPageId, setInboxPageId] = useState<string | null>(null);
+  const [inboxCount, setInboxCount] = useState(0);
+  /** Pages written by an app, for the "from <app>" badge. */
+  const [origins, setOrigins] = useState<Record<string, string>>({});
+
+  const { reloadPages, openPage } = workspace;
+  const pagesRef = useRef(pages);
+  useEffect(() => {
+    pagesRef.current = pages;
+  }, [pages]);
+
+  // The Inbox page is created on first use, so it may not be in the list the
+  // shell loaded. Polling also brings in notes written by apps while open.
+  useEffect(() => {
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const status = await ipc.inboxStatus();
+        if (cancelled) return;
+        setInboxPageId(status.pageId);
+        setInboxCount(status.count);
+        if (!pagesRef.current.some((page) => page.id === status.pageId)) {
+          await reloadPages();
+        }
+      } catch {
+        // Locked or transient: the next tick tries again.
+      }
+    };
+    void tick();
+    const timer = window.setInterval(tick, INBOX_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [reloadPages]);
+
+  // The origin badge follows the pages, and changes as notes are filed.
+  useEffect(() => {
+    let cancelled = false;
+    ipc.inboxOrigins().then(
+      (map) => {
+        if (!cancelled) setOrigins(map);
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [pages, inboxCount]);
+
+  const onInboxChanged = useCallback(() => {
+    void reloadPages();
+    ipc.inboxStatus().then(
+      (status) => {
+        setInboxPageId(status.pageId);
+        setInboxCount(status.count);
+      },
+      () => undefined,
+    );
+    ipc.inboxOrigins().then(setOrigins, () => undefined);
+  }, [reloadPages]);
 
   const openTrash = async () => {
     try {
@@ -74,7 +139,14 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
     ancestors.add(at.parentId);
     at = pages.find((p) => p.id === at?.parentId);
   }
-  const rows = treeRows(pages, new Set([...collapsed].filter((id) => !ancestors.has(id))));
+  const rows = treeRows(
+    // Notes waiting in the Inbox stay out of the page tree; the Inbox row
+    // above the list is where they are reviewed.
+    inboxPageId
+      ? pages.filter((page) => page.id !== inboxPageId && page.parentId !== inboxPageId)
+      : pages,
+    new Set([...collapsed].filter((id) => !ancestors.has(id))),
+  );
   const toggle = (pageId: string) =>
     setCollapsed((current) => {
       const next = new Set(current);
@@ -119,6 +191,7 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
   }, [selected, order, trashOpen]);
 
   const page = pages.find((candidate) => candidate.id === selected) ?? null;
+  const inboxSelected = inboxPageId !== null && selected === inboxPageId;
   const projectName = (id: string | null) => projects.find((project) => project.id === id)?.name;
 
   return (
@@ -129,6 +202,23 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
             <h2 className="sidebar-title">{trash ? "Trash" : "Life"}</h2>
             {loaded && <span className="sidebar-count">{trash ? trash.length : pages.length}</span>}
           </header>
+
+          {!trash && inboxPageId && (
+            <button
+              className="sidebar-inbox"
+              aria-current={selected === inboxPageId ? "page" : undefined}
+              onClick={() => openPage(inboxPageId)}
+              title="Notes your apps wrote, waiting for your review"
+            >
+              <Icon name="inbox" />
+              <span className="page-name">Inbox</span>
+              {inboxCount > 0 && (
+                <span className="inbox-count" aria-label={`${inboxCount} waiting`}>
+                  {inboxCount}
+                </span>
+              )}
+            </button>
+          )}
 
           {trash ? (
             <>
@@ -297,11 +387,20 @@ export const LifeScreen = memo(function LifeScreen({ workspace }: { workspace: W
         </header>
 
         <div className="stage-scroll">
-          {page ? (
+          {inboxPageId && inboxSelected ? (
+            <InboxScreen
+              inboxPageId={inboxPageId}
+              pages={pages}
+              openPage={workspace.openPage}
+              report={workspace.report}
+              onChanged={onInboxChanged}
+            />
+          ) : page ? (
             <Suspense fallback={<EditorSkeleton />}>
               <PageEditor key={page.id} page={page} onRename={workspace.renamePage}
                 onReport={workspace.report}
                 pageCount={pages.length}
+                originApp={origins[page.id] ?? null}
               />
             </Suspense>
           ) : (

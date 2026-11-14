@@ -19,12 +19,14 @@ use crate::{Error, Result};
 
 mod backup;
 mod git;
+mod inbox;
 mod index;
 mod preview;
 mod projects;
 mod summary;
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
 pub use git::{git_info, ChangedFile, Commit, GitInfo};
+pub use inbox::{InboxNote, PageOrigin, INBOX_TITLE, MAX_INBOX_APP_CHARS};
 pub use index::{PageGraph, SearchHit, INDEX_BATCH, MAX_SEARCH_RESULTS};
 pub use preview::{
     image_mime, read_image, read_text, TextPreview, MAX_IMAGE_BYTES, MAX_TEXT_BYTES,
@@ -295,6 +297,13 @@ impl Workspace {
 
     pub fn rename_page(&mut self, page_id: Uuid, title: &str) -> Result<()> {
         let title = clean_title(title)?;
+        if inbox::is_inbox_root(self.store.conn(), page_id)?
+            && inbox::has_pending(self.store.conn())?
+        {
+            return Err(Error::InvalidInput(
+                "the Inbox cannot be renamed while it holds notes".into(),
+            ));
+        }
         let (now, hlc) = self.clock.tick();
         let changed = self.store.conn().execute(
             "UPDATE pages SET title = ?2, updated_at = ?3, hlc = ?4, device_id = ?5
@@ -330,6 +339,13 @@ impl Workspace {
     /// [`TRASH_RETENTION_MS`].
     pub fn trash_page(&mut self, page_id: Uuid) -> Result<()> {
         ensure_page(self.store.conn(), page_id)?;
+        if inbox::is_inbox_root(self.store.conn(), page_id)?
+            && inbox::has_pending(self.store.conn())?
+        {
+            return Err(Error::InvalidInput(
+                "the Inbox cannot be moved to the trash while it holds notes".into(),
+            ));
+        }
         let (now, hlc) = self.clock.tick();
         self.store.conn().execute(
             "WITH RECURSIVE tree(id) AS (

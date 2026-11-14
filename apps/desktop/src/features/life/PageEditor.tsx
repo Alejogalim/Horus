@@ -50,6 +50,8 @@ interface Props {
   onReport: (message: string) => void;
   /** Changes when pages are added or removed, so "Linked from" is re-read. */
   pageCount: number;
+  /** The app that wrote this page, shown as "from <app>" while it stays true. */
+  originApp?: string | null;
 }
 
 const TITLE_MAX = 200;
@@ -67,7 +69,7 @@ const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
 });
 
-export const PageEditor = memo(function PageEditor({ page, onRename, onReport, pageCount }: Props) {
+export const PageEditor = memo(function PageEditor({ page, onRename, onReport, pageCount, originApp }: Props) {
   const pageId = page.id;
   const [loaded, setLoaded] = useState<Y.Doc | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -220,6 +222,7 @@ export const PageEditor = memo(function PageEditor({ page, onRename, onReport, p
     <article className="doc">
       <header className="doc-head">
         <p className="doc-meta">
+          {originApp && <span className="origin-badge">from {originApp}</span>}
           {page.createdAt > 0 && <span>Created {DATE_FORMAT.format(new Date(page.createdAt))}</span>}
           {words !== null && <span>{readingTime(words)}</span>}
           <SaveIndicator state={save.state} at={save.at} />

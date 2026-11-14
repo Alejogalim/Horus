@@ -125,6 +125,16 @@ export const commands = {
 	 *  edits could not be saved, in which case the window stays open.
 	 */
 	appCloseReady: (saved: boolean) => __TAURI_INVOKE<null>("app_close_ready", { saved }),
+	/**  The Inbox page and how many items wait in it. Creates the page on first use. */
+	inboxStatus: () => __TAURI_INVOKE<InboxStatusDto>("inbox_status"),
+	/**  Notes waiting in the Inbox, oldest first. */
+	inboxList: () => __TAURI_INVOKE<InboxNoteDto_Serialize[]>("inbox_list"),
+	/**  File a waiting note under a page (or at the top level with null). */
+	inboxKeep: (pageId: string, parentId: string | null) => __TAURI_INVOKE<null>("inbox_keep", { pageId, parentId }),
+	/**  Send a waiting note to the trash. */
+	inboxDiscard: (pageId: string) => __TAURI_INVOKE<null>("inbox_discard", { pageId }),
+	/**  Which app wrote each page, for the "from <app>" badge after it is kept. */
+	inboxOrigins: () => __TAURI_INVOKE<PageOriginDto[]>("inbox_origins"),
 };
 
 /* Types */
@@ -182,6 +192,27 @@ export type GitInfoDto_Serialize = {
 	/**  Newest first, at most 10. */
 	commits: CommitDto[],
 	changed: ChangedFileDto[],
+};
+
+export type InboxNoteDto = InboxNoteDto_Serialize | InboxNoteDto_Deserialize;
+
+export type InboxNoteDto_Deserialize = {
+	page: PageDto_Deserialize,
+	/**  The app that wrote the note, e.g. "Claude Code". */
+	origin_app: string,
+};
+
+export type InboxNoteDto_Serialize = {
+	page: PageDto_Serialize,
+	/**  The app that wrote the note, e.g. "Claude Code". */
+	origin_app: string,
+};
+
+export type InboxStatusDto = {
+	/**  The pinned Inbox page, created on first use. */
+	page_id: string,
+	/**  How many things wait: notes plus suggested edits. */
+	count: number | null,
 };
 
 /**  The single error type that crosses the IPC boundary. */
@@ -244,6 +275,11 @@ export type PageGraphDto = {
 export type PageLinkDto = {
 	source: string,
 	target: string,
+};
+
+export type PageOriginDto = {
+	page_id: string,
+	app: string,
 };
 
 export type PageStateDto = PageStateDto_Serialize | PageStateDto_Deserialize;

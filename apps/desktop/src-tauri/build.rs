@@ -44,6 +44,11 @@ const COMMANDS: &[&str] = &[
     "project_relink",
     "export_markdown",
     "app_close_ready",
+    "inbox_status",
+    "inbox_list",
+    "inbox_keep",
+    "inbox_discard",
+    "inbox_origins",
 ];
 
 fn main() {
