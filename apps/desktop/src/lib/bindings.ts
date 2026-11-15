@@ -76,6 +76,35 @@ export const commands = {
 	 *  edits could not be saved, in which case the window stays open.
 	 */
 	appCloseReady: (saved: boolean) => __TAURI_INVOKE<null>("app_close_ready", { saved }),
+	organizerSource: () => __TAURI_INVOKE<SourceDto_Serialize | null>("organizer_source"),
+	organizerEvents: (from: string, to: string) => __TAURI_INVOKE<EventDto_Serialize[]>("organizer_events", { from, to }),
+	organizerSyncNow: () => __TAURI_INVOKE<SyncDto>("organizer_sync_now"),
+	/**
+	 *  Open a source page in the system browser. Only the school's and Google's
+	 *  own HTTPS origins are accepted, so a compromised webview cannot hand any
+	 *  URL to the operating system's URL handler.
+	 */
+	organizerOpenUrl: (url: string) => __TAURI_INVOKE<null>("organizer_open_url", { url }),
+	connectorsList: () => __TAURI_INVOKE<ConnectorInfoDto[]>("connectors_list"),
+	connectorStatus: (connectorId: string) => __TAURI_INVOKE<ConnectorStatusDto_Serialize>("connector_status", { connectorId }),
+	connectorSignInStart: (connectorId: string) => __TAURI_INVOKE<SignInStatusDto_Serialize>("connector_sign_in_start", { connectorId }),
+	connectorSignInStatus: (connectorId: string) => __TAURI_INVOKE<SignInStatusDto_Serialize>("connector_sign_in_status", { connectorId }),
+	connectorSignInFinish: (connectorId: string) => __TAURI_INVOKE<SignInStatusDto_Serialize>("connector_sign_in_finish", { connectorId }),
+	connectorSignInCancel: (connectorId: string) => __TAURI_INVOKE<SignInStatusDto_Serialize>("connector_sign_in_cancel", { connectorId }),
+	vklassStatus: () => __TAURI_INVOKE<ConnectorStatusDto_Serialize>("vklass_status"),
+	vklassSetCredentials: (username: string, password: string) => __TAURI_INVOKE<ConnectorStatusDto_Serialize>("vklass_set_credentials", { username, password }),
+	vklassSignOut: (removeCredentials: boolean) => __TAURI_INVOKE<ConnectorStatusDto_Serialize>("vklass_sign_out", { removeCredentials }),
+	connectorCall: (connectorId: string, tool: string, args: string) => __TAURI_INVOKE<string>("connector_call", { connectorId, tool, args }),
+	inboxStatus: (sourceId: string | null) => __TAURI_INVOKE<InboxStatusDto_Serialize>("inbox_status", { sourceId }),
+	inboxUnreadTotal: () => __TAURI_INVOKE<number | null>("inbox_unread_total"),
+	inboxNotifications: (sourceId: string | null) => __TAURI_INVOKE<NotificationDto_Serialize[]>("inbox_notifications", { sourceId }),
+	inboxMessages: (sourceId: string | null) => __TAURI_INVOKE<MessageDto_Serialize[]>("inbox_messages", { sourceId }),
+	inboxSyncSource: (sourceId: string) => __TAURI_INVOKE<InboxSyncDto>("inbox_sync_source", { sourceId }),
+	/**  Kept for callers that sync Vklass explicitly. */
+	inboxSyncNow: () => __TAURI_INVOKE<InboxSyncDto>("inbox_sync_now"),
+	inboxMarkNotificationSeen: (id: string) => __TAURI_INVOKE<null>("inbox_mark_notification_seen", { id }),
+	inboxMarkMessageSeen: (id: string) => __TAURI_INVOKE<null>("inbox_mark_message_seen", { id }),
+	inboxMarkAllSeen: () => __TAURI_INVOKE<null>("inbox_mark_all_seen"),
 };
 
 /* Types */
@@ -86,11 +115,67 @@ export type BackupDto = {
 	size_bytes: number | null,
 };
 
+export type ConnectorInfoDto = {
+	id: string,
+	name: string,
+	available: boolean,
+};
+
+export type ConnectorStatusDto = ConnectorStatusDto_Serialize | ConnectorStatusDto_Deserialize;
+
+export type ConnectorStatusDto_Deserialize = {
+	available: boolean,
+	configured: boolean,
+	has_session: boolean,
+	running: boolean,
+	message?: string | null,
+};
+
+export type ConnectorStatusDto_Serialize = {
+	available: boolean,
+	configured: boolean,
+	has_session: boolean,
+	running: boolean,
+	message: string | null,
+};
+
 /**
  *  Stable, machine-readable error codes. The UI branches on these strings;
  *  never rename one.
  */
 export type ErrorCode = "locked" | "wrong_passphrase" | "passphrase_too_short" | "vault_exists" | "vault_not_found" | "invalid_input" | "not_found" | "unavailable" | "recovery_key_invalid" | "no_recovery_key" | "corrupt" | "busy" | "internal";
+
+export type EventDto = EventDto_Serialize | EventDto_Deserialize;
+
+export type EventDto_Deserialize = {
+	id: string,
+	title: string,
+	all_day: boolean,
+	/**  RFC 3339 for timed events, `YYYY-MM-DD` for all-day events. */
+	start: string,
+	end?: string | null,
+	start_date: string,
+	kind: string,
+	cancelled: boolean,
+	location?: string | null,
+	description?: string | null,
+	url?: string | null,
+};
+
+export type EventDto_Serialize = {
+	id: string,
+	title: string,
+	all_day: boolean,
+	/**  RFC 3339 for timed events, `YYYY-MM-DD` for all-day events. */
+	start: string,
+	end: string | null,
+	start_date: string,
+	kind: string,
+	cancelled: boolean,
+	location: string | null,
+	description: string | null,
+	url: string | null,
+};
 
 export type FileEntryDto = {
 	name: string,
@@ -99,10 +184,95 @@ export type FileEntryDto = {
 	is_dir: boolean,
 };
 
+export type InboxStatusDto = InboxStatusDto_Serialize | InboxStatusDto_Deserialize;
+
+export type InboxStatusDto_Deserialize = {
+	status: string,
+	status_message?: string | null,
+	/**  Unix milliseconds. */
+	last_sync_at?: number | null,
+	/**  Unix milliseconds. */
+	last_ok_at?: number | null,
+	unread_notifications: number | null,
+	unread_messages: number | null,
+};
+
+export type InboxStatusDto_Serialize = {
+	status: string,
+	status_message: string | null,
+	/**  Unix milliseconds. */
+	last_sync_at: number | null,
+	/**  Unix milliseconds. */
+	last_ok_at: number | null,
+	unread_notifications: number | null,
+	unread_messages: number | null,
+};
+
+export type InboxSyncDto = {
+	notifications: number | null,
+	messages: number | null,
+	/**  Unix milliseconds. */
+	synced_at: number | null,
+};
+
 /**  The single error type that crosses the IPC boundary. */
 export type IpcError = {
 	code: ErrorCode,
 	message: string,
+};
+
+export type MessageDto = MessageDto_Serialize | MessageDto_Deserialize;
+
+export type MessageDto_Deserialize = {
+	id: string,
+	source_id: string,
+	source_name: string,
+	thread_id: string,
+	sender?: string | null,
+	subject?: string | null,
+	body?: string | null,
+	sent_at: string,
+	url?: string | null,
+	unread: boolean,
+	has_attachments: boolean,
+};
+
+export type MessageDto_Serialize = {
+	id: string,
+	source_id: string,
+	source_name: string,
+	thread_id: string,
+	sender: string | null,
+	subject: string | null,
+	body: string | null,
+	sent_at: string,
+	url: string | null,
+	unread: boolean,
+	has_attachments: boolean,
+};
+
+export type NotificationDto = NotificationDto_Serialize | NotificationDto_Deserialize;
+
+export type NotificationDto_Deserialize = {
+	id: string,
+	source_id: string,
+	source_name: string,
+	title: string,
+	body?: string | null,
+	url?: string | null,
+	posted_at: string,
+	seen: boolean,
+};
+
+export type NotificationDto_Serialize = {
+	id: string,
+	source_id: string,
+	source_name: string,
+	title: string,
+	body: string | null,
+	url: string | null,
+	posted_at: string,
+	seen: boolean,
 };
 
 export type PageDto = PageDto_Serialize | PageDto_Deserialize;
@@ -165,6 +335,54 @@ export type ProjectDto_Serialize = {
 	path: string | null,
 	/**  Whether that folder exists right now. */
 	available: boolean,
+};
+
+export type SignInStatusDto = SignInStatusDto_Serialize | SignInStatusDto_Deserialize;
+
+export type SignInStatusDto_Deserialize = {
+	state: string,
+	gmail: boolean,
+	classroom: boolean,
+	message?: string | null,
+};
+
+export type SignInStatusDto_Serialize = {
+	state: string,
+	gmail: boolean,
+	classroom: boolean,
+	message: string | null,
+};
+
+export type SourceDto = SourceDto_Serialize | SourceDto_Deserialize;
+
+export type SourceDto_Deserialize = {
+	id: string,
+	name: string,
+	status: string,
+	status_message?: string | null,
+	/**  Unix milliseconds. */
+	last_sync_at?: number | null,
+	/**  Unix milliseconds. */
+	last_ok_at?: number | null,
+};
+
+export type SourceDto_Serialize = {
+	id: string,
+	name: string,
+	status: string,
+	status_message: string | null,
+	/**  Unix milliseconds. */
+	last_sync_at: number | null,
+	/**  Unix milliseconds. */
+	last_ok_at: number | null,
+};
+
+export type SyncDto = {
+	events: number | null,
+	covered_from: string,
+	covered_to: string,
+	/**  Unix milliseconds. */
+	synced_at: number | null,
 };
 
 export type VaultStatus = "no_vault" | "locked" | "unlocked";

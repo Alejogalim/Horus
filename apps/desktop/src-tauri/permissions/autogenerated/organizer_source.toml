@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-organizer-source"
+description = "Enables the organizer_source command without any pre-configured scope."
+commands.allow = ["organizer_source"]
+
+[[permission]]
+identifier = "deny-organizer-source"
+description = "Denies the organizer_source command without any pre-configured scope."
+commands.deny = ["organizer_source"]

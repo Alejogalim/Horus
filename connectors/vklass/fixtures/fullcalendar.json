@@ -1,0 +1,46 @@
+[
+  {
+    "id": "Lecture206365460",
+    "title": "Business Management SL",
+    "start": "2026-11-13 08:00",
+    "end": "2026-11-13 10:00",
+    "allDay": false,
+    "location": "318a | ALMA",
+    "detailUrl": "/Calendar/Lecture/206365460",
+    "eventTypeLabel": "Lesson",
+    "cancelled": false,
+    "text": "IBBusSL"
+  },
+  {
+    "id": "Lecture206365461",
+    "title": "Chemistry SL",
+    "start": "2026-11-13 10:15",
+    "end": "2026-11-13 11:45",
+    "allDay": false,
+    "location": "507 | SABU",
+    "detailUrl": "/Calendar/Lecture/206365461",
+    "eventTypeLabel": "Lesson",
+    "cancelled": true,
+    "text": "IBCheSL"
+  },
+  {
+    "id": "Test206365462",
+    "title": "Mathematics AA HL test",
+    "start": "2026-11-18 13:00",
+    "end": "2026-11-18 15:00",
+    "allDay": false,
+    "location": "B204",
+    "eventTypeLabel": "Test",
+    "cancelled": false,
+    "text": "IBMatAIHL"
+  },
+  {
+    "id": "Deadline206365463",
+    "title": "TOK essay draft",
+    "start": "2026-11-20",
+    "end": "2026-11-21",
+    "allDay": true,
+    "eventTypeLabel": "Assignment",
+    "cancelled": false
+  }
+]

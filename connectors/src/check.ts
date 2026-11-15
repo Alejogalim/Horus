@@ -5,7 +5,15 @@
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import * as z from "zod";
-import { REQUIRED_TOOLS, tools, type Event, type Notification, type ToolName } from "./contract.ts";
+import {
+  REQUIRED_TOOLS,
+  tools,
+  type Course,
+  type Event,
+  type Message,
+  type Notification,
+  type ToolName,
+} from "./contract.ts";
 
 export interface CheckOptions {
   /** Program that starts the connector, and its arguments. */
@@ -29,6 +37,8 @@ export interface Report {
   steps: Step[];
   events: Event[];
   notifications: Notification[];
+  messages: Message[];
+  courses: Course[];
 }
 
 type Output<T extends ToolName> = z.infer<(typeof tools)[T]["output"]>;
@@ -55,7 +65,7 @@ export function eventProblems(output: Output<"list_events">, requested: { from: 
 
 export async function checkConnector(options: CheckOptions): Promise<Report> {
   const steps: Step[] = [];
-  const report: Report = { ok: false, steps, events: [], notifications: [] };
+  const report: Report = { ok: false, steps, events: [], notifications: [], messages: [], courses: [] };
   const pass = (name: string, detail?: string) => steps.push({ name, ok: true, ...(detail ? { detail } : {}) });
   const fail = (name: string, detail: string) => steps.push({ name, ok: false, detail });
 
@@ -150,12 +160,42 @@ export async function checkConnector(options: CheckOptions): Promise<Report> {
     }
     pass("stable ids");
 
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
     if (about.notifications) {
-      const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
       const answer = await call("list_notifications", { since });
       if (!answer) return report;
       report.notifications = answer.notifications;
       pass("list_notifications", `${answer.notifications.length} notification(s)`);
+    }
+
+    if (about.messages) {
+      const answer = await call("list_messages", { since });
+      if (!answer) return report;
+      const seen = new Set<string>();
+      for (const message of answer.messages) {
+        if (seen.has(message.external_id)) {
+          fail("list_messages", `external_id "${message.external_id}" appears more than once`);
+          return report;
+        }
+        seen.add(message.external_id);
+      }
+      report.messages = answer.messages;
+      pass("list_messages", `${answer.messages.length} message(s)`);
+    }
+
+    if (about.courses) {
+      const answer = await call("list_courses", {});
+      if (!answer) return report;
+      const seen = new Set<string>();
+      for (const course of answer.courses) {
+        if (seen.has(course.external_id)) {
+          fail("list_courses", `external_id "${course.external_id}" appears more than once`);
+          return report;
+        }
+        seen.add(course.external_id);
+      }
+      report.courses = answer.courses;
+      pass("list_courses", `${answer.courses.length} course(s)`);
     }
 
     report.ok = true;

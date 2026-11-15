@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-inbox-unread-total"
+description = "Enables the inbox_unread_total command without any pre-configured scope."
+commands.allow = ["inbox_unread_total"]
+
+[[permission]]
+identifier = "deny-inbox-unread-total"
+description = "Denies the inbox_unread_total command without any pre-configured scope."
+commands.deny = ["inbox_unread_total"]

@@ -269,18 +269,25 @@ Create vault (passphrase with strength meter, then recovery key with a confirmat
 
 Horus runs each connector as a local MCP server over stdio and calls it on a schedule. The contract lives with the connectors: `connectors/CONTRACT.md` in words, `connectors/src/contract.ts` as the exact definition. `pnpm check <name>` in `connectors/` plays the role of Horus against a connector, and `connectors/src/mock/` is a fake connector that the Organizer is built and tested against.
 
-Calls, in order: `describe` (identity and the fields the user fills in), `configure` (the values for those fields), `check_auth`, `list_events(from, to)`, and optionally `list_notifications(since)`.
+Calls, in order: `describe` (identity and the fields the user fills in), `configure` (the values for those fields), `check_auth`, `list_events(from, to)`, and optionally `list_notifications(since)`, `list_messages(since, cursor?)` and `list_courses()`.
 
 Rules:
 
 - Sync is a full replace inside the window the connector reports as `covered`, not the window Horus asked for: a source with a short range (Vklass reaches 31 days ahead) must not cause older or later events to be deleted.
 - All-day events carry dates; timed events carry date-times with an offset.
 - Connector secrets (links, tokens) are stored in the vault and handed to the connector through `configure` after it starts, never through environment variables or command-line arguments, which other processes can read. Connectors keep nothing on disk.
-- Horus owns the Google sign-in and passes Google connectors a short-lived access token.
+- Horus owns the Google sign-in and passes Google connectors a short-lived access token. (Superseded for the browser-based Google connector by `docs/decisions/0003-google-browser-connector.md`: it signs in manually and reuses a persistent Camoufox profile instead.)
 - Only connectors shipped with Horus run in the first releases. A connector is code running with the user's privileges, so third-party connectors wait until there is a permission and signing story.
 - A connector failure never blocks the app; the source shows an error state and the last good data stays.
+- Inbox data uses per-channel sync state, so a failed inbox poll does not mark the schedule as failed.
+- The Connector screen can call a read-only allowlist of connector tools for debugging; it never logs or persists secrets.
 
 Which sources are used and why is recorded in `docs/decisions/0001-connector-sources.md`.
+The first Vklass slice temporarily deviates on persistent processes and local
+connector state; see `docs/decisions/0002-vklass-connector.md`.
+The Google connector also deviates: manual sign-in, a persistent browser
+profile, and no OAuth/API token; see
+`docs/decisions/0003-google-browser-connector.md`.
 
 ## 10. Sync (after the single-device app works)
 
@@ -319,7 +326,7 @@ M0 to M3 depend on nobody else. M5 needs only the contract in section 9, not a w
 
 ## 13. Open questions
 
-1. Resolved in `docs/decisions/0001-connector-sources.md`: Vklass is read through its calendar subscription link.
+1. Resolved in `docs/decisions/0001-connector-sources.md`: Vklass is read through its calendar subscription link. The first slice instead uses a signed-in scraper; see `docs/decisions/0002-vklass-connector.md`.
 2. Resolved there too: Horus owns the Google sign-in.
 3. Attachment size limits and whether large files are synced or stay on one device.
 4. Whether project notes sync when the project folder exists on only one device. Recommended: yes, notes sync; the file tree shows as unavailable.

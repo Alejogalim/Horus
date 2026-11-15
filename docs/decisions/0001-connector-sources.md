@@ -1,4 +1,4 @@
-# 0001 — How Horus gets data from Vklass and Google
+# 0001 - How Horus gets data from Vklass and Google
 
 Date: 2026-11-13. Status: accepted. Closes open questions 1 and 2 in `ARCHITECTURE.md`.
 

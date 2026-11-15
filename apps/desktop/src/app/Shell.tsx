@@ -3,16 +3,19 @@ import { CommandPalette, type PaletteItem } from "../components/CommandPalette";
 import { HorusMark } from "../components/HorusMark";
 import { Icon } from "../components/Icon";
 import { ShortcutSheet } from "../components/ShortcutSheet";
+import { ConnectorScreen } from "../features/connector/ConnectorScreen";
+import { InboxScreen } from "../features/inbox/InboxScreen";
 import { LifeScreen } from "../features/life/LifeScreen";
+import { OrganizerScreen } from "../features/organizer/OrganizerScreen";
 import { ProjectsScreen } from "../features/projects/ProjectsScreen";
 import { VaultPanel } from "../features/vault/VaultPanel";
 import { autoLockMinutes, shouldLock } from "../lib/autoLock";
-import { ipc, type Page, type Project } from "../lib/ipc";
+import { ipc, onInboxChanged, onInboxNew, type Page, type Project } from "../lib/ipc";
 import { CLOSE_BLOCKED, saveAll } from "../lib/saveRegistry";
 import { currentTheme, setTheme, type Theme } from "../lib/theme";
 import { revealTheme } from "../lib/transition";
 
-export type Section = "life" | "projects";
+export type Section = "life" | "projects" | "organizer" | "inbox" | "connector";
 
 /** What the sections can read and do. Owned here so both share one copy. */
 export interface Workspace {
@@ -57,6 +60,8 @@ export function Shell() {
   const [dragging, setDragging] = useState(false);
   const [lockAfter, setLockAfter] = useState(autoLockMinutes);
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
+  const [mailNotice, setMailNotice] = useState<{ count: number; id: number } | null>(null);
+  const [inboxUnread, setInboxUnread] = useState(0);
 
   const report = useCallback((message: string) => setToast({ message, id: Date.now() }), []);
 
@@ -79,6 +84,44 @@ export function Shell() {
       .catch(() => report("Your vault's contents couldn't be loaded. Lock it and unlock it again."))
       .finally(() => setLoaded(true));
   }, [report]);
+
+  const loadInboxUnread = useCallback(() => {
+    ipc
+      .inboxUnreadTotal()
+      .then(setInboxUnread)
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    const initial = window.setTimeout(loadInboxUnread, 0);
+    const timer = window.setInterval(loadInboxUnread, 60_000);
+    let unlisten: (() => void) | undefined;
+    void onInboxChanged(loadInboxUnread).then((stop) => {
+      unlisten = stop;
+    });
+    return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(timer);
+      unlisten?.();
+    };
+  }, [loadInboxUnread]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void onInboxNew((event) => {
+      if (event.source !== "gmail" || event.count <= 0) return;
+      setMailNotice({ count: event.count, id: Date.now() });
+    }).then((stop) => {
+      unlisten = stop;
+    });
+    return () => unlisten?.();
+  }, []);
+
+  useEffect(() => {
+    if (!mailNotice) return;
+    const timer = window.setTimeout(() => setMailNotice(null), 8_000);
+    return () => window.clearTimeout(timer);
+  }, [mailNotice]);
 
   const openPage = useCallback((pageId: string) => {
     setSection("life");
@@ -269,6 +312,9 @@ export function Shell() {
         "\\": toggleSidebar,
         "1": () => setSection("life"),
         "2": () => setSection("projects"),
+        "3": () => setSection("organizer"),
+        "4": () => setSection("inbox"),
+        "5": () => setSection("connector"),
       };
       const action = event.shiftKey ? (key === "l" ? () => void lock() : undefined) : actions[key];
       if (!action) return;
@@ -290,6 +336,27 @@ export function Shell() {
         label: "Go to Projects",
         keys: "Ctrl 2",
         run: () => setSection("projects"),
+      },
+      {
+        id: "organizer",
+        group: "Actions",
+        label: "Go to Organizer",
+        keys: "Ctrl 3",
+        run: () => setSection("organizer"),
+      },
+      {
+        id: "inbox",
+        group: "Actions",
+        label: "Go to Inbox",
+        keys: "Ctrl 4",
+        run: () => setSection("inbox"),
+      },
+      {
+        id: "connector",
+        group: "Actions",
+        label: "Go to Connector",
+        keys: "Ctrl 5",
+        run: () => setSection("connector"),
       },
       {
         id: "add-project",
@@ -377,9 +444,37 @@ export function Shell() {
           <Icon name="projects" />
           <span className="sr-only">Projects</span>
         </button>
-        <button className="ribbon-btn" disabled title="Organizer (not built yet)">
+        <button
+          className="ribbon-btn"
+          aria-current={section === "organizer" ? "true" : undefined}
+          onClick={() => setSection("organizer")}
+          title="Organizer (Ctrl+3)"
+        >
           <Icon name="organizer" />
-          <span className="sr-only">Organizer, not built yet</span>
+          <span className="sr-only">Organizer</span>
+        </button>
+        <button
+          className="ribbon-btn"
+          aria-current={section === "inbox" ? "true" : undefined}
+          onClick={() => setSection("inbox")}
+          title="Inbox (Ctrl+4)"
+        >
+          <Icon name="inbox" />
+          {inboxUnread > 0 && (
+            <span className="ribbon-badge" aria-hidden="true">
+              {inboxUnread > 99 ? "99+" : inboxUnread}
+            </span>
+          )}
+          <span className="sr-only">Inbox{inboxUnread > 0 ? `, ${inboxUnread} unread` : ""}</span>
+        </button>
+        <button
+          className="ribbon-btn"
+          aria-current={section === "connector" ? "true" : undefined}
+          onClick={() => setSection("connector")}
+          title="Connector (Ctrl+5)"
+        >
+          <Icon name="terminal" />
+          <span className="sr-only">Connector</span>
         </button>
         <div className="ribbon-spacer" />
         <button className="ribbon-btn" onClick={() => setOverlay("palette")} title="Search and commands (Ctrl+K)">
@@ -409,7 +504,17 @@ export function Shell() {
         </button>
       </nav>
 
-      {section === "life" ? <LifeScreen workspace={workspace} /> : <ProjectsScreen workspace={workspace} />}
+      {section === "life" ? (
+        <LifeScreen workspace={workspace} />
+      ) : section === "projects" ? (
+        <ProjectsScreen workspace={workspace} />
+      ) : section === "organizer" ? (
+        <OrganizerScreen workspace={workspace} />
+      ) : section === "inbox" ? (
+        <InboxScreen workspace={workspace} />
+      ) : (
+        <ConnectorScreen workspace={workspace} />
+      )}
 
       {overlay === "palette" && <CommandPalette items={paletteItems} onClose={() => setOverlay(null)} />}
       {overlay === "shortcuts" && <ShortcutSheet onClose={() => setOverlay(null)} />}
@@ -438,6 +543,25 @@ export function Shell() {
         <div className="dropzone" aria-hidden="true">
           <p>Drop a folder to add it as a project</p>
         </div>
+      )}
+
+      {mailNotice && (
+        <button
+          type="button"
+          key={mailNotice.id}
+          className="mail-notice"
+          onClick={() => {
+            setSection("inbox");
+            setMailNotice(null);
+          }}
+        >
+          <Icon name="inbox" />
+          <span>
+            {mailNotice.count === 1
+              ? "1 new Gmail message"
+              : `${mailNotice.count} new Gmail messages`}
+          </span>
+        </button>
       )}
 
       {toast && (

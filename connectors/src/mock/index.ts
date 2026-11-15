@@ -4,7 +4,7 @@
  * build and test the Organizer before any real connector exists.
  */
 import { serveConnector } from "../connector.ts";
-import type { Event } from "../contract.ts";
+import type { Course, Event, Message } from "../contract.ts";
 
 /** Set by `configure`. A real connector keeps its link or token here, in memory only. */
 let studentName = "";
@@ -72,6 +72,8 @@ serveConnector({
       { key: "student_name", label: "Student name", secret: false, required: false, help: "Shown in deadlines." },
     ],
     notifications: true,
+    messages: true,
+    courses: true,
   }),
 
   configure: ({ settings }) => {
@@ -97,4 +99,27 @@ serveConnector({
       },
     ],
   }),
+
+  list_messages: () => {
+    const messages: Message[] = [
+      {
+        external_id: "mock-thread-1",
+        thread_id: "mock-thread-1",
+        sender: "Alexia Mady",
+        subject: "Business Management / Monday Class",
+        body: "Bring your SL Paper 2 preparation.",
+        sent_at: "2026-11-13T14:03:00+01:00",
+        unread: false,
+      },
+    ];
+    return { messages };
+  },
+
+  list_courses: () => {
+    const courses: Course[] = [
+      { external_id: "mock-course-1", name: "Mathematics AA HL" },
+      { external_id: "mock-course-2", name: "Physics HL" },
+    ];
+    return { courses };
+  },
 });

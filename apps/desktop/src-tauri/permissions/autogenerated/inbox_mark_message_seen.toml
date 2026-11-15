@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-inbox-mark-message-seen"
+description = "Enables the inbox_mark_message_seen command without any pre-configured scope."
+commands.allow = ["inbox_mark_message_seen"]
+
+[[permission]]
+identifier = "deny-inbox-mark-message-seen"
+description = "Denies the inbox_mark_message_seen command without any pre-configured scope."
+commands.deny = ["inbox_mark_message_seen"]

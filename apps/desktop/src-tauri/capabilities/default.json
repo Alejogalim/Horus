@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: the Horus vault, page and project commands only. No plugin, shell or file system permissions.",
+  "description": "Main window: vault, pages, projects, organizer, inbox, connector test calls, Google sign-in and Vklass commands. No plugin, shell or file system permissions.",
   "windows": ["main"],
   "permissions": [
     "allow-vault-status",
@@ -31,6 +31,29 @@
     "allow-backup-list",
     "allow-backup-now",
     "allow-backup-restore",
-    "allow-app-close-ready"
+    "allow-app-close-ready",
+    "allow-organizer-source",
+    "allow-organizer-events",
+    "allow-organizer-sync-now",
+    "allow-organizer-open-url",
+    "allow-connectors-list",
+    "allow-connector-status",
+    "allow-connector-sign-in-start",
+    "allow-connector-sign-in-status",
+    "allow-connector-sign-in-finish",
+    "allow-connector-sign-in-cancel",
+    "allow-vklass-status",
+    "allow-vklass-set-credentials",
+    "allow-vklass-sign-out",
+    "allow-connector-call",
+    "allow-inbox-status",
+    "allow-inbox-unread-total",
+    "allow-inbox-notifications",
+    "allow-inbox-messages",
+    "allow-inbox-sync-source",
+    "allow-inbox-sync-now",
+    "allow-inbox-mark-notification-seen",
+    "allow-inbox-mark-message-seen",
+    "allow-inbox-mark-all-seen"
   ]
 }

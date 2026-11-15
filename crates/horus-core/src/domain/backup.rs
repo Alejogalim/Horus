@@ -88,7 +88,7 @@ impl Workspace {
             // A consistent copy of the live database, encrypted with the same key.
             self.store.conn().execute("VACUUM INTO ?1", [target])?;
             vault::copy_header(vault_dir, &partial.join(HEADER_FILE))?;
-            fs::File::open(partial.join(DATABASE_FILE))?.sync_all()?;
+            crate::vault::sync_file(&partial.join(DATABASE_FILE))?;
             fs::rename(&partial, root.join(&name))?;
             Ok(())
         })();
@@ -134,9 +134,9 @@ pub fn restore_backup(vault_dir: &Path, name: &str) -> Result<()> {
     let staged_header = vault_dir.join("restore.partial.json");
     let staged = (|| -> Result<()> {
         fs::copy(source.join(DATABASE_FILE), &staged_db)?;
-        fs::File::open(&staged_db)?.sync_all()?;
+        crate::vault::sync_file(&staged_db)?;
         fs::copy(source.join(HEADER_FILE), &staged_header)?;
-        fs::File::open(&staged_header)?.sync_all()?;
+        crate::vault::sync_file(&staged_header)?;
         Ok(())
     })();
     if let Err(e) = staged {
@@ -161,7 +161,7 @@ pub fn restore_backup(vault_dir: &Path, name: &str) -> Result<()> {
     }
     fs::rename(&staged_db, vault::database_path(vault_dir))?;
     fs::rename(&staged_header, vault::header_path(vault_dir))?;
-    fs::File::open(vault_dir)?.sync_all()?;
+    crate::vault::sync_dir(vault_dir)?;
     Ok(())
 }
 

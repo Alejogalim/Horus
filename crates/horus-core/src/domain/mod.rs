@@ -18,8 +18,18 @@ use crate::vault::{self, KdfParams, RecoveryKey, UnlockedVault};
 use crate::{Error, Result};
 
 mod backup;
+mod inbox;
+mod organizer;
 mod projects;
 pub use backup::{list_backups, restore_backup, BackupInfo, BACKUPS_KEPT, BACKUP_INTERVAL_MS};
+pub use inbox::{
+    inbox_since, InboxMessage, InboxNotification, InboxStatus, MessageActivity, INBOX_ERROR,
+    INBOX_IDLE, INBOX_NEEDS_AUTH, INBOX_READY, INBOX_SYNCING,
+};
+pub use organizer::{
+    schedule_window, OrganizerEvent, SourceSummary, STATUS_ERROR, STATUS_IDLE, STATUS_NEEDS_AUTH,
+    STATUS_READY, STATUS_SYNCING,
+};
 pub use projects::{FileEntry, ProjectSummary, MAX_DIR_ENTRIES};
 
 /// Pending updates are folded into `page_docs` once a page reaches this many.
@@ -159,7 +169,9 @@ impl Workspace {
                  SELECT MAX(hlc) AS h FROM pages
                  UNION ALL SELECT MAX(hlc) FROM page_docs
                  UNION ALL SELECT MAX(hlc) FROM page_updates
-                 UNION ALL SELECT MAX(hlc) FROM projects)",
+                 UNION ALL SELECT MAX(hlc) FROM projects
+                 UNION ALL SELECT MAX(hlc) FROM sources
+                 UNION ALL SELECT MAX(hlc) FROM events)",
             [],
             |r| r.get(0),
         )?;

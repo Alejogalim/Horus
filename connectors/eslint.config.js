@@ -3,6 +3,16 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
+  {
+    ignores: [
+      "vklass/.venv/**",
+      "vklass/.session/**",
+      "vklass/**/__pycache__/**",
+      "google/.venv/**",
+      "google/.session/**",
+      "google/**/__pycache__/**",
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
