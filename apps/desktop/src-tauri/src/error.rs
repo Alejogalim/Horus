@@ -66,6 +66,7 @@ impl From<CoreError> for IpcError {
             CoreError::NoRecoveryKey => ErrorCode::NoRecoveryKey,
             CoreError::FolderUnavailable
             | CoreError::Embedding(_)
+            | CoreError::Connector(_)
             | CoreError::ClipboardUnavailable => ErrorCode::Unavailable,
             CoreError::HeaderInvalid(_)
             | CoreError::UnsupportedVersion(_)

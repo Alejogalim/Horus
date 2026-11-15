@@ -4,6 +4,7 @@
 //! migrations), [`domain`] (pages and their Yjs documents), [`door`] (what
 //! other apps may read, through MCP and the local HTTP API).
 
+pub mod connectors;
 pub mod domain;
 pub mod door;
 mod error;

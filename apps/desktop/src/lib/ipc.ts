@@ -48,6 +48,18 @@ import {
   type BackupStatusDto_Serialize,
   type PassphraseStrengthDto_Serialize,
 } from "./bindings";
+import type {
+  ConnectorInfoDto,
+  ConnectorStatusDto_Serialize,
+  EventDto_Serialize,
+  MailStatusDto_Serialize,
+  MailSyncDto,
+  MessageDto_Serialize,
+  NotificationDto_Serialize,
+  SignInStatusDto_Serialize,
+  SourceDto_Serialize,
+  SyncDto,
+} from "./bindings";
 import { listen } from "@tauri-apps/api/event";
 import { base64ToBytes, bytesToBase64 } from "./base64";
 
@@ -1193,6 +1205,222 @@ export function onDocumentFileGone(listener: (documentId: string) => void): () =
   };
 }
 
+
+export interface OrganizerSource {
+  id: string;
+  name: string;
+  status: "idle" | "syncing" | "ready" | "error" | "needs_auth" | string;
+  statusMessage: string | null;
+  lastSyncAt: number | null;
+  lastOkAt: number | null;
+}
+
+export interface OrganizerEvent {
+  id: string;
+  title: string;
+  allDay: boolean;
+  /** RFC 3339 for timed events, `YYYY-MM-DD` for all-day events. */
+  start: string;
+  end: string | null;
+  startDate: string;
+  kind: "class" | "exam" | "deadline" | "other" | string;
+  cancelled: boolean;
+  location: string | null;
+  description: string | null;
+  url: string | null;
+}
+
+export interface ConnectorStatus {
+  available: boolean;
+  configured: boolean;
+  hasSession: boolean;
+  running: boolean;
+  message: string | null;
+}
+
+export interface ConnectorInfo {
+  id: string;
+  name: string;
+  available: boolean;
+}
+
+export interface SignInStatus {
+  state: "idle" | "launching" | "waiting" | "ready" | "finishing" | "closed" | "failed" | string;
+  gmail: boolean;
+  classroom: boolean;
+  message: string | null;
+}
+
+export interface SyncResult {
+  events: number;
+  coveredFrom: string;
+  coveredTo: string;
+  syncedAt: number;
+}
+
+export interface MailStatus {
+  status: "idle" | "syncing" | "ready" | "error" | "needs_auth" | string;
+  statusMessage: string | null;
+  lastSyncAt: number | null;
+  lastOkAt: number | null;
+  unreadNotifications: number;
+  unreadMessages: number;
+}
+
+export interface MailNotification {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  title: string;
+  body: string | null;
+  url: string | null;
+  postedAt: string;
+  seen: boolean;
+}
+
+export interface MailMessage {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  threadId: string;
+  sender: string | null;
+  subject: string | null;
+  body: string | null;
+  sentAt: string;
+  url: string | null;
+  unread: boolean;
+  hasAttachments: boolean;
+}
+
+export interface MailSyncResult {
+  notifications: number;
+  messages: number;
+  syncedAt: number;
+}
+
+export interface InboxNewEvent {
+  source: string;
+  count: number;
+}
+
+/** Subscribe to backend mail changes. Returns the unsubscribe function. */
+export function onInboxChanged(handler: () => void): Promise<() => void> {
+  return listen("inbox://changed", handler);
+}
+
+/** New unread mail reported by a source. Returns the unsubscribe function. */
+export function onInboxNew(handler: (event: InboxNewEvent) => void): Promise<() => void> {
+  return listen<InboxNewEvent>("inbox://new", (event) => handler(event.payload));
+}
+
+
+function toSource(dto: SourceDto_Serialize): OrganizerSource {
+  return {
+    id: dto.id,
+    name: dto.name,
+    status: dto.status,
+    statusMessage: dto.status_message,
+    lastSyncAt: dto.last_sync_at,
+    lastOkAt: dto.last_ok_at,
+  };
+}
+
+function toEvent(dto: EventDto_Serialize): OrganizerEvent {
+  return {
+    id: dto.id,
+    title: dto.title,
+    allDay: dto.all_day,
+    start: dto.start,
+    end: dto.end,
+    startDate: dto.start_date,
+    kind: dto.kind,
+    cancelled: dto.cancelled,
+    location: dto.location,
+    description: dto.description,
+    url: dto.url,
+  };
+}
+
+function toConnectorStatus(dto: ConnectorStatusDto_Serialize): ConnectorStatus {
+  return {
+    available: dto.available,
+    configured: dto.configured,
+    hasSession: dto.has_session,
+    running: dto.running,
+    message: dto.message,
+  };
+}
+
+function toConnectorInfo(dto: ConnectorInfoDto): ConnectorInfo {
+  return { id: dto.id, name: dto.name, available: dto.available };
+}
+
+function toSignInStatus(dto: SignInStatusDto_Serialize): SignInStatus {
+  return {
+    state: dto.state,
+    gmail: dto.gmail,
+    classroom: dto.classroom,
+    message: dto.message,
+  };
+}
+
+function toSync(dto: SyncDto): SyncResult {
+  return {
+    events: dto.events ?? 0,
+    coveredFrom: dto.covered_from,
+    coveredTo: dto.covered_to,
+    syncedAt: dto.synced_at ?? 0,
+  };
+}
+
+function toMailStatus(dto: MailStatusDto_Serialize): MailStatus {
+  return {
+    status: dto.status,
+    statusMessage: dto.status_message,
+    lastSyncAt: dto.last_sync_at,
+    lastOkAt: dto.last_ok_at,
+    unreadNotifications: dto.unread_notifications ?? 0,
+    unreadMessages: dto.unread_messages ?? 0,
+  };
+}
+
+function toNotification(dto: NotificationDto_Serialize): MailNotification {
+  return {
+    id: dto.id,
+    sourceId: dto.source_id,
+    sourceName: dto.source_name,
+    title: dto.title,
+    body: dto.body,
+    url: dto.url,
+    postedAt: dto.posted_at,
+    seen: dto.seen,
+  };
+}
+
+function toMailMessage(dto: MessageDto_Serialize): MailMessage {
+  return {
+    id: dto.id,
+    sourceId: dto.source_id,
+    sourceName: dto.source_name,
+    threadId: dto.thread_id,
+    sender: dto.sender,
+    subject: dto.subject,
+    body: dto.body,
+    sentAt: dto.sent_at,
+    url: dto.url,
+    unread: dto.unread,
+    hasAttachments: dto.has_attachments,
+  };
+}
+
+function toMailSync(dto: MailSyncDto): MailSyncResult {
+  return {
+    notifications: dto.notifications ?? 0,
+    messages: dto.messages ?? 0,
+    syncedAt: dto.synced_at ?? 0,
+  };
+}
+
 export const ipc = {
   vaultStatus: (): Promise<VaultStatus> => call(commands.vaultStatus()),
   /** Resolves to the new vault's recovery key, to show once. */
@@ -1739,4 +1967,48 @@ export const ipc = {
     ),
   documentEmbedBatch: (): Promise<number> =>
     call(commands.documentEmbedBatch()).then((count) => count ?? 0),
+  organizerSource: async (): Promise<OrganizerSource | null> => {
+    const dto = await call(commands.organizerSource());
+    return dto ? toSource(dto) : null;
+  },
+  organizerEvents: async (from: string, to: string): Promise<OrganizerEvent[]> =>
+    (await call(commands.organizerEvents(from, to))).map(toEvent),
+  organizerSyncNow: async (): Promise<SyncResult> => toSync(await call(commands.organizerSyncNow())),
+  organizerOpenUrl: (url: string): Promise<void> => call(commands.organizerOpenUrl(url)).then(done),
+  connectorsList: async (): Promise<ConnectorInfo[]> =>
+    (await call(commands.connectorsList())).map(toConnectorInfo),
+  connectorStatus: async (connectorId: string): Promise<ConnectorStatus> =>
+    toConnectorStatus(await call(commands.connectorStatus(connectorId))),
+  connectorSignInStart: async (connectorId: string): Promise<SignInStatus> =>
+    toSignInStatus(await call(commands.connectorSignInStart(connectorId))),
+  connectorSignInStatus: async (connectorId: string): Promise<SignInStatus> =>
+    toSignInStatus(await call(commands.connectorSignInStatus(connectorId))),
+  connectorSignInFinish: async (connectorId: string): Promise<SignInStatus> =>
+    toSignInStatus(await call(commands.connectorSignInFinish(connectorId))),
+  connectorSignInCancel: async (connectorId: string): Promise<SignInStatus> =>
+    toSignInStatus(await call(commands.connectorSignInCancel(connectorId))),
+  vklassStatus: async (): Promise<ConnectorStatus> =>
+    toConnectorStatus(await call(commands.vklassStatus())),
+  vklassSetCredentials: async (username: string, password: string): Promise<ConnectorStatus> =>
+    toConnectorStatus(await call(commands.vklassSetCredentials(username, password))),
+  vklassSignOut: async (removeCredentials: boolean): Promise<ConnectorStatus> =>
+    toConnectorStatus(await call(commands.vklassSignOut(removeCredentials))),
+  mailStatus: async (sourceId: string | null = null): Promise<MailStatus> =>
+    toMailStatus(await call(commands.mailStatus(sourceId))),
+  mailUnreadTotal: async (): Promise<number> => (await call(commands.mailUnreadTotal())) ?? 0,
+  mailNotifications: async (sourceId: string | null = null): Promise<MailNotification[]> =>
+    (await call(commands.mailNotifications(sourceId))).map(toNotification),
+  mailMessages: async (sourceId: string | null = null): Promise<MailMessage[]> =>
+    (await call(commands.mailMessages(sourceId))).map(toMailMessage),
+  mailSyncSource: async (sourceId: string): Promise<MailSyncResult> =>
+    toMailSync(await call(commands.mailSyncSource(sourceId))),
+  mailSyncNow: async (): Promise<MailSyncResult> => toMailSync(await call(commands.mailSyncNow())),
+  mailMarkNotificationSeen: (id: string): Promise<void> =>
+    call(commands.mailMarkNotificationSeen(id)).then(done),
+  mailMarkMessageSeen: (id: string): Promise<void> =>
+    call(commands.mailMarkMessageSeen(id)).then(done),
+  mailMarkAllSeen: (): Promise<void> => call(commands.mailMarkAllSeen()).then(done),
+  connectorCall: (connectorId: string, tool: string, args: string): Promise<string> =>
+    call(commands.connectorCall(connectorId, tool, args)),
+
 };

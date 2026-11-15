@@ -1,0 +1,45 @@
+{
+  "folderId": 0,
+  "messageThreads": [
+    {
+      "subject": "Business Management / Monday Class",
+      "text": "Bring your SL Paper 2 preparation to Monday's lesson.",
+      "folderId": 0,
+      "folderName": null,
+      "isDirectMessageThread": false,
+      "id": 1001,
+      "unread": true,
+      "sentByFullName": "Alexia Mady",
+      "sentDateTime": "2026-11-13 14:03",
+      "hasAttachments": false,
+      "hasQuote": false
+    },
+    {
+      "subject": "Feras Mofleh",
+      "text": "Here is feedback on the first draft.",
+      "folderId": 0,
+      "folderName": null,
+      "isDirectMessageThread": true,
+      "id": 1002,
+      "unread": false,
+      "sentByFullName": "Feras Mofleh",
+      "sentDateTime": "2026-11-11 08:23",
+      "hasAttachments": true,
+      "hasQuote": false
+    }
+  ],
+  "nextPageToken": "30",
+  "unreadCount": 1,
+  "filter": {
+    "unreadOnly": false,
+    "subject": null,
+    "content": null,
+    "recipient": null,
+    "fromDate": null,
+    "untilDate": null,
+    "sorting": 3
+  },
+  "selectedThreadIds": [],
+  "action": null,
+  "moveTarget": null
+}

@@ -28,6 +28,7 @@ export const Event = z
     location: z.string().optional(),
     description: z.string().optional(),
     url: z.url().optional(),
+    cancelled: z.boolean().optional().describe("true when the source reports the event as cancelled."),
     updated_at: dateTime.optional().describe("Lets Horus skip events that did not change."),
   })
   .superRefine((event, ctx) => {
@@ -56,6 +57,26 @@ export const Notification = z.object({
 });
 export type Notification = z.infer<typeof Notification>;
 
+export const Course = z.object({
+  external_id: z.string().min(1).describe("Stable ID from the source."),
+  name: z.string().min(1),
+  url: z.url().optional(),
+});
+export type Course = z.infer<typeof Course>;
+
+export const Message = z.object({
+  external_id: z.string().min(1),
+  thread_id: z.string().min(1).optional(),
+  sender: z.string().min(1).optional(),
+  subject: z.string().min(1).optional(),
+  body: z.string().optional(),
+  sent_at: dateTime,
+  url: z.url().optional(),
+  unread: z.boolean().optional(),
+  has_attachments: z.boolean().optional(),
+});
+export type Message = z.infer<typeof Message>;
+
 /** One input the user fills in when adding this source in Horus. */
 export const Field = z.object({
   key: z.string().regex(/^[a-z][a-z0-9_]*$/),
@@ -78,6 +99,12 @@ export const tools = {
       name: z.string().min(1),
       fields: z.array(Field),
       notifications: z.boolean().describe("true if list_notifications is implemented."),
+      messages: z.boolean().optional().describe("true if list_messages is implemented."),
+      courses: z.boolean().optional().describe("true if list_courses is implemented."),
+      persistent: z
+        .boolean()
+        .optional()
+        .describe("true if Horus may keep this connector running for the whole unlocked session."),
     }),
   },
   configure: {
@@ -110,6 +137,19 @@ export const tools = {
     description: "Optional. Announcements or messages posted after a moment in time.",
     input: z.object({ since: dateTime }),
     output: z.object({ notifications: z.array(Notification) }),
+  },
+  list_messages: {
+    description: "Optional. Message threads with activity after a moment in time.",
+    input: z.object({ since: dateTime, cursor: z.string().min(1).optional() }),
+    output: z.object({
+      messages: z.array(Message),
+      next_cursor: z.string().min(1).optional().describe("Pass this back as cursor to fetch the next page."),
+    }),
+  },
+  list_courses: {
+    description: "Optional. Courses the signed-in user belongs to.",
+    input: z.object({}),
+    output: z.object({ courses: z.array(Course) }),
   },
 } as const;
 

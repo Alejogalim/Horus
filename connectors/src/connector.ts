@@ -13,8 +13,12 @@ type Out<T extends ToolName> = z.infer<(typeof tools)[T]["output"]>;
 type Handler<T extends ToolName> = (input: In<T>) => Out<T> | Promise<Out<T>>;
 
 export type ConnectorHandlers = {
-  [T in Exclude<ToolName, "list_notifications">]: Handler<T>;
-} & { list_notifications?: Handler<"list_notifications"> };
+  [T in Exclude<ToolName, "list_notifications" | "list_messages" | "list_courses">]: Handler<T>;
+} & {
+  list_notifications?: Handler<"list_notifications">;
+  list_messages?: Handler<"list_messages">;
+  list_courses?: Handler<"list_courses">;
+};
 
 export function serveConnector(handlers: ConnectorHandlers): void {
   void serveStdio(() => {

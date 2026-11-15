@@ -50,6 +50,8 @@ pub enum Error {
     ProjectNotFound(Uuid),
     #[error("the project folder is not available on this device")]
     FolderUnavailable,
+    #[error("connector error: {0}")]
+    Connector(String),
     #[error("cryptography error: {0}")]
     Crypto(&'static str),
     #[error("document error: {0}")]

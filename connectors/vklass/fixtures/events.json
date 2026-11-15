@@ -1,0 +1,42 @@
+[
+  {
+    "external_id": "Lecture206365460",
+    "title": "Business Management SL",
+    "all_day": false,
+    "start": "2026-11-13T08:00:00+01:00",
+    "end": "2026-11-13T10:00:00+01:00",
+    "kind": "class",
+    "location": "318a | ALMA",
+    "description": "IBBusSL",
+    "url": "https://app.vklass.se/Calendar/Lecture/206365460"
+  },
+  {
+    "external_id": "Lecture206365461",
+    "title": "Chemistry SL",
+    "all_day": false,
+    "start": "2026-11-13T10:15:00+01:00",
+    "end": "2026-11-13T11:45:00+01:00",
+    "kind": "class",
+    "location": "507 | SABU",
+    "description": "Cancelled",
+    "cancelled": true,
+    "url": "https://app.vklass.se/Calendar/Lecture/206365461"
+  },
+  {
+    "external_id": "Test206365462",
+    "title": "Mathematics AA HL test",
+    "all_day": false,
+    "start": "2026-11-18T13:00:00+01:00",
+    "end": "2026-11-18T15:00:00+01:00",
+    "kind": "exam",
+    "location": "B204"
+  },
+  {
+    "external_id": "Deadline206365463",
+    "title": "TOK essay draft",
+    "all_day": true,
+    "start": "2026-11-20",
+    "end": "2026-11-21",
+    "kind": "deadline"
+  }
+]

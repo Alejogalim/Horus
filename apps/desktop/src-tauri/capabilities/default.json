@@ -1,10 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: the Horus vault, page and project commands only. No plugin, shell or file system permissions.",
-  "windows": [
-    "main"
-  ],
+  "description": "Main window: vault, pages, projects, organizer, mail, connector test calls, Google sign-in and Vklass commands. No plugin, shell or file system permissions.",
+  "windows": ["main"],
   "permissions": [
     "allow-vault-status",
     "allow-vault-create",
@@ -162,6 +160,29 @@
     "allow-document-search",
     "allow-document-semantic-search",
     "allow-document-embed-batch",
-    "core:event:default"
+    "core:event:default",
+    "allow-organizer-source",
+    "allow-organizer-events",
+    "allow-organizer-sync-now",
+    "allow-organizer-open-url",
+    "allow-connectors-list",
+    "allow-connector-status",
+    "allow-connector-sign-in-start",
+    "allow-connector-sign-in-status",
+    "allow-connector-sign-in-finish",
+    "allow-connector-sign-in-cancel",
+    "allow-vklass-status",
+    "allow-vklass-set-credentials",
+    "allow-vklass-sign-out",
+    "allow-connector-call",
+    "allow-mail-status",
+    "allow-mail-unread-total",
+    "allow-mail-notifications",
+    "allow-mail-messages",
+    "allow-mail-sync-source",
+    "allow-mail-sync-now",
+    "allow-mail-mark-notification-seen",
+    "allow-mail-mark-message-seen",
+    "allow-mail-mark-all-seen"
   ]
 }

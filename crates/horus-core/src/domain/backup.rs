@@ -255,7 +255,7 @@ impl Workspace {
             // The encrypted document store is copied blob for blob. Each blob
             // is already encrypted, so no plaintext is written to a backup.
             self.backup_files_to(&partial.join(crate::domain::FILES_DIR))?;
-            fs::File::open(partial.join(DATABASE_FILE))?.sync_all()?;
+            vault::sync_file(&partial.join(DATABASE_FILE))?;
             set_private(&partial, true)?;
             fs::rename(&partial, root.join(&name))?;
             Ok(())
@@ -491,7 +491,7 @@ fn write_manifest(root: &Path, manifest: &VerificationManifest) -> Result<()> {
     let temp = root.join(format!("{}.verified.tmp", manifest.name));
     fs::write(&temp, &bytes)?;
     set_private(&temp, false)?;
-    fs::File::open(&temp)?.sync_all()?;
+    vault::sync_file(&temp)?;
     fs::rename(&temp, &path)?;
     Ok(())
 }
@@ -533,7 +533,7 @@ pub fn copy_backup_to(second: &Path, vault_dir: &Path, name: &str) -> Result<Pat
         copy_tree(&source, &temp)?;
         // fsync the database and the header before the rename publishes them.
         for file in [DATABASE_FILE.to_owned(), HEADER_FILE.to_owned()] {
-            fs::File::open(temp.join(&file))?.sync_all()?;
+            vault::sync_file(&temp.join(&file))?;
         }
         set_private(&temp, true)?;
         fs::rename(&temp, &target)?;
@@ -632,9 +632,9 @@ pub fn restore_backup(vault_dir: &Path, name: &str) -> Result<()> {
     let staged_header = vault_dir.join("restore.partial.json");
     let staged = (|| -> Result<()> {
         fs::copy(source.join(DATABASE_FILE), &staged_db)?;
-        fs::File::open(&staged_db)?.sync_all()?;
+        vault::sync_file(&staged_db)?;
         fs::copy(source.join(HEADER_FILE), &staged_header)?;
-        fs::File::open(&staged_header)?.sync_all()?;
+        vault::sync_file(&staged_header)?;
         Ok(())
     })();
     if let Err(e) = staged {
@@ -648,7 +648,7 @@ pub fn restore_backup(vault_dir: &Path, name: &str) -> Result<()> {
     let backup_projects = source.join(crate::projects::DATABASE_FILE);
     if backup_projects.is_file() {
         fs::copy(&backup_projects, &staged_projects)?;
-        fs::File::open(&staged_projects)?.sync_all()?;
+        vault::sync_file(&staged_projects)?;
     }
 
     // The encrypted document store is staged too, so a restore brings the
@@ -688,7 +688,7 @@ pub fn restore_backup(vault_dir: &Path, name: &str) -> Result<()> {
     if staged_files.is_dir() {
         fs::rename(&staged_files, vault_dir.join(crate::domain::FILES_DIR))?;
     }
-    fs::File::open(vault_dir)?.sync_all()?;
+    vault::sync_dir(vault_dir)?;
     Ok(())
 }
 
@@ -726,7 +726,7 @@ pub fn copy_backup_from_second(second: &Path, vault_dir: &Path, name: &str) -> R
     let result = (|| -> Result<()> {
         copy_tree(&source, &temp)?;
         for file in [DATABASE_FILE, HEADER_FILE] {
-            fs::File::open(temp.join(file))?.sync_all()?;
+            vault::sync_file(&temp.join(file))?;
         }
         if target.exists() {
             fs::remove_dir_all(&target)?;

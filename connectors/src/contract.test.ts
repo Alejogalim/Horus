@@ -52,4 +52,6 @@ test("the mock connector passes the full check", async () => {
   // Five weekdays of two lessons, one test, one deadline.
   expect(report.events).toHaveLength(12);
   expect(report.notifications).toHaveLength(1);
+  expect(report.messages).toHaveLength(1);
+  expect(report.courses).toHaveLength(2);
 });

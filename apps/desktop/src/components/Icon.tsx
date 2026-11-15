@@ -7,6 +7,8 @@ export type IconName =
   | "inbox"
   | "projects"
   | "organizer"
+  | "inbox"
+  | "terminal"
   | "sun"
   | "moon"
   | "sidebar"
@@ -63,6 +65,12 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <rect x="4" y="5" width="16" height="15" rx="2" />
       <path d="M4 10h16M9 3v4M15 3v4" />
+    </>
+  ),
+  terminal: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M7 9l4 3-4 3M13 15h4" />
     </>
   ),
   sun: (

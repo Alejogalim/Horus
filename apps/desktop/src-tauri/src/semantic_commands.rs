@@ -210,7 +210,12 @@ mod tests {
     use std::time::{Duration, Instant};
 
     fn unlocked_state(dir: &Path) -> AppState {
-        let state = AppState::new(dir.to_path_buf(), None).unwrap();
+        let state = AppState::new(
+            dir.to_path_buf(),
+            None,
+            crate::connector_host::Connectors::unavailable(),
+        )
+        .unwrap();
         let workspace = Workspace::create_with_params(
             dir,
             &SecretString::from("correct horse battery".to_owned()),

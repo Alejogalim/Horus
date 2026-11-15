@@ -227,7 +227,12 @@ mod tests {
 
     fn unlocked(dir: &std::path::Path) -> AppState {
         use horus_core::vault::KdfParams;
-        let state = AppState::new(dir.to_path_buf(), None).unwrap();
+        let state = AppState::new(
+            dir.to_path_buf(),
+            None,
+            crate::connector_host::Connectors::unavailable(),
+        )
+        .unwrap();
         let workspace = Workspace::create_with_params(
             dir,
             &SecretString::from("correct horse battery".to_owned()),
@@ -242,7 +247,12 @@ mod tests {
     #[test]
     fn a_locked_vault_refuses_the_polish_commands() {
         let dir = tempfile::tempdir().unwrap();
-        let state = AppState::new(dir.path().to_path_buf(), None).unwrap();
+        let state = AppState::new(
+            dir.path().to_path_buf(),
+            None,
+            crate::connector_host::Connectors::unavailable(),
+        )
+        .unwrap();
         let error = with_page(&state, "not-a-uuid", |_, _| Ok(())).unwrap_err();
         assert_eq!(error.code, ErrorCode::Locked);
         assert_eq!(

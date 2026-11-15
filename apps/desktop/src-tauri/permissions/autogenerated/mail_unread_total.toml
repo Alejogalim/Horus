@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mail-unread-total"
+description = "Enables the mail_unread_total command without any pre-configured scope."
+commands.allow = ["mail_unread_total"]
+
+[[permission]]
+identifier = "deny-mail-unread-total"
+description = "Denies the mail_unread_total command without any pre-configured scope."
+commands.deny = ["mail_unread_total"]

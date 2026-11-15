@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-organizer-events"
+description = "Enables the organizer_events command without any pre-configured scope."
+commands.allow = ["organizer_events"]
+
+[[permission]]
+identifier = "deny-organizer-events"
+description = "Denies the organizer_events command without any pre-configured scope."
+commands.deny = ["organizer_events"]

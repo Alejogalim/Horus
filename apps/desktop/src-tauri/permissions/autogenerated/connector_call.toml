@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connector-call"
+description = "Enables the connector_call command without any pre-configured scope."
+commands.allow = ["connector_call"]
+
+[[permission]]
+identifier = "deny-connector-call"
+description = "Denies the connector_call command without any pre-configured scope."
+commands.deny = ["connector_call"]

@@ -1,0 +1,6 @@
+# The Google connector runs as a separate MCP process. Keep these pinned so a
+# sync behaves the same on every machine.
+mcp==2.3.0
+camoufox==0.5.9
+tzdata==2026.6
+beautifulsoup4==4.13.4

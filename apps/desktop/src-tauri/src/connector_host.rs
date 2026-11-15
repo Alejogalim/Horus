@@ -1,0 +1,469 @@
+//! Owns the connector processes and their status.
+//!
+//! Starting Python and loading Camoufox is expensive, so one process per
+//! connector is kept for the unlocked session. Every method blocks; callers
+//! run them on a blocking thread.
+
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use horus_core::connectors::{
+    AuthCheck, ConnectorDescription, ConnectorPaths, ConnectorStatus, ListEventsOutput,
+    ListMessagesOutput, ListNotificationsOutput, McpClient,
+};
+use horus_core::{Error, Result};
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+
+/// Tools the Connector screen may call. The list is explicit so a typo or a
+/// future connector tool cannot be invoked accidentally.
+const TEST_TOOLS: &[&str] = &[
+    "describe",
+    "configure",
+    "check_auth",
+    "status",
+    "list_events",
+    "list_notifications",
+    "list_messages",
+    "list_courses",
+    "sign_in_start",
+    "sign_in_status",
+    "sign_in_finish",
+    "sign_in_cancel",
+    "clear_session",
+    "clear_credentials",
+];
+
+const CONFIGURE_TIMEOUT: Duration = Duration::from_secs(60);
+const STATUS_TIMEOUT: Duration = Duration::from_secs(60);
+const AUTH_TIMEOUT: Duration = Duration::from_secs(240);
+const EVENTS_TIMEOUT: Duration = Duration::from_secs(360);
+const INBOX_TIMEOUT: Duration = Duration::from_secs(360);
+
+pub struct ConnectorHost {
+    paths: ConnectorPaths,
+    display_name: String,
+    client: Mutex<Option<McpClient>>,
+    stop: AtomicBool,
+}
+
+impl ConnectorHost {
+    pub fn new(paths: ConnectorPaths, display_name: &str) -> Self {
+        Self {
+            paths,
+            display_name: display_name.to_owned(),
+            client: Mutex::new(None),
+            stop: AtomicBool::new(false),
+        }
+    }
+
+    /// For tests and for builds without the Python connector.
+    #[cfg(test)]
+    pub fn unavailable() -> Self {
+        Self::new(
+            ConnectorPaths {
+                python: PathBuf::new(),
+                entry: PathBuf::new(),
+            },
+            "Vklass",
+        )
+    }
+
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+
+    pub fn available(&self) -> bool {
+        self.paths.available()
+    }
+
+    /// Called after an unlock, before the background loop starts.
+    pub fn resume(&self) {
+        self.stop.store(false, Ordering::SeqCst);
+    }
+
+    /// Stop without waiting for a sync that is already talking to Vklass.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Ok(mut guard) = self.client.try_lock() {
+            guard.take();
+        }
+    }
+
+    pub fn status(&self) -> Result<ConnectorStatus> {
+        let value =
+            self.with_client(|client| client.call_tool("status", json!({}), STATUS_TIMEOUT))?;
+        parse("status", value)
+    }
+
+    pub fn list_events(&self, from: &str, to: &str) -> Result<ListEventsOutput> {
+        let value = self.with_client(|client| {
+            client.call_tool(
+                "list_events",
+                json!({ "from": from, "to": to }),
+                EVENTS_TIMEOUT,
+            )
+        })?;
+        parse("list_events", value)
+    }
+
+    /// Call one connector tool for the Connector screen.
+    pub fn call_test(&self, tool: &str, args: Value) -> Result<Value> {
+        if !TEST_TOOLS.contains(&tool) {
+            return Err(Error::InvalidInput(format!(
+                "{tool} is not a connector tool"
+            )));
+        }
+        self.with_client(|client| client.call_tool(tool, args, INBOX_TIMEOUT))
+    }
+
+    /// Call one of the optional sign-in tools; these may take as long as a
+    /// browser launch plus the manual wait.
+    pub fn call_sign_in(&self, tool: &str, args: Value) -> Result<Value> {
+        if !matches!(
+            tool,
+            "sign_in_start" | "sign_in_status" | "sign_in_finish" | "sign_in_cancel"
+        ) {
+            return Err(Error::InvalidInput(format!("{tool} is not a sign-in tool")));
+        }
+        self.with_client(|client| client.call_tool(tool, args, AUTH_TIMEOUT))
+    }
+
+    pub fn list_notifications(&self, since: &str) -> Result<ListNotificationsOutput> {
+        let value = self.with_client(|client| {
+            client.call_tool(
+                "list_notifications",
+                json!({ "since": since }),
+                INBOX_TIMEOUT,
+            )
+        })?;
+        parse("list_notifications", value)
+    }
+
+    pub fn list_messages(&self, since: &str, cursor: Option<&str>) -> Result<ListMessagesOutput> {
+        self.list_messages_refresh(since, cursor, None)
+    }
+
+    /// `refresh` asks connectors that keep a warm tab to navigate before
+    /// answering. `None` leaves the choice to the connector.
+    pub fn list_messages_refresh(
+        &self,
+        since: &str,
+        cursor: Option<&str>,
+        refresh: Option<bool>,
+    ) -> Result<ListMessagesOutput> {
+        let mut arguments = json!({ "since": since, "cursor": cursor });
+        if let Some(refresh) = refresh {
+            arguments["refresh"] = json!(refresh);
+        }
+        let value =
+            self.with_client(|client| client.call_tool("list_messages", arguments, INBOX_TIMEOUT))?;
+        parse("list_messages", value)
+    }
+
+    /// Save the credentials in the connector, then log in once to prove them.
+    pub fn set_credentials(&self, username: &str, password: &str) -> Result<ConnectorStatus> {
+        let value = self.with_client(|client| {
+            client.call_tool(
+                "configure",
+                json!({
+                    "settings": {},
+                    "secrets": { "username": username, "password": password },
+                }),
+                CONFIGURE_TIMEOUT,
+            )?;
+            client.call_tool("clear_session", json!({}), CONFIGURE_TIMEOUT)?;
+            client.call_tool("check_auth", json!({}), AUTH_TIMEOUT)
+        })?;
+        let check: AuthCheck = parse("check_auth", value)?;
+        if !check.ok {
+            return Err(Error::Connector(
+                check
+                    .message
+                    .unwrap_or_else(|| "Vklass rejected the sign-in".into()),
+            ));
+        }
+        self.status()
+    }
+
+    pub fn sign_out(&self, remove_credentials: bool) -> Result<ConnectorStatus> {
+        self.with_client(|client| {
+            if remove_credentials {
+                client.call_tool("clear_credentials", json!({}), CONFIGURE_TIMEOUT)?;
+            }
+            client.call_tool("clear_session", json!({}), CONFIGURE_TIMEOUT)?;
+            Ok(())
+        })?;
+        self.status()
+    }
+
+    fn with_client<T>(&self, f: impl FnOnce(&mut McpClient) -> Result<T>) -> Result<T> {
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(Error::Connector(format!(
+                "the {} connector is stopping",
+                self.display_name
+            )));
+        }
+        let mut guard = lock(&self.client);
+        if guard
+            .as_mut()
+            .map(|client| !client.is_running())
+            .unwrap_or(false)
+        {
+            *guard = None;
+        }
+        if guard.is_none() {
+            if !self.paths.available() {
+                return Err(Error::Connector(format!(
+                    "the {} connector is not installed (looked for {})",
+                    self.display_name,
+                    self.paths.entry.display()
+                )));
+            }
+            let mut client = McpClient::spawn(&self.paths.python, &self.paths.entry)?;
+            client.initialize()?;
+            let description: ConnectorDescription = parse(
+                "describe",
+                client.call_tool("describe", json!({}), CONFIGURE_TIMEOUT)?,
+            )?;
+            if description.contract_version != 1 {
+                return Err(Error::Connector(format!(
+                    "the connector speaks contract version {}, not 1",
+                    description.contract_version
+                )));
+            }
+            client.call_tool(
+                "configure",
+                json!({ "settings": {}, "secrets": {} }),
+                CONFIGURE_TIMEOUT,
+            )?;
+            *guard = Some(client);
+        }
+        let result = f(guard.as_mut().expect("client was just ensured"));
+        if result.is_err() {
+            // A timed-out request already killed the process; making the next
+            // call start a fresh one is cheaper than guessing.
+            if guard
+                .as_mut()
+                .map(|client| !client.is_running())
+                .unwrap_or(false)
+            {
+                *guard = None;
+            }
+        }
+        result
+    }
+}
+
+/// One Horus source and the connector process that answers for it.
+///
+/// Sources are what the vault stores. `gmail` and `classroom` are two sources
+/// of the same Google connector process, so they share one browser profile.
+#[derive(Debug, Clone, Copy)]
+pub struct SourceSpec {
+    pub id: &'static str,
+    pub connector_id: &'static str,
+    pub display_name: &'static str,
+}
+
+pub const SOURCES: &[SourceSpec] = &[
+    SourceSpec {
+        id: "vklass",
+        connector_id: "vklass",
+        display_name: "Vklass",
+    },
+    SourceSpec {
+        id: "gmail",
+        connector_id: "google",
+        display_name: "Gmail",
+    },
+    SourceSpec {
+        id: "classroom",
+        connector_id: "google",
+        display_name: "Google Classroom",
+    },
+];
+
+impl SourceSpec {
+    pub fn get(source_id: &str) -> Option<&'static SourceSpec> {
+        SOURCES.iter().find(|source| source.id == source_id)
+    }
+}
+
+/// The connectors this build can start. One MCP process per connector; the
+/// app may keep several warm at once.
+pub struct Connectors {
+    pub vklass: ConnectorHost,
+    pub google: ConnectorHost,
+}
+
+impl Connectors {
+    pub fn new(root: &Path) -> Self {
+        Self {
+            vklass: ConnectorHost::new(
+                ConnectorPaths::resolve_with("VKLASS", &root.join("vklass")),
+                "Vklass",
+            ),
+            google: ConnectorHost::new(
+                ConnectorPaths::resolve_with("GOOGLE", &root.join("google")),
+                "Google",
+            ),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn unavailable() -> Self {
+        Self {
+            vklass: ConnectorHost::unavailable(),
+            google: ConnectorHost::unavailable(),
+        }
+    }
+
+    pub fn get(&self, id: &str) -> Option<&ConnectorHost> {
+        match id {
+            "vklass" => Some(&self.vklass),
+            "google" => Some(&self.google),
+            _ => None,
+        }
+    }
+
+    /// Resolve a stored source to its connector process.
+    pub fn for_source(&self, source_id: &str) -> Option<&ConnectorHost> {
+        let spec = SourceSpec::get(source_id)?;
+        self.get(spec.connector_id)
+    }
+
+    pub fn stop_all(&self) {
+        self.vklass.stop();
+        self.google.stop();
+    }
+
+    pub fn resume_all(&self) {
+        self.vklass.resume();
+        self.google.resume();
+    }
+}
+
+fn parse<T: DeserializeOwned>(tool: &str, value: Value) -> Result<T> {
+    serde_json::from_value(value).map_err(|e| {
+        Error::Connector(format!(
+            "{tool}: the connector sent an unexpected answer ({e})"
+        ))
+    })
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    #[ignore = "needs the local Python connector and its venv"]
+    fn lists_fixture_events() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let session =
+            std::env::temp_dir().join(format!("horus-vklass-fixture-{}", std::process::id()));
+        std::fs::create_dir_all(&session).unwrap();
+        std::env::set_var("HORUS_VKLASS_SESSION_DIR", &session);
+        std::env::set_var("VKLASS_FIXTURES", "1");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../connectors/vklass");
+        let host = ConnectorHost::new(ConnectorPaths::resolve(&dir), "Vklass");
+        let output = host.list_events("2026-11-06", "2026-12-13").unwrap();
+        assert_eq!(output.events.len(), 4);
+        assert_eq!(output.covered.from, "2026-11-06");
+        let notifications = host
+            .list_notifications("2026-11-01T00:00:00+00:00")
+            .unwrap();
+        assert_eq!(notifications.notifications.len(), 2);
+        let messages = host
+            .list_messages("2026-11-01T00:00:00+00:00", None)
+            .unwrap();
+        assert_eq!(messages.messages.len(), 2);
+        let courses = host
+            .call_test("list_courses", serde_json::json!({}))
+            .unwrap();
+        assert_eq!(courses["courses"].as_array().map(Vec::len), Some(2));
+        std::env::remove_var("VKLASS_FIXTURES");
+        std::env::remove_var("HORUS_VKLASS_SESSION_DIR");
+    }
+    #[test]
+    fn sources_resolve_to_their_connector_process() {
+        let connectors = Connectors::new(Path::new("."));
+        assert_eq!(
+            connectors.for_source("gmail").unwrap().display_name(),
+            "Google"
+        );
+        assert_eq!(
+            connectors.for_source("classroom").unwrap().display_name(),
+            "Google"
+        );
+        assert_eq!(
+            connectors.for_source("vklass").unwrap().display_name(),
+            "Vklass"
+        );
+        assert!(connectors.for_source("unknown").is_none());
+        assert_eq!(SourceSpec::get("gmail").unwrap().connector_id, "google");
+    }
+
+    #[test]
+    fn connector_screen_rejects_unknown_tools() {
+        let host = ConnectorHost::unavailable();
+        let error = host.call_test("shell", serde_json::json!({})).unwrap_err();
+        assert!(matches!(error, Error::InvalidInput(_)));
+    }
+
+    #[test]
+    #[ignore = "needs the local Python connector and its venv"]
+    fn starts_and_reports_status() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let session =
+            std::env::temp_dir().join(format!("horus-vklass-status-{}", std::process::id()));
+        std::fs::create_dir_all(&session).unwrap();
+        std::env::set_var("HORUS_VKLASS_SESSION_DIR", &session);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../connectors/vklass");
+        let host = ConnectorHost::new(ConnectorPaths::resolve(&dir), "Vklass");
+        assert!(host.available());
+        host.status().unwrap();
+        std::env::remove_var("HORUS_VKLASS_SESSION_DIR");
+    }
+
+    #[test]
+    #[ignore = "needs the local Python connector and its venv"]
+    fn google_lists_fixture_data() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let session =
+            std::env::temp_dir().join(format!("horus-google-fixture-{}", std::process::id()));
+        std::fs::create_dir_all(&session).unwrap();
+        std::env::set_var("HORUS_GOOGLE_SESSION_DIR", &session);
+        std::env::set_var("GOOGLE_FIXTURES", "1");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../connectors/google");
+        let host = ConnectorHost::new(ConnectorPaths::resolve_with("GOOGLE", &dir), "Google");
+        assert!(host.available());
+        let events = host.list_events("2026-11-15", "2026-11-30").unwrap();
+        assert_eq!(events.events.len(), 2);
+        let messages = host
+            .list_messages("2026-10-01T00:00:00+00:00", None)
+            .unwrap();
+        assert_eq!(messages.messages.len(), 2);
+        let courses = host
+            .call_test("list_courses", serde_json::json!({}))
+            .unwrap();
+        assert_eq!(courses["courses"].as_array().map(Vec::len), Some(2));
+        let sign_in = host
+            .call_sign_in("sign_in_status", serde_json::json!({}))
+            .unwrap();
+        assert_eq!(sign_in["state"], "idle");
+        std::env::remove_var("GOOGLE_FIXTURES");
+        std::env::remove_var("HORUS_GOOGLE_SESSION_DIR");
+    }
+}

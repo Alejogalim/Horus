@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mail-sync-now"
+description = "Enables the mail_sync_now command without any pre-configured scope."
+commands.allow = ["mail_sync_now"]
+
+[[permission]]
+identifier = "deny-mail-sync-now"
+description = "Denies the mail_sync_now command without any pre-configured scope."
+commands.deny = ["mail_sync_now"]

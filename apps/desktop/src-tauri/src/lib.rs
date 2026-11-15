@@ -1,5 +1,6 @@
 mod collection_commands;
 mod commands;
+mod connector_host;
 mod document_commands;
 mod door_backend;
 mod door_commands;
@@ -15,10 +16,13 @@ mod semantic_commands;
 mod session;
 mod transfer_commands;
 
+use std::path::{Path, PathBuf};
+
 use tauri::Manager;
 use tauri_specta::{collect_commands, Builder};
 
 use commands::AppState;
+use connector_host::Connectors;
 
 fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new().commands(collect_commands![
@@ -178,6 +182,29 @@ fn specta_builder() -> Builder<tauri::Wry> {
         document_commands::document_search,
         document_commands::document_semantic_search,
         document_commands::document_embed_batch,
+        commands::organizer_source,
+        commands::organizer_events,
+        commands::organizer_sync_now,
+        commands::organizer_open_url,
+        commands::connectors_list,
+        commands::connector_status,
+        commands::connector_sign_in_start,
+        commands::connector_sign_in_status,
+        commands::connector_sign_in_finish,
+        commands::connector_sign_in_cancel,
+        commands::vklass_status,
+        commands::vklass_set_credentials,
+        commands::vklass_sign_out,
+        commands::connector_call,
+        commands::mail_status,
+        commands::mail_unread_total,
+        commands::mail_notifications,
+        commands::mail_messages,
+        commands::mail_sync_source,
+        commands::mail_sync_now,
+        commands::mail_mark_notification_seen,
+        commands::mail_mark_message_seen,
+        commands::mail_mark_all_seen,
     ])
 }
 
@@ -194,11 +221,17 @@ pub fn run() {
         .invoke_handler(builder.invoke_handler())
         .on_window_event(on_window_event)
         .setup(|app| {
+            load_dev_env();
             let data_dir = data_dir(app)?;
+            let connectors = Connectors::new(&connectors_root(app));
             // A crash or a forced quit must not leave a decrypted copy from a
             // previous run on disk.
             horus_core::domain::cleanup_open_directories(&data_dir);
-            app.manage(AppState::new(data_dir, Some(app.handle().clone()))?);
+            app.manage(AppState::new(
+                data_dir,
+                Some(app.handle().clone()),
+                connectors,
+            )?);
             // Start the door at launch if a mirrored app may use Projects, so
             // an agent can read them before the vault is ever unlocked.
             app.state::<AppState>().sync_door_transports();
@@ -246,6 +279,7 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     };
     api.prevent_close();
     let state = window.state::<AppState>();
+    state.connectors.stop_all();
     if state.close_pending.swap(true, Ordering::SeqCst) {
         return; // already waiting for the webview
     }
@@ -343,6 +377,52 @@ fn data_dir(app: &tauri::App) -> Result<std::path::PathBuf, Box<dyn std::error::
     }
     Ok(app.path().app_data_dir()?)
 }
+
+/// Development builds use the checkout's connectors; a packaged build would
+/// carry them under the app's resources. `HORUS_<NAME>_CONNECTOR_DIR` overrides
+/// each connector.
+fn connectors_root(app: &tauri::App) -> PathBuf {
+    #[cfg(debug_assertions)]
+    {
+        let _ = app;
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../connectors")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        app.path()
+            .resource_dir()
+            .map(|dir| dir.join("connectors"))
+            .unwrap_or_default()
+    }
+}
+
+/// `cargo tauri dev` runs from the checkout, where `.env` holds local connector
+/// paths. Production reads only the real environment.
+#[cfg(debug_assertions)]
+fn load_dev_env() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.env");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.is_empty() || std::env::var_os(key).is_some() {
+            continue;
+        }
+        let value = value.trim().trim_matches('"').trim_matches('\'');
+        std::env::set_var(key, value);
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn load_dev_env() {}
 
 #[cfg(test)]
 mod tests {

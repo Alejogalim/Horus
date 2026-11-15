@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-organizer-sync-now"
+description = "Enables the organizer_sync_now command without any pre-configured scope."
+commands.allow = ["organizer_sync_now"]
+
+[[permission]]
+identifier = "deny-organizer-sync-now"
+description = "Denies the organizer_sync_now command without any pre-configured scope."
+commands.deny = ["organizer_sync_now"]

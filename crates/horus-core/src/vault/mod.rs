@@ -590,7 +590,28 @@ fn publish_header(dir: &Path, header: &Header, created: &mut Created) -> Result<
     created.header = true;
     fs::remove_file(&tmp)?;
     created.header_tmp = false;
-    fs::File::open(dir)?.sync_all()?;
+    sync_dir(dir)?;
+    Ok(())
+}
+
+/// Flush one file. Opening read-only is not enough on Windows: its
+/// `FlushFileBuffers` needs a writable handle.
+pub(crate) fn sync_file(path: &Path) -> Result<()> {
+    fs::OpenOptions::new().write(true).open(path)?.sync_all()?;
+    Ok(())
+}
+
+/// Flush a directory entry. Unix needs this; Windows rejects a directory
+/// handle in `FlushFileBuffers`, so there is nothing useful to do there.
+pub(crate) fn sync_dir(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        fs::File::open(dir)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+    }
     Ok(())
 }
 
@@ -606,7 +627,7 @@ fn replace_header(dir: &Path, header: &Header) -> Result<()> {
     file.sync_all()?;
     drop(file);
     fs::rename(&tmp, header_path(dir))?;
-    fs::File::open(dir)?.sync_all()?;
+    sync_dir(dir)?;
     Ok(())
 }
 

@@ -276,7 +276,12 @@ mod tests {
     const PASS: &str = "correct horse battery";
 
     fn unlocked_state(dir: &std::path::Path) -> AppState {
-        let state = AppState::new(dir.to_path_buf(), None).unwrap();
+        let state = AppState::new(
+            dir.to_path_buf(),
+            None,
+            crate::connector_host::Connectors::unavailable(),
+        )
+        .unwrap();
         let workspace = Workspace::create_with_params(
             dir,
             &SecretString::from(PASS.to_owned()),
@@ -714,7 +719,12 @@ mod tests {
         drop(state);
 
         // A fresh AppState over the same vault reads them back.
-        let reopened = AppState::new(dir.path().to_path_buf(), None).unwrap();
+        let reopened = AppState::new(
+            dir.path().to_path_buf(),
+            None,
+            crate::connector_host::Connectors::unavailable(),
+        )
+        .unwrap();
         let unlocked = Workspace::open(
             vault::unlock(dir.path(), &SecretString::from(PASS.to_owned())).unwrap(),
         )
@@ -745,7 +755,12 @@ mod tests {
         );
         // A cold, still-locked AppState reads the hint: the unlock screen can
         // list and restore from that folder.
-        let state = AppState::new(dir.path().to_path_buf(), None).unwrap();
+        let state = AppState::new(
+            dir.path().to_path_buf(),
+            None,
+            crate::connector_host::Connectors::unavailable(),
+        )
+        .unwrap();
         assert_eq!(state.hardening_settings().second_folder, Some(second));
         crate::hardening::write_second_folder_hint(dir.path(), None).unwrap();
         assert_eq!(crate::hardening::read_second_folder_hint(dir.path()), None);

@@ -25,10 +25,12 @@ mod git;
 mod inbox;
 mod index;
 mod keys;
+mod mail;
 mod markdown;
 #[cfg(test)]
 mod markdown_test;
 mod order;
+mod organizer;
 mod preview;
 pub mod semantic;
 mod summary;
@@ -69,10 +71,18 @@ pub use keys::{
     Clipboard, ClipboardError, ClipboardGuard, KeyInput, KeyKind, KeySummary, KeyUpdate,
     PassphraseOptions, PasswordOptions, Secret, UreqBreachClient, CLIPBOARD_CLEAR_MS,
 };
+pub use mail::{
+    mail_since, MailMessage, MailNotification, MailStatus, MessageActivity, MAIL_ERROR, MAIL_IDLE,
+    MAIL_NEEDS_AUTH, MAIL_READY, MAIL_SYNCING,
+};
 pub use markdown::{
     markdown_to_page, page_markdown, page_markdown_doc, page_plain_text, page_to_markdown,
     replace_page_markdown, MarkdownOptions, FRAGMENT as MARKDOWN_FRAGMENT, HIDDEN_DOCUMENT_TEXT,
     HIDDEN_PAGE_TEXT,
+};
+pub use organizer::{
+    schedule_window, OrganizerEvent, SourceSummary, STATUS_ERROR, STATUS_IDLE, STATUS_NEEDS_AUTH,
+    STATUS_READY, STATUS_SYNCING,
 };
 pub use preview::{
     image_mime, read_image, read_text, TextPreview, MAX_IMAGE_BYTES, MAX_TEXT_BYTES,
@@ -315,7 +325,9 @@ impl Workspace {
                  UNION ALL SELECT MAX(hlc) FROM projects
                  UNION ALL SELECT MAX(hlc) FROM keys
                  UNION ALL SELECT MAX(hlc) FROM documents
-                 UNION ALL SELECT MAX(hlc) FROM document_folders)",
+                 UNION ALL SELECT MAX(hlc) FROM document_folders
+                 UNION ALL SELECT MAX(hlc) FROM sources
+                 UNION ALL SELECT MAX(hlc) FROM events)",
             [],
             |r| r.get(0),
         )?;
