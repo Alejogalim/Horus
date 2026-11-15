@@ -32,6 +32,12 @@ pub const PROJECTS_READ: &str = "projects:read";
 pub const PROJECTS_WRITE: &str = "projects:write";
 /// Read a document's name and extracted text. Never its original bytes.
 pub const DOCUMENTS_READ: &str = "documents:read";
+/// Read calendar events from the sources the owner has not hidden. Never a
+/// link or the connector's own ids.
+pub const CALENDAR_READ: &str = "calendar:read";
+/// Read connector mail from the sources the owner has not hidden. Never
+/// attachments or links.
+pub const MAIL_READ: &str = "mail:read";
 
 /// Every scope the door knows, for validating a pairing.
 pub const KNOWN_SCOPES: &[&str] = &[
@@ -42,6 +48,8 @@ pub const KNOWN_SCOPES: &[&str] = &[
     PROJECTS_READ,
     PROJECTS_WRITE,
     DOCUMENTS_READ,
+    CALENDAR_READ,
+    MAIL_READ,
 ];
 
 pub const MAX_TAG_CHARS: usize = 40;

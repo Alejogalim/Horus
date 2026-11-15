@@ -13,6 +13,8 @@ import {
 const REFRESH_MS = 60_000;
 const DAYS_BACK = 7;
 const DAYS_AHEAD = 60;
+/// The school's source id, the one this screen syncs.
+const VKLASS_SOURCE_ID = "vklass";
 
 function isoDate(offsetDays: number): string {
   const date = new Date();
@@ -91,6 +93,7 @@ export function OrganizerScreen({ workspace }: { workspace: Workspace }) {
   const range = useMemo(() => ({ from: isoDate(-DAYS_BACK), to: isoDate(DAYS_AHEAD) }), []);
   const [events, setEvents] = useState<OrganizerEvent[]>([]);
   const [source, setSource] = useState<OrganizerSource | null>(null);
+  const [sources, setSources] = useState<OrganizerSource[]>([]);
   const [status, setStatus] = useState<ConnectorStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -98,9 +101,9 @@ export function OrganizerScreen({ workspace }: { workspace: Workspace }) {
   const refresh = useCallback(
     async (quiet = false) => {
       try {
-        const [nextEvents, nextSource, nextStatus] = await Promise.all([
+        const [nextEvents, nextSources, nextStatus] = await Promise.all([
           ipc.organizerEvents(range.from, range.to),
-          ipc.organizerSource(),
+          ipc.sourceList(),
           ipc.vklassStatus().catch((error: unknown) => {
             if (error instanceof IpcCallError) {
               return {
@@ -115,7 +118,8 @@ export function OrganizerScreen({ workspace }: { workspace: Workspace }) {
           }),
         ]);
         setEvents(nextEvents);
-        setSource(nextSource);
+        setSources(nextSources);
+        setSource(nextSources.find((candidate) => candidate.id === VKLASS_SOURCE_ID) ?? null);
         setStatus(nextStatus);
       } catch {
         if (!quiet) report("The schedule couldn't be loaded. Lock and unlock the vault to try again.");
@@ -174,6 +178,23 @@ export function OrganizerScreen({ workspace }: { workspace: Workspace }) {
     void ipc.organizerOpenUrl(event.url).catch((error: unknown) => report(readableError(error)));
   };
 
+  const setHidden = async (next: OrganizerSource, hidden: boolean) => {
+    setBusy(true);
+    try {
+      await ipc.sourceSetHidden(next.id, hidden);
+      report(
+        hidden
+          ? `${next.name} is now hidden from apps.`
+          : `${next.name} is now visible to apps with the calendar scope.`,
+      );
+      await refresh(true);
+    } catch (error) {
+      report(readableError(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const groups = useMemo(() => {
     const byDate = new Map<string, OrganizerEvent[]>();
     for (const event of events) {
@@ -191,6 +212,17 @@ export function OrganizerScreen({ workspace }: { workspace: Workspace }) {
     : source?.status === "error"
       ? "error"
       : "ok";
+
+  // Every source the vault knows, with the school's at the top.
+  const rows = useMemo<OrganizerSource[]>(
+    () =>
+      [...sources].sort((a, b) => {
+        if (a.id === VKLASS_SOURCE_ID) return -1;
+        if (b.id === VKLASS_SOURCE_ID) return 1;
+        return a.name.localeCompare(b.name);
+      }),
+    [sources],
+  );
 
   return (
     <>
@@ -241,23 +273,40 @@ export function OrganizerScreen({ workspace }: { workspace: Workspace }) {
             <span className="org-meta">{lastSyncLabel(source)}</span>
           </div>
 
-          <div className="org-source">
-            <div className="org-source-name">
-              <span className="org-dot" data-state={dotState} />
-              <strong>Vklass</strong>
-              <span className="org-meta">
-                {source?.status === "ready" && status?.hasSession
-                  ? "Up to date"
-                  : statusText(source, status)}
-              </span>
-            </div>
-            <div className="org-actions">
-              {status?.hasSession && (
-                <button className="btn btn-quiet" onClick={() => void signOut()} disabled={busy}>
-                  Sign out
-                </button>
-              )}
-            </div>
+          <div className="org-sources">
+            {rows.map((row) => (
+              <div className="org-source" key={row.id} data-hidden={row.hiddenFromApps}>
+                <div className="org-source-name">
+                  <span className="org-dot" data-state={row.id === VKLASS_SOURCE_ID ? dotState : "ok"} />
+                  <strong>{row.name}</strong>
+                  <span className="org-meta">
+                    {row.id === VKLASS_SOURCE_ID
+                      ? row.status === "ready" && status?.hasSession
+                        ? "Up to date"
+                        : statusText(source, status)
+                      : row.hiddenFromApps
+                        ? "Hidden from apps"
+                        : "Shared with apps"}
+                  </span>
+                </div>
+                <div className="org-actions">
+                  <label className="org-toggle">
+                    <input
+                      type="checkbox"
+                      checked={row.hiddenFromApps}
+                      disabled={busy}
+                      onChange={(event) => void setHidden(row, event.target.checked)}
+                    />
+                    <span>Hidden from apps</span>
+                  </label>
+                  {row.id === VKLASS_SOURCE_ID && status?.hasSession && (
+                    <button className="btn btn-quiet" onClick={() => void signOut()} disabled={busy}>
+                      Sign out
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
 
           {status && !status.available && (

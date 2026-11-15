@@ -81,8 +81,8 @@ pub use markdown::{
     HIDDEN_PAGE_TEXT,
 };
 pub use organizer::{
-    schedule_window, OrganizerEvent, SourceSummary, STATUS_ERROR, STATUS_IDLE, STATUS_NEEDS_AUTH,
-    STATUS_READY, STATUS_SYNCING,
+    schedule_window, OrganizerEvent, SourceSummary, VisibleEvent, STATUS_ERROR, STATUS_IDLE,
+    STATUS_NEEDS_AUTH, STATUS_READY, STATUS_SYNCING,
 };
 pub use preview::{
     image_mime, read_image, read_text, TextPreview, MAX_IMAGE_BYTES, MAX_TEXT_BYTES,

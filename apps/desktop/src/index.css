@@ -5943,6 +5943,26 @@ button.twisty:hover {
   border-radius: 10px;
   background: color-mix(in srgb, var(--panel) 70%, transparent);
 }
+.org-sources {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1.2rem;
+}
+.org-source[data-hidden="true"] {
+  border-style: dashed;
+}
+.org-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.org-toggle input {
+  accent-color: var(--red);
+}
 .org-source-name {
   display: flex;
   align-items: center;

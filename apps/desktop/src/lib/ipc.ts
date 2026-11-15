@@ -1213,6 +1213,8 @@ export interface OrganizerSource {
   statusMessage: string | null;
   lastSyncAt: number | null;
   lastOkAt: number | null;
+  /** While true, nothing from this source reaches a paired app. */
+  hiddenFromApps: boolean;
 }
 
 export interface OrganizerEvent {
@@ -1322,6 +1324,7 @@ function toSource(dto: SourceDto_Serialize): OrganizerSource {
     statusMessage: dto.status_message,
     lastSyncAt: dto.last_sync_at,
     lastOkAt: dto.last_ok_at,
+    hiddenFromApps: dto.hidden_from_apps,
   };
 }
 
@@ -1971,6 +1974,12 @@ export const ipc = {
     const dto = await call(commands.organizerSource());
     return dto ? toSource(dto) : null;
   },
+  /** Every connector source, with its "Hidden from apps" switch. */
+  sourceList: async (): Promise<OrganizerSource[]> =>
+    (await call(commands.sourceList())).map(toSource),
+  /** Keep one source out of what paired apps read, or let it through again. */
+  sourceSetHidden: (sourceId: string, hidden: boolean): Promise<void> =>
+    call(commands.sourceSetHidden(sourceId, hidden)).then(done),
   organizerEvents: async (from: string, to: string): Promise<OrganizerEvent[]> =>
     (await call(commands.organizerEvents(from, to))).map(toEvent),
   organizerSyncNow: async (): Promise<SyncResult> => toSync(await call(commands.organizerSyncNow())),

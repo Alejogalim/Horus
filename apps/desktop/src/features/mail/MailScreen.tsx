@@ -10,6 +10,7 @@ import {
   type MailMessage,
   type MailNotification,
   type MailStatus,
+  type OrganizerSource,
   type SignInStatus,
 } from "../../lib/ipc";
 
@@ -102,6 +103,7 @@ export function MailScreen({ workspace }: { workspace: Workspace }) {
   const [filter, setFilter] = useState<SourceFilter>("all");
   const [notifications, setNotifications] = useState<MailNotification[]>([]);
   const [messages, setMessages] = useState<MailMessage[]>([]);
+  const [sources, setSources] = useState<OrganizerSource[]>([]);
   const [status, setStatus] = useState<MailStatus | null>(null);
   const [vklass, setVklass] = useState<ConnectorStatus | null>(null);
   const [gmail, setGmail] = useState<ConnectorStatus | null>(null);
@@ -116,11 +118,12 @@ export function MailScreen({ workspace }: { workspace: Workspace }) {
   const refresh = useCallback(
     async (quiet = false) => {
       try {
-        const [nextNotifications, nextMessages, nextStatus, nextVklass, nextGmail] =
+        const [nextNotifications, nextMessages, nextStatus, nextSources, nextVklass, nextGmail] =
           await Promise.all([
             ipc.mailNotifications(selectedSource),
             ipc.mailMessages(selectedSource),
             ipc.mailStatus(selectedSource),
+            ipc.sourceList(),
             ipc.connectorStatus("vklass").catch((error: unknown) =>
               errorStatus(readableError(error)),
             ),
@@ -131,6 +134,7 @@ export function MailScreen({ workspace }: { workspace: Workspace }) {
         setNotifications(nextNotifications);
         setMessages(nextMessages);
         setStatus(nextStatus);
+        setSources(nextSources);
         setVklass(nextVklass);
         setGmail(nextGmail);
       } catch {
@@ -316,6 +320,23 @@ export function MailScreen({ workspace }: { workspace: Workspace }) {
     }
   };
 
+  const setHidden = async (source: OrganizerSource, hidden: boolean) => {
+    setBusy(true);
+    try {
+      await ipc.sourceSetHidden(source.id, hidden);
+      report(
+        hidden
+          ? `${source.name} is now hidden from apps.`
+          : `${source.name} is now visible to apps with the mail scope.`,
+      );
+      await refresh(true);
+    } catch (error) {
+      report(readableError(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const connector = filter === "gmail" ? gmail : filter === "vklass" ? vklass : null;
   const unreadTotal = (status?.unreadNotifications ?? 0) + (status?.unreadMessages ?? 0);
   const vklassSignedOut = Boolean(vklass?.available && !vklass.hasSession);
@@ -459,6 +480,20 @@ export function MailScreen({ workspace }: { workspace: Workspace }) {
                   </span>
                 </div>
                 <div className="org-actions">
+                  {(() => {
+                    const row = sources.find((source) => source.id === filter);
+                    return row ? (
+                      <label className="org-toggle">
+                        <input
+                          type="checkbox"
+                          checked={row.hiddenFromApps}
+                          disabled={busy}
+                          onChange={(event) => void setHidden(row, event.target.checked)}
+                        />
+                        <span>Hidden from apps</span>
+                      </label>
+                    ) : null;
+                  })()}
                   {filter === "vklass" && vklass?.hasSession && (
                     <button
                       className="btn btn-quiet"

@@ -984,6 +984,8 @@ pub struct SourceDto {
     pub last_sync_at: Option<f64>,
     /// Unix milliseconds.
     pub last_ok_at: Option<f64>,
+    /// While true, nothing from this source reaches a paired app.
+    pub hidden_from_apps: bool,
 }
 
 #[derive(Debug, Serialize, Type)]
@@ -1091,6 +1093,7 @@ impl From<SourceSummary> for SourceDto {
             status_message: source.status_message,
             last_sync_at: source.last_sync_at.map(|t| t as f64),
             last_ok_at: source.last_ok_at.map(|t| t as f64),
+            hidden_from_apps: source.hidden_from_apps,
         }
     }
 }
@@ -2537,6 +2540,31 @@ pub async fn organizer_open_url(url: String) -> IpcResult<()> {
         ));
     }
     open::that(url).map_err(|_| IpcError::new(ErrorCode::Unavailable, "the browser couldn't open"))
+}
+
+/// Every connector source this vault knows, with its "Hidden from apps" switch.
+#[tauri::command]
+#[specta::specta]
+pub async fn source_list(state: State<'_, AppState>) -> IpcResult<Vec<SourceDto>> {
+    state.with_workspace(|ws| {
+        Ok(ws
+            .list_sources()?
+            .into_iter()
+            .map(SourceDto::from)
+            .collect())
+    })
+}
+
+/// Keep one source out of what paired apps read, or let it through again.
+#[tauri::command]
+#[specta::specta]
+pub async fn source_set_hidden(
+    state: State<'_, AppState>,
+    source_id: String,
+    hidden: bool,
+) -> IpcResult<()> {
+    state.with_workspace(|_| Ok(()))?;
+    state.with_workspace(|ws| ws.set_source_hidden(&source_id, hidden))
 }
 
 #[tauri::command]

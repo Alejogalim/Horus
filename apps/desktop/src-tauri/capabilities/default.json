@@ -165,6 +165,8 @@
     "allow-organizer-events",
     "allow-organizer-sync-now",
     "allow-organizer-open-url",
+    "allow-source-list",
+    "allow-source-set-hidden",
     "allow-connectors-list",
     "allow-connector-status",
     "allow-connector-sign-in-start",

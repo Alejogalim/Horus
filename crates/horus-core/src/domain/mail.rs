@@ -313,6 +313,52 @@ impl Workspace {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Messages from every source the owner has not hidden from apps, newest
+    /// first. `source` matches a source id or display name; `None` means every
+    /// such source. Notifications never appear here; the door's mail tool is
+    /// the only caller.
+    pub fn list_messages_visible(
+        &self,
+        source: Option<&str>,
+        unread_only: bool,
+        limit: usize,
+    ) -> Result<Vec<MailMessage>> {
+        let limit = limit.clamp(1, MAX_MAIL_ITEMS) as i64;
+        let mut stmt = self.store.conn().prepare(
+            "SELECT m.id, m.source_id, s.display_name, m.external_id, m.thread_id,
+                    m.sender, m.subject, m.body, m.sent_at, m.url, m.source_unread,
+                    m.has_attachments, m.seen_at
+             FROM messages m
+             JOIN sources s ON s.id = m.source_id
+             WHERE m.deleted_at IS NULL AND s.deleted_at IS NULL
+               AND s.hidden_from_apps = 0
+               AND (?1 IS NULL OR m.source_id = ?1
+                    OR s.display_name = ?1 COLLATE NOCASE)
+               AND (?2 = 0 OR (m.source_unread = 1 AND m.seen_at IS NULL))
+             ORDER BY m.sent_ms DESC, m.external_id
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![source, unread_only as i64, limit], |r| {
+            let source_unread: bool = r.get(10)?;
+            let seen_at: Option<i64> = r.get(12)?;
+            Ok(MailMessage {
+                id: r.get(0)?,
+                source_id: r.get(1)?,
+                source_name: r.get(2)?,
+                external_id: r.get(3)?,
+                thread_id: r.get(4)?,
+                sender: r.get(5)?,
+                subject: r.get(6)?,
+                body: r.get(7)?,
+                sent_at: r.get(8)?,
+                url: r.get(9)?,
+                unread: source_unread && seen_at.is_none(),
+                has_attachments: r.get(11)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     pub fn mark_notification_seen(&mut self, id: &str) -> Result<()> {
         let (now, hlc) = self.clock.tick();
         let changed = self.store.conn().execute(
@@ -780,5 +826,59 @@ mod tests {
         let status = ws.mail_status(&source.id).unwrap();
         assert_eq!(status.unread_notifications, 0);
         assert_eq!(status.unread_messages, 0);
+    }
+
+    #[test]
+    fn the_visible_feed_skips_hidden_sources_and_notifications() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let school = ws.ensure_source("vklass", "vklass", "Vklass").unwrap();
+        let gmail = ws.ensure_source("gmail", "google", "Gmail").unwrap();
+        ws.upsert_notifications(
+            &school.id,
+            &[notification("n1", "2026-11-10T07:51:00+01:00")],
+        )
+        .unwrap();
+        ws.upsert_messages(
+            &school.id,
+            &[
+                message("s1", "2026-11-11T09:00:00+01:00", true),
+                message("s2", "2026-11-10T09:00:00+01:00", false),
+            ],
+        )
+        .unwrap();
+        ws.upsert_messages(
+            &gmail.id,
+            &[
+                message("g1", "2026-11-13T14:03:00+01:00", true),
+                message("g2", "2026-11-12T08:00:00+01:00", false),
+            ],
+        )
+        .unwrap();
+
+        let all = ws.list_messages_visible(None, false, 10).unwrap();
+        assert_eq!(all.len(), 4, "notifications are never messages");
+        assert_eq!(all[0].external_id, "g1", "newest first");
+
+        let by_id = ws.list_messages_visible(Some("gmail"), false, 10).unwrap();
+        assert_eq!(by_id.len(), 2);
+        let by_name = ws.list_messages_visible(Some("Gmail"), false, 10).unwrap();
+        assert_eq!(by_name.len(), 2, "a display name works too");
+
+        let unread = ws.list_messages_visible(None, true, 10).unwrap();
+        assert_eq!(unread.len(), 2);
+        assert!(unread.iter().all(|message| message.unread));
+
+        assert_eq!(ws.list_messages_visible(None, false, 1).unwrap().len(), 1);
+
+        ws.set_source_hidden("gmail", true).unwrap();
+        let all = ws.list_messages_visible(None, false, 10).unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().all(|message| message.source_name == "Vklass"));
+        // Naming the hidden source finds nothing either.
+        assert!(ws
+            .list_messages_visible(Some("gmail"), false, 10)
+            .unwrap()
+            .is_empty());
     }
 }

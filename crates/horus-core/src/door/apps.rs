@@ -135,6 +135,8 @@ pub fn create(
         && !scopes.allows(super::scopes::SEMANTIC_READ)
         && !scopes.allows(super::scopes::PROJECTS_READ)
         && !scopes.allows(super::scopes::PROJECTS_WRITE)
+        && !scopes.allows(super::scopes::CALENDAR_READ)
+        && !scopes.allows(super::scopes::MAIL_READ)
     {
         return Err(Error::InvalidInput(
             "the app needs at least one read scope".into(),

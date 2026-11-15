@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-source-set-hidden"
+description = "Enables the source_set_hidden command without any pre-configured scope."
+commands.allow = ["source_set_hidden"]
+
+[[permission]]
+identifier = "deny-source-set-hidden"
+description = "Denies the source_set_hidden command without any pre-configured scope."
+commands.deny = ["source_set_hidden"]

@@ -30,6 +30,8 @@ pub struct SourceSummary {
     pub status_message: Option<String>,
     pub last_sync_at: Option<i64>,
     pub last_ok_at: Option<i64>,
+    /// While true, nothing from this source leaves the vault through the door.
+    pub hidden_from_apps: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -46,6 +48,22 @@ pub struct OrganizerEvent {
     pub location: Option<String>,
     pub description: Option<String>,
     pub url: Option<String>,
+}
+
+/// One event as the door shows it: the display name of its source rather than
+/// an id, and never the connector's own `external_id` or `url`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisibleEvent {
+    pub id: String,
+    pub title: String,
+    pub all_day: bool,
+    pub start: String,
+    pub end: Option<String>,
+    pub kind: String,
+    pub cancelled: bool,
+    pub location: Option<String>,
+    pub description: Option<String>,
+    pub source: String,
 }
 
 /// The window a schedule sync asks the connector for.
@@ -91,7 +109,7 @@ impl Workspace {
     pub fn get_source(&self, id: &str) -> Result<Option<SourceSummary>> {
         let mut stmt = self.store.conn().prepare(
             "SELECT id, connector_id, display_name, status, status_message,
-                    last_sync_at, last_ok_at
+                    last_sync_at, last_ok_at, hidden_from_apps
              FROM sources WHERE id = ?1 AND deleted_at IS NULL",
         )?;
         let source = stmt
@@ -104,10 +122,55 @@ impl Workspace {
                     status_message: r.get(4)?,
                     last_sync_at: r.get(5)?,
                     last_ok_at: r.get(6)?,
+                    hidden_from_apps: r.get::<_, i64>(7)? != 0,
                 })
             })
             .optional()?;
         Ok(source)
+    }
+
+    /// Every live source, by name. The UI lists them and toggles each one's
+    /// "Hidden from apps" switch.
+    pub fn list_sources(&self) -> Result<Vec<SourceSummary>> {
+        let mut stmt = self.store.conn().prepare(
+            "SELECT id, connector_id, display_name, status, status_message,
+                    last_sync_at, last_ok_at, hidden_from_apps
+             FROM sources WHERE deleted_at IS NULL
+             ORDER BY display_name, id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(SourceSummary {
+                id: r.get(0)?,
+                connector_id: r.get(1)?,
+                name: r.get(2)?,
+                status: r.get(3)?,
+                status_message: r.get(4)?,
+                last_sync_at: r.get(5)?,
+                last_ok_at: r.get(6)?,
+                hidden_from_apps: r.get::<_, i64>(7)? != 0,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Switch one source out of (or back into) what paired apps may read.
+    pub fn set_source_hidden(&mut self, source_id: &str, hidden: bool) -> Result<()> {
+        let (now, hlc) = self.clock.tick();
+        let changed = self.store.conn().execute(
+            "UPDATE sources SET hidden_from_apps = ?2, updated_at = ?3, hlc = ?4, device_id = ?5
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![
+                source_id,
+                hidden as i64,
+                now,
+                hlc,
+                self.device_id.to_string()
+            ],
+        )?;
+        if changed == 0 {
+            return Err(Error::InvalidInput("source does not exist".into()));
+        }
+        Ok(())
     }
 
     pub fn set_source_status(
@@ -278,6 +341,41 @@ impl Workspace {
                 location: r.get(9)?,
                 description: r.get(10)?,
                 url: r.get(11)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Events of every source the owner has not hidden from apps, ordered by
+    /// start. The door's calendar tool is the only caller.
+    pub fn list_events_visible(&self, from: &str, to: &str) -> Result<Vec<VisibleEvent>> {
+        let from_date = parse_date(from)?;
+        let to_date = parse_date(to)?;
+        if from_date > to_date {
+            return Err(Error::InvalidInput("list window is reversed".into()));
+        }
+        let mut stmt = self.store.conn().prepare(
+            "SELECT e.id, e.title, e.all_day, e.start_at, e.end_at, e.kind, e.cancelled,
+                    e.location, e.description, s.display_name
+             FROM events e
+             JOIN sources s ON s.id = e.source_id
+             WHERE e.deleted_at IS NULL AND s.deleted_at IS NULL
+               AND s.hidden_from_apps = 0
+               AND e.start_date >= ?1 AND e.start_date <= ?2
+             ORDER BY e.start_ms, e.id",
+        )?;
+        let rows = stmt.query_map(params![from, to], |r| {
+            Ok(VisibleEvent {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                all_day: r.get(2)?,
+                start: r.get(3)?,
+                end: r.get(4)?,
+                kind: r.get(5)?,
+                cancelled: r.get(6)?,
+                location: r.get(7)?,
+                description: r.get(8)?,
+                source: r.get(9)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -537,5 +635,51 @@ mod tests {
         assert_eq!(to.len(), 10);
         parse_date(&from).unwrap();
         parse_date(&to).unwrap();
+    }
+
+    #[test]
+    fn a_hidden_source_keeps_its_events_out_of_the_visible_feed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let school = ws.ensure_source("vklass", "vklass", "Vklass").unwrap();
+        let gmail = ws.ensure_source("gmail", "google", "Gmail").unwrap();
+        assert!(!school.hidden_from_apps);
+        ws.upsert_events(
+            &school.id,
+            &[event("a", "Math", "2026-11-13T09:00:00+01:00")],
+            &covered("2026-11-01", "2026-11-30"),
+        )
+        .unwrap();
+        ws.upsert_events(
+            &gmail.id,
+            &[event("b", "Dentist", "2026-11-14T10:00:00+01:00")],
+            &covered("2026-11-01", "2026-11-30"),
+        )
+        .unwrap();
+
+        let visible = ws.list_events_visible("2026-11-01", "2026-11-30").unwrap();
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[0].source, "Vklass");
+        assert_eq!(visible[1].source, "Gmail");
+
+        ws.set_source_hidden("vklass", true).unwrap();
+        assert!(ws.get_source("vklass").unwrap().unwrap().hidden_from_apps);
+        let visible = ws.list_events_visible("2026-11-01", "2026-11-30").unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].title, "Dentist");
+
+        // The window still bounds the feed for the source that stays visible.
+        assert!(ws
+            .list_events_visible("2026-12-01", "2026-12-31")
+            .unwrap()
+            .is_empty());
+        assert!(matches!(
+            ws.list_events_visible("2026-11-30", "2026-11-01"),
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            ws.set_source_hidden("nothing", true),
+            Err(Error::InvalidInput(_))
+        ));
     }
 }

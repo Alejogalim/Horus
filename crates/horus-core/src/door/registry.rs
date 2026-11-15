@@ -38,6 +38,10 @@ pub enum Section {
     Projects,
     /// Documents: names and extracted text, never the original bytes.
     Documents,
+    /// Calendar: events from the connector sources, minus hidden ones.
+    Calendar,
+    /// Mail: connector messages, minus hidden ones and never notifications.
+    Mail,
 }
 
 impl Section {
@@ -48,6 +52,8 @@ impl Section {
             Section::Semantic => "semantic",
             Section::Projects => "projects",
             Section::Documents => "documents",
+            Section::Calendar => "calendar",
+            Section::Mail => "mail",
         }
     }
 
@@ -202,6 +208,8 @@ pub fn tools() -> Vec<Tool> {
     all.extend(super::semantic::tools());
     all.extend(super::projects::tools());
     all.extend(super::documents::tools());
+    all.extend(super::calendar::tools());
+    all.extend(super::mail::tools());
     all
 }
 
@@ -214,6 +222,8 @@ pub fn routes() -> Vec<HttpRoute> {
     all.extend(super::semantic::routes());
     all.extend(super::projects::routes());
     all.extend(super::documents::routes());
+    all.extend(super::calendar::routes());
+    all.extend(super::mail::routes());
     all
 }
 
@@ -321,7 +331,7 @@ mod tests {
         }
 
         // There is no Keys section and no Keys handler shape: every registered
-        // tool belongs to one of the four sections that may answer apps.
+        // tool belongs to one of the sections that may answer apps.
         let sections: std::collections::BTreeSet<&str> =
             tools().iter().map(|tool| tool.section.as_str()).collect();
         assert_eq!(
@@ -331,7 +341,9 @@ mod tests {
                 "collections",
                 "semantic",
                 "projects",
-                "documents"
+                "documents",
+                "calendar",
+                "mail"
             ])
         );
         let rendered = serde_json::to_string(&describe()).unwrap().to_lowercase();

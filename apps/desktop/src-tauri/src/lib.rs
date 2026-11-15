@@ -186,6 +186,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::organizer_events,
         commands::organizer_sync_now,
         commands::organizer_open_url,
+        commands::source_list,
+        commands::source_set_hidden,
         commands::connectors_list,
         commands::connector_status,
         commands::connector_sign_in_start,

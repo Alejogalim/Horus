@@ -162,6 +162,8 @@ const COMMANDS: &[&str] = &[
     "organizer_events",
     "organizer_sync_now",
     "organizer_open_url",
+    "source_list",
+    "source_set_hidden",
     "connectors_list",
     "connector_status",
     "connector_sign_in_start",

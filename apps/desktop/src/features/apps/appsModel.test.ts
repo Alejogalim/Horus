@@ -14,11 +14,20 @@ import {
 } from "./appsModel";
 
 describe("appsModel", () => {
-  it("offers Life read first and defaults to it", () => {
+  it("offers Life read first and defaults to the three read scopes", () => {
     expect(KNOWN_SCOPES[0]?.id).toBe("life:read");
-    expect(DEFAULT_SCOPES).toEqual(["life:read"]);
+    expect(DEFAULT_SCOPES).toEqual(["life:read", "calendar:read", "mail:read"]);
     expect(scopeLabel("life:read")).toBe("Read Life");
+    expect(scopeLabel("calendar:read")).toBe("Read calendar");
+    expect(scopeLabel("mail:read")).toBe("Read mail");
     expect(scopeLabel("unknown:scope")).toBe("unknown:scope");
+  });
+
+  it("describes calendar and mail without promising links or attachments", () => {
+    const hint = (id: string) => KNOWN_SCOPES.find((scope) => scope.id === id)?.hint ?? "";
+    expect(hint("calendar:read")).toMatch(/never/i);
+    expect(hint("mail:read")).toMatch(/never/i);
+    expect(hint("mail:read")).toMatch(/attachment/i);
   });
 
   it("parses a tag list the way the backend normalises it", () => {

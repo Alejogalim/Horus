@@ -139,6 +139,12 @@ add their own scope; the model does not change.
 | `projects:read` | List projects, read one project and its graph. Answers **while the vault is locked**. |
 | `projects:write` | Write notes, tags, links, tour steps and draft tours into a project. Answers **while the vault is locked**. |
 | `documents:read` | Read document names and extracted text. **Never the original bytes and never the file store's path.** |
+| `calendar:read` | Read calendar events for the days it asks about, from every source the owner shares. **Never links and never the connector's own ids.** |
+| `mail:read` | Read connector mail from the sources the owner shares. **Never attachments, links or the connector's own ids.** |
+
+A source the owner marks **Hidden from apps** contributes nothing to either
+scope: its events and its messages are invisible to every app, whatever its
+scopes. The switch is per source, in Organizer and Mail.
 
 **Resource filters**, per app:
 
@@ -587,6 +593,89 @@ image, an unknown file, a scanned PDF) answers an empty string and
 The full-text and semantic indexes carry documents as their own source, so
 Ctrl+K in Horus finds a file by a sentence in it or by what it is about.
 
+## Calendar
+
+Calendar events come from the connector sources, and they stay in the vault. The
+door serves a deliberately smaller shape than the vault stores: never the
+connector's own `external_id`, never an event's `url`, and nothing at all from a
+source the owner has hidden from apps. A locked vault refuses this section.
+
+### `list_events`
+
+Every event whose start date falls inside the window, across every source the
+owner shares, earliest first. `from` and `to` are both required and both are
+`YYYY-MM-DD`; the window is inclusive, and a reversed window or one wider than
+**400 days** answers `invalid_input`. Cancelled events are included and flagged
+with `cancelled`; `end`, `location` and `description` may be `null`.
+
+```json
+{"from": "2026-11-01", "to": "2026-11-30"}
+```
+
+```json
+[
+  {
+    "id": "0192…",
+    "title": "Math",
+    "all_day": false,
+    "start": "2026-11-13T09:00:00+01:00",
+    "end": "2026-11-13T10:00:00+01:00",
+    "kind": "class",
+    "cancelled": false,
+    "location": "Room 12",
+    "description": null,
+    "source": "Vklass"
+  }
+]
+```
+
+`source` is the source's display name, not its id. There is no `url` and no
+`external_id` in the answer.
+
+`GET /v1/events?from=2026-11-01&to=2026-11-30`.
+
+## Mail
+
+This is the mail Horus synced from the connector sources, and only the
+`messages` table of it: `notifications` never leave through this door, and the
+Inbox's own `inbox_*` tools stay separate. The vault must be unlocked, and a
+source the owner hid from apps contributes nothing — naming it explicitly
+returns an empty list rather than an error.
+
+### `list_mail`
+
+Messages newest first. `source` is an id or a display name (names are matched
+without case) and defaults to every shared source. `unread_only` defaults to
+`false`. `limit` defaults to **20** and cannot exceed **50**. A message with no
+sender, subject or body reports `null` for that field; `body` is cut at
+**200,000** characters and `body_truncated` says whether it was cut.
+
+```json
+{"source": "Gmail", "unread_only": true, "limit": 20}
+```
+
+```json
+[
+  {
+    "id": "0192…",
+    "source": "Gmail",
+    "sender": "Teacher",
+    "subject": "Lab report",
+    "sent_at": "2026-11-13T14:03:00+01:00",
+    "unread": true,
+    "has_attachments": false,
+    "body": "Remember to bring the data table.",
+    "body_truncated": false
+  }
+]
+```
+
+`unread` means the connector still reports it unread and it has not been opened
+in Horus. There is no `url`, no `external_id`, and attachments never leave the
+vault: only the flag `has_attachments` does.
+
+`GET /v1/mail?source=Gmail&unread_only=true&limit=20`.
+
 ## Projects
 
 Projects are the one part of Horus that is **not encrypted** (decision
@@ -832,6 +921,8 @@ except `GET /v1/health` and `GET /v1/tools`, which carry no vault data.
 | `GET` | `/v1/documents?folder=` | `list_documents` |
 | `GET` | `/v1/documents/search?q=` | `search_documents` |
 | `GET` | `/v1/documents/{id}/text` | `get_document_text` |
+| `GET` | `/v1/events?from=&to=` | `list_events` |
+| `GET` | `/v1/mail?source=&unread_only=&limit=` | `list_mail` |
 
 Example:
 
@@ -869,10 +960,11 @@ readable sentence, not a protocol error.
   changes a page only after the owner accepts it. Every write goes through the
   same scopes, Private rule and access log as a read.
 - Nothing in Horus can be reached through the door except Life, collections,
-  documents and Projects (and, later, the sections listed above). Documents
-  serve names and extracted text only: never the original bytes and never the
-  store's path. **Keys have no door at all**, and a test checks that no route
-  reaches them.
+  documents, calendar, mail and Projects. Documents serve names and extracted
+  text only: never the original bytes and never the store's path. Calendar and
+  mail serve one small read shape each: never a connector id, never a link,
+  never an attachment, and never a source the owner hid from apps. **Keys have
+  no door at all**, and a test checks that no route reaches them.
 - **Projects answer while the vault is locked**; every other tool answers
   `locked`. A revoked token fails on the next Projects call, locked or not.
   Projects writes change only Horus's own data, never a file on disk.

@@ -419,6 +419,10 @@ export const commands = {
 	 *  URL to the operating system's URL handler.
 	 */
 	organizerOpenUrl: (url: string) => __TAURI_INVOKE<null>("organizer_open_url", { url }),
+	/**  Every connector source this vault knows, with its "Hidden from apps" switch. */
+	sourceList: () => __TAURI_INVOKE<SourceDto_Serialize[]>("source_list"),
+	/**  Keep one source out of what paired apps read, or let it through again. */
+	sourceSetHidden: (sourceId: string, hidden: boolean) => __TAURI_INVOKE<null>("source_set_hidden", { sourceId, hidden }),
 	connectorsList: () => __TAURI_INVOKE<ConnectorInfoDto[]>("connectors_list"),
 	connectorStatus: (connectorId: string) => __TAURI_INVOKE<ConnectorStatusDto_Serialize>("connector_status", { connectorId }),
 	connectorSignInStart: (connectorId: string) => __TAURI_INVOKE<SignInStatusDto_Serialize>("connector_sign_in_start", { connectorId }),
@@ -1630,6 +1634,8 @@ export type SourceDto_Deserialize = {
 	last_sync_at?: number | null,
 	/**  Unix milliseconds. */
 	last_ok_at?: number | null,
+	/**  While true, nothing from this source reaches a paired app. */
+	hidden_from_apps: boolean,
 };
 
 export type SourceDto_Serialize = {
@@ -1641,6 +1647,8 @@ export type SourceDto_Serialize = {
 	last_sync_at: number | null,
 	/**  Unix milliseconds. */
 	last_ok_at: number | null,
+	/**  While true, nothing from this source reaches a paired app. */
+	hidden_from_apps: boolean,
 };
 
 export type SuggestionAcceptDto = {

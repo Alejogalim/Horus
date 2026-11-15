@@ -31,6 +31,7 @@
 //! That is all: both transports and the whole permission pipeline apply to it.
 
 pub mod apps;
+pub mod calendar;
 pub mod collections;
 pub mod context;
 pub mod documents;
@@ -38,6 +39,7 @@ pub mod error;
 pub mod inbox;
 pub mod life;
 pub mod log;
+pub mod mail;
 pub mod projects;
 pub mod ratelimit;
 pub mod registry;

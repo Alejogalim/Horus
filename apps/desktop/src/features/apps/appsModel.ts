@@ -36,10 +36,20 @@ export const KNOWN_SCOPES: { id: string; label: string; hint: string }[] = [
     label: "Read documents",
     hint: "Read document names and extracted text. Never the original files or where they are stored.",
   },
+  {
+    id: "calendar:read",
+    label: "Read calendar",
+    hint: "Read calendar events for the days it asks about. Never links or the connector's own ids.",
+  },
+  {
+    id: "mail:read",
+    label: "Read mail",
+    hint: "Read message sender, subject and text from your connected sources. Never attachments or links.",
+  },
 ];
 
-/** The scopes a new app gets: reading Life, which is the whole first door. */
-export const DEFAULT_SCOPES = ["life:read"];
+/** The scopes a new app gets: the three things an assistant usually needs. */
+export const DEFAULT_SCOPES = ["life:read", "calendar:read", "mail:read"];
 
 /** One line per page id, so a pairing can name a page the app may read. */
 export function parseTagList(text: string): string[] {

@@ -8,8 +8,8 @@ Horus protects data **at rest** (a stolen disk, a copied data folder, a stolen b
 
 ## Scope and assumptions
 
-- **In scope (runtime):** vault and key handling (`crates/horus-core/src/vault`), the door (`crates/horus-core/src/door`, `apps/desktop/src-tauri/src/door_server.rs`, `crates/horus-mcp`), Life, collections, Keys, Documents, Projects stores, backups, the webview and its CSP, the hardening listeners (`apps/desktop/src-tauri/src/hardening`).
-- **Out of scope:** Calendar and `connectors/` (built separately), development tooling, tests. CI and release are covered only where they affect what users download.
+- **In scope (runtime):** vault and key handling (`crates/horus-core/src/vault`), the door (`crates/horus-core/src/door`, `apps/desktop/src-tauri/src/door_server.rs`, `crates/horus-mcp`), Life, collections, Keys, Documents, calendar, mail, Projects stores, backups, the webview and its CSP, the hardening listeners (`apps/desktop/src-tauri/src/hardening`).
+- **Out of scope:** the connectors' own sign-in and sync (`connectors/`), development tooling, tests. How their events and mail reach a paired app is covered in Data flows. CI and release are covered only where they affect what users download.
 - **Assumptions (confirmed by the owner on 15 Nov 2026 unless marked):** the owner's laptop has full-disk encryption and is physically safe; a collaborator uses a tower PC (disk encryption not stated: assumed **not** encrypted, shared home folder not assumed); the repository will be free and open source, so people the owner does not know may install it later; paired apps are authorised but not fully trusted; Projects are intentionally unencrypted (decision 0004). *Unconfirmed:* whether the cloud switch of any app will be turned on.
 - **Open questions that change the ranking:** does any paired app get the cloud switch; will releases be built and signed by CI; will the tower PC use disk encryption.
 
@@ -35,6 +35,8 @@ Horus protects data **at rest** (a stolen disk, a copied data folder, a stolen b
 - Backend → disk: vault.db (encrypted), `files/` (encrypted), `projects.db` (**plain**), backups (encrypted copies, plain `projects.db` copy), temp editor copies (**plain**, mode 0600 in a 0700 folder).
 - Backend → internet: only the opt-in Have I Been Pwned range query (5-character hash prefix) and the model download on explicit click (`crates/horus-core` `ureq` with rustls). No telemetry.
 - System bus → backend: logind and screensaver signals trigger the lock path.
+
+**Calendar and mail.** Events and messages are vault data reached through the same door. They leave the vault only through `list_events` and `list_mail` (`crates/horus-core/src/door/calendar.rs`, `door/mail.rs`), only for an app holding `calendar:read` or `mail:read`, and only from sources the owner has not marked **Hidden from apps**; naming a hidden source returns nothing. A message body is capped at 200,000 characters (`MAX_DOOR_TEXT_CHARS`) and flagged when cut, connector links and ids never leave, and each call writes its item count to the access log like every other door request.
 
 #### Diagram
 

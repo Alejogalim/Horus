@@ -21,6 +21,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (11, include_str!("migrations/0011_documents.sql")),
     (12, include_str!("migrations/0012_sources.sql")),
     (13, include_str!("migrations/0013_mail.sql")),
+    (14, include_str!("migrations/0014_source_hidden.sql")),
 ];
 
 /// One open, keyed connection. M0 uses a single connection; the writer
@@ -225,5 +226,50 @@ mod tests {
             Store::open(&path, &key(2)),
             Err(Error::DatabaseUnreadable)
         ));
+    }
+
+    /// A vault that stopped at the previous version gains the new column when
+    /// it next opens, and existing rows keep their default.
+    #[test]
+    fn a_vault_at_thirteen_upgrades_to_fourteen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.db");
+        {
+            let store = Store::open(&path, &key(3)).unwrap();
+            store
+                .conn()
+                .execute(
+                    "INSERT INTO sources
+                         (id, connector_id, display_name, created_at, updated_at, hlc, device_id)
+                     VALUES ('vklass', 'vklass', 'Vklass', 0, 0, 'x', 'd')",
+                    [],
+                )
+                .unwrap();
+            // Undo 14 to stand in for a vault written by the previous release.
+            store
+                .conn()
+                .execute_batch(
+                    "ALTER TABLE sources DROP COLUMN hidden_from_apps;
+                     DELETE FROM schema_migrations WHERE version = 14;",
+                )
+                .unwrap();
+        }
+
+        let store = Store::open(&path, &key(3)).unwrap();
+        let hidden: i64 = store
+            .conn()
+            .query_row("SELECT hidden_from_apps FROM sources", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            hidden, 0,
+            "an existing source is visible to apps by default"
+        );
+        let version: u32 = store
+            .conn()
+            .query_row("SELECT max(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(version, 14);
     }
 }
