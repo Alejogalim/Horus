@@ -1259,6 +1259,38 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_never_contains_the_connector_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join("connectors").join("vklass").join("session");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("storage_state.json"), br#"{"cookies":[]}"#).unwrap();
+        let ws = create(dir.path());
+        let backup = ws.backup(dir.path()).unwrap();
+
+        let mut stack = vec![backups_dir(dir.path()).join(&backup.name)];
+        while let Some(current) = stack.pop() {
+            for entry in fs::read_dir(&current).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                assert_ne!(
+                    path.file_name().and_then(|name| name.to_str()),
+                    Some("storage_state.json"),
+                    "the browser session must not reach a backup"
+                );
+                let relative = path.strip_prefix(dir.path()).unwrap();
+                assert!(
+                    !relative.starts_with("connectors"),
+                    "{} is outside the backup's scope",
+                    relative.display()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_backup_carries_the_documents_and_restoring_brings_them_back() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = create(dir.path());

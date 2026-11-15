@@ -12,8 +12,9 @@ use base64::Engine;
 use horus_core::connectors::{ConnectorStatus, VKLASS_SOURCE_ID};
 use horus_core::domain::{
     self, mail_since, BackupInfo, ClipboardGuard, EditingSessions, FileEntry, FolderSummary,
-    MailMessage, MailNotification, MailStatus, OrganizerEvent, PageState, PageSummary,
-    ProjectSummary, SourceSummary, Workspace, STATUS_NEEDS_AUTH, STATUS_SYNCING,
+    KeyInput, KeyKind, KeySummary, KeyUpdate, MailMessage, MailNotification, MailStatus,
+    OrganizerEvent, PageState, PageSummary, ProjectSummary, Secret, SourceSummary, Workspace,
+    STATUS_NEEDS_AUTH, STATUS_SYNCING,
 };
 use horus_core::projects::{self as plain_projects, ProjectStore};
 use horus_core::vault::{self, RecoveryKey};
@@ -397,6 +398,9 @@ impl AppState {
     /// Start the connector poll loop after an unlock. A no-op if it is already
     /// running or the Python connector is not installed.
     pub fn start_background(&self, app: tauri::AppHandle) {
+        // Every unlock hands the connector the password from Keys, or none when
+        // the entry was deleted, so nothing is asked for again until a lock.
+        self.load_vklass_secrets();
         // A loop from the previous unlock may still be finishing its last
         // poll; resuming lets it continue instead of starting a second one.
         self.connectors.resume_all();
@@ -405,6 +409,21 @@ impl AppState {
             self.start_mail_loop(app.clone());
         }
         self.start_gmail_loop(app);
+    }
+
+    /// Hand the connector the saved Vklass sign-in from Keys, or none when the
+    /// entry is gone or incomplete. Runs on the already-unlocked session.
+    fn load_vklass_secrets(&self) {
+        let secrets = self.session.with(|ws| {
+            let key = vklass_key(ws)?;
+            let username = key.username.clone().unwrap_or_default();
+            let password = ws.key_secret(key.id).ok()?.expose().to_owned();
+            if username.is_empty() || password.is_empty() {
+                return None;
+            }
+            Some((username, password))
+        });
+        self.connectors.vklass.set_secrets(secrets.flatten());
     }
 
     fn start_schedule_loop(&self, app: tauri::AppHandle) {
@@ -2626,6 +2645,55 @@ pub async fn vklass_status(app: tauri::AppHandle) -> IpcResult<ConnectorStatusDt
     connector_status(app, "vklass".to_owned()).await
 }
 
+/// The first live Keys entry marked as used by Vklass, if there is one.
+fn vklass_key(ws: &Workspace) -> Option<KeySummary> {
+    ws.list_keys()
+        .ok()?
+        .into_iter()
+        .find(|key| key.used_by.as_deref() == Some("Vklass"))
+}
+
+/// Keep exactly one Keys entry for the Vklass sign-in: update it in place, or
+/// create it the first time. Called only after `check_auth` has passed.
+fn upsert_vklass_key(ws: &mut Workspace, username: &str, password: &str) -> horus_core::Result<()> {
+    match vklass_key(ws) {
+        Some(key) => {
+            ws.update_key(
+                key.id,
+                KeyUpdate {
+                    name: key.name,
+                    kind: KeyKind::Password,
+                    username: Some(username.to_owned()),
+                    url: key.url,
+                    secret: Some(Secret::new(password.to_owned())),
+                    notes: key.notes,
+                    used_by: Some("Vklass".to_owned()),
+                },
+            )?;
+        }
+        None => {
+            ws.create_key(KeyInput {
+                name: "Vklass sign-in".to_owned(),
+                kind: KeyKind::Password,
+                username: Some(username.to_owned()),
+                url: None,
+                secret: Secret::new(password.to_owned()),
+                notes: None,
+                used_by: Some("Vklass".to_owned()),
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Move the Vklass Keys entry to the trash, where it can still be restored.
+fn trash_vklass_key(ws: &mut Workspace) -> horus_core::Result<()> {
+    if let Some(key) = vklass_key(ws) {
+        ws.trash_key(key.id)?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn vklass_set_credentials(
@@ -2645,12 +2713,14 @@ pub async fn vklass_set_credentials(
         if !state.session.is_unlocked() {
             return Err(IpcError::locked());
         }
-        state
+        let status = state
             .connectors
             .vklass
             .set_credentials(&username, &password)
-            .map(|status| ConnectorStatusDto::from_status(status, true))
-            .map_err(IpcError::from)
+            .map_err(IpcError::from)?;
+        // Only now, after the connector proved the sign-in, does Keys learn it.
+        state.with_workspace(|ws| upsert_vklass_key(ws, &username, &password))?;
+        Ok(ConnectorStatusDto::from_status(status, true))
     })
     .await;
     match result {
@@ -2670,12 +2740,16 @@ pub async fn vklass_sign_out(
         if !state.session.is_unlocked() {
             return Err(IpcError::locked());
         }
-        state
+        let status = state
             .connectors
             .vklass
             .sign_out(remove_credentials)
-            .map(|status| ConnectorStatusDto::from_status(status, true))
-            .map_err(IpcError::from)
+            .map_err(IpcError::from)?;
+        if remove_credentials {
+            // Recoverable from the Keys trash, not gone for good.
+            state.with_workspace(trash_vklass_key)?;
+        }
+        Ok(ConnectorStatusDto::from_status(status, true))
     })
     .await;
     match result {
@@ -3196,6 +3270,51 @@ mod tests {
             vault_status_of(&state).unwrap(),
             VaultStatus::NoVault
         ));
+    }
+
+    #[test]
+    fn the_vklass_sign_in_is_created_once_then_updated() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        state
+            .with_workspace(|ws| upsert_vklass_key(ws, "alice", "first"))
+            .unwrap();
+        state
+            .with_workspace(|ws| upsert_vklass_key(ws, "alice", "second"))
+            .unwrap();
+        let keys = state.with_workspace(|ws| ws.list_keys()).unwrap();
+        let ours: Vec<_> = keys
+            .into_iter()
+            .filter(|key| key.used_by.as_deref() == Some("Vklass"))
+            .collect();
+        assert_eq!(
+            ours.len(),
+            1,
+            "a second save updates instead of duplicating"
+        );
+        assert_eq!(ours[0].name, "Vklass sign-in");
+        assert_eq!(ours[0].kind, "password");
+        assert_eq!(ours[0].username.as_deref(), Some("alice"));
+        let secret = state
+            .with_workspace(|ws| ws.key_secret(ours[0].id))
+            .unwrap();
+        assert_eq!(secret.expose(), "second");
+    }
+
+    #[test]
+    fn signing_out_with_remove_moves_the_vklass_key_to_the_trash() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        state
+            .with_workspace(|ws| upsert_vklass_key(ws, "alice", "secret"))
+            .unwrap();
+        state.with_workspace(trash_vklass_key).unwrap();
+        let live = state.with_workspace(|ws| ws.list_keys()).unwrap();
+        assert!(live.is_empty(), "the entry leaves the list");
+        let trash = state.with_workspace(|ws| ws.list_key_trash()).unwrap();
+        assert_eq!(trash.len(), 1);
+        assert_eq!(trash[0].used_by.as_deref(), Some("Vklass"));
+        assert_eq!(trash[0].username.as_deref(), Some("alice"));
     }
 
     #[test]

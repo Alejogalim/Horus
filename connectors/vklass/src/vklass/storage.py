@@ -1,4 +1,8 @@
-"""Small, atomic JSON files for credentials, settings and the browser session."""
+"""Small, atomic JSON files for settings and the browser session.
+
+Credentials are never stored here: Horus keeps the username and password in
+memory and only ever hands them to `configure`.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +12,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .paths import credentials_file, session_file, settings_file
+from .paths import session_dir, session_file, settings_file
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -37,18 +41,10 @@ def _write(path: Path, data: dict[str, Any]) -> None:
             os.unlink(temporary)
 
 
-def load_credentials() -> tuple[str, str]:
-    data = _read(credentials_file())
-    return str(data.get("username", "")), str(data.get("password", ""))
-
-
-def save_credentials(username: str, password: str) -> None:
-    _write(credentials_file(), {"username": username, "password": password})
-
-
-def clear_credentials() -> None:
+def remove_legacy_credentials() -> None:
+    """Delete a `credentials.json` left by an older connector build."""
     try:
-        credentials_file().unlink()
+        (session_dir() / "credentials.json").unlink()
     except FileNotFoundError:
         pass
 

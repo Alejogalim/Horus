@@ -26,7 +26,7 @@ pub struct McpClient {
 }
 
 impl McpClient {
-    pub fn spawn(python: &Path, entry: &Path) -> Result<Self> {
+    pub fn spawn(python: &Path, entry: &Path, envs: &[(&str, &Path)]) -> Result<Self> {
         let working_dir = entry
             .parent()
             .filter(|path| !path.as_os_str().is_empty())
@@ -39,6 +39,9 @@ impl McpClient {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        for (key, value) in envs {
+            command.env(key, value);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -275,7 +278,7 @@ mod tests {
             dir.display()
         );
 
-        let mut client = McpClient::spawn(&paths.python, &paths.entry).unwrap();
+        let mut client = McpClient::spawn(&paths.python, &paths.entry, &[]).unwrap();
         client.initialize().unwrap();
 
         let describe = client

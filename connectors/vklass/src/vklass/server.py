@@ -30,7 +30,8 @@ SCHOOL_FALLBACK = "3212"
 
 browser = BrowserService()
 settings: dict[str, str] = storage.load_settings()
-username, password = storage.load_credentials()
+storage.remove_legacy_credentials()
+username, password = "", ""
 
 
 def _empty() -> dict[str, Any]:
@@ -333,7 +334,7 @@ async def _call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                 {
                     "key": "password",
                     "label": "Vklass password",
-                    "help": "Kept in the connector's own .session folder, not in the vault yet.",
+                    "help": "Saved in Keys, encrypted in the vault; never written by the connector.",
                     "secret": True,
                     "required": True,
                 },
@@ -368,10 +369,6 @@ async def _call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             new_password = incoming_secrets.get("password")
             if isinstance(new_user, str) and isinstance(new_password, str) and new_user and new_password:
                 username, password = new_user, new_password
-                if not fixtures_enabled:
-                    storage.save_credentials(username, password)
-            elif not username or not password:
-                username, password = storage.load_credentials()
         return {"ok": True}
 
     if name == "check_auth":
@@ -402,7 +399,6 @@ async def _call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         return {"ok": True}
 
     if name == "clear_credentials":
-        storage.clear_credentials()
         storage.clear_session()
         username, password = "", ""
         await browser.close()

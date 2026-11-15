@@ -4,9 +4,7 @@
 //! connector is kept for the unlocked session. Every method blocks; callers
 //! run them on a blocking thread.
 
-use std::path::Path;
-#[cfg(test)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -47,15 +45,23 @@ const INBOX_TIMEOUT: Duration = Duration::from_secs(360);
 pub struct ConnectorHost {
     paths: ConnectorPaths,
     display_name: String,
+    /// Where the connector keeps its browser session, outside every backup.
+    /// `None` for a connector whose session is not managed here (Google).
+    session_dir: Option<PathBuf>,
+    /// The sign-in Horus holds for the unlocked session. Never written anywhere
+    /// by this process: it lives in memory until a lock or a sign-out.
+    secrets: Mutex<Option<(String, String)>>,
     client: Mutex<Option<McpClient>>,
     stop: AtomicBool,
 }
 
 impl ConnectorHost {
-    pub fn new(paths: ConnectorPaths, display_name: &str) -> Self {
+    pub fn new(paths: ConnectorPaths, display_name: &str, session_dir: Option<PathBuf>) -> Self {
         Self {
             paths,
             display_name: display_name.to_owned(),
+            session_dir,
+            secrets: Mutex::new(None),
             client: Mutex::new(None),
             stop: AtomicBool::new(false),
         }
@@ -70,6 +76,7 @@ impl ConnectorHost {
                 entry: PathBuf::new(),
             },
             "Vklass",
+            None,
         )
     }
 
@@ -87,10 +94,28 @@ impl ConnectorHost {
     }
 
     /// Stop without waiting for a sync that is already talking to Vklass.
+    /// Locking forgets the password too.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Ok(mut guard) = self.client.try_lock() {
             guard.take();
+        }
+        *lock(&self.secrets) = None;
+    }
+
+    /// Replace the sign-in held for the next process, or forget it.
+    pub fn set_secrets(&self, secrets: Option<(String, String)>) {
+        *lock(&self.secrets) = secrets;
+    }
+
+    /// The `configure` secrets for a fresh process: the sign-in in memory, or
+    /// an empty object when there is none.
+    fn secrets_json(&self) -> Value {
+        match lock(&self.secrets).as_ref() {
+            Some((username, password)) => {
+                json!({ "username": username, "password": password })
+            }
+            None => json!({}),
         }
     }
 
@@ -165,8 +190,10 @@ impl ConnectorHost {
         parse("list_messages", value)
     }
 
-    /// Save the credentials in the connector, then log in once to prove them.
+    /// Prove the credentials in the connector once, then keep them in memory
+    /// for the unlocked session. Nothing is written to disk on the way.
     pub fn set_credentials(&self, username: &str, password: &str) -> Result<ConnectorStatus> {
+        let previous = lock(&self.secrets).clone();
         let value = self.with_client(|client| {
             client.call_tool(
                 "configure",
@@ -178,15 +205,23 @@ impl ConnectorHost {
             )?;
             client.call_tool("clear_session", json!({}), CONFIGURE_TIMEOUT)?;
             client.call_tool("check_auth", json!({}), AUTH_TIMEOUT)
-        })?;
-        let check: AuthCheck = parse("check_auth", value)?;
+        });
+        let check: AuthCheck = match value.and_then(|value| parse("check_auth", value)) {
+            Ok(check) => check,
+            Err(error) => {
+                *lock(&self.secrets) = previous;
+                return Err(error);
+            }
+        };
         if !check.ok {
+            *lock(&self.secrets) = previous;
             return Err(Error::Connector(
                 check
                     .message
                     .unwrap_or_else(|| "Vklass rejected the sign-in".into()),
             ));
         }
+        *lock(&self.secrets) = Some((username.to_owned(), password.to_owned()));
         self.status()
     }
 
@@ -198,6 +233,14 @@ impl ConnectorHost {
             client.call_tool("clear_session", json!({}), CONFIGURE_TIMEOUT)?;
             Ok(())
         })?;
+        // The connector already clears the session; this is the belt-and-braces
+        // removal for a file some other build may have left behind.
+        if let Some(dir) = self.session_dir.as_deref() {
+            let _ = std::fs::remove_file(dir.join("storage_state.json"));
+        }
+        if remove_credentials {
+            *lock(&self.secrets) = None;
+        }
         self.status()
     }
 
@@ -224,7 +267,12 @@ impl ConnectorHost {
                     self.paths.entry.display()
                 )));
             }
-            let mut client = McpClient::spawn(&self.paths.python, &self.paths.entry)?;
+            let mut envs: Vec<(&str, &Path)> = Vec::new();
+            if let Some(dir) = self.session_dir.as_deref() {
+                create_private_dir(dir)?;
+                envs.push(("HORUS_VKLASS_SESSION_DIR", dir));
+            }
+            let mut client = McpClient::spawn(&self.paths.python, &self.paths.entry, &envs)?;
             client.initialize()?;
             let description: ConnectorDescription = parse(
                 "describe",
@@ -238,7 +286,7 @@ impl ConnectorHost {
             }
             client.call_tool(
                 "configure",
-                json!({ "settings": {}, "secrets": {} }),
+                json!({ "settings": {}, "secrets": self.secrets_json() }),
                 CONFIGURE_TIMEOUT,
             )?;
             *guard = Some(client);
@@ -302,15 +350,19 @@ pub struct Connectors {
 }
 
 impl Connectors {
-    pub fn new(root: &Path) -> Self {
+    /// `root` holds the connector packages; `data_dir` is the vault's folder,
+    /// where the browser session lives in a private subfolder outside backups.
+    pub fn new(root: &Path, data_dir: &Path) -> Self {
         Self {
             vklass: ConnectorHost::new(
                 ConnectorPaths::resolve_with("VKLASS", &root.join("vklass")),
                 "Vklass",
+                Some(data_dir.join("connectors").join("vklass").join("session")),
             ),
             google: ConnectorHost::new(
                 ConnectorPaths::resolve_with("GOOGLE", &root.join("google")),
                 "Google",
+                None,
             ),
         }
     }
@@ -360,6 +412,26 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Create the session folder and make it private to the owner where the
+/// platform supports modes. Windows relies on the profile's ACL.
+fn create_private_dir(dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir).map_err(|e| {
+        Error::Connector(format!(
+            "the connector session folder could not be created: {e}"
+        ))
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| {
+            Error::Connector(format!(
+                "the connector session folder could not be made private: {e}"
+            ))
+        })?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,7 +449,7 @@ mod tests {
         std::env::set_var("HORUS_VKLASS_SESSION_DIR", &session);
         std::env::set_var("VKLASS_FIXTURES", "1");
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../connectors/vklass");
-        let host = ConnectorHost::new(ConnectorPaths::resolve(&dir), "Vklass");
+        let host = ConnectorHost::new(ConnectorPaths::resolve(&dir), "Vklass", None);
         let output = host.list_events("2026-11-06", "2026-12-13").unwrap();
         assert_eq!(output.events.len(), 4);
         assert_eq!(output.covered.from, "2026-11-06");
@@ -397,8 +469,20 @@ mod tests {
         std::env::remove_var("HORUS_VKLASS_SESSION_DIR");
     }
     #[test]
+    fn locking_forgets_the_sign_in_held_in_memory() {
+        let host = ConnectorHost::unavailable();
+        host.set_secrets(Some(("alice".into(), "hunter2".into())));
+        assert_eq!(
+            lock(&host.secrets).clone(),
+            Some(("alice".into(), "hunter2".into()))
+        );
+        host.stop();
+        assert_eq!(lock(&host.secrets).clone(), None);
+    }
+
+    #[test]
     fn sources_resolve_to_their_connector_process() {
-        let connectors = Connectors::new(Path::new("."));
+        let connectors = Connectors::new(Path::new("."), Path::new("."));
         assert_eq!(
             connectors.for_source("gmail").unwrap().display_name(),
             "Google"
@@ -431,7 +515,7 @@ mod tests {
         std::fs::create_dir_all(&session).unwrap();
         std::env::set_var("HORUS_VKLASS_SESSION_DIR", &session);
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../connectors/vklass");
-        let host = ConnectorHost::new(ConnectorPaths::resolve(&dir), "Vklass");
+        let host = ConnectorHost::new(ConnectorPaths::resolve(&dir), "Vklass", None);
         assert!(host.available());
         host.status().unwrap();
         std::env::remove_var("HORUS_VKLASS_SESSION_DIR");
@@ -447,7 +531,7 @@ mod tests {
         std::env::set_var("HORUS_GOOGLE_SESSION_DIR", &session);
         std::env::set_var("GOOGLE_FIXTURES", "1");
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../connectors/google");
-        let host = ConnectorHost::new(ConnectorPaths::resolve_with("GOOGLE", &dir), "Google");
+        let host = ConnectorHost::new(ConnectorPaths::resolve_with("GOOGLE", &dir), "Google", None);
         assert!(host.available());
         let events = host.list_events("2026-11-15", "2026-11-30").unwrap();
         assert_eq!(events.events.len(), 2);

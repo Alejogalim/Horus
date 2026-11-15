@@ -225,7 +225,7 @@ pub fn run() {
         .setup(|app| {
             load_dev_env();
             let data_dir = data_dir(app)?;
-            let connectors = Connectors::new(&connectors_root(app));
+            let connectors = Connectors::new(&connectors_root(app), &data_dir);
             // A crash or a forced quit must not leave a decrypted copy from a
             // previous run on disk.
             horus_core::domain::cleanup_open_directories(&data_dir);
