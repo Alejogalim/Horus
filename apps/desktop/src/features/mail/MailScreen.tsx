@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Workspace } from "../../app/Shell";
 import { Icon } from "../../components/Icon";
+import { EXPERIMENTAL_OFF_HINT, readableConnectorError } from "../../lib/experimental";
 import { GoogleSessionPanel, SIGN_IN_POLLING } from "../connector/GoogleSession";
 import { VklassSignIn } from "../vklass/VklassSignIn";
 import {
@@ -21,7 +22,7 @@ type Tab = "updates" | "messages";
 type SourceFilter = "all" | "vklass" | "gmail";
 
 function readableError(error: unknown): string {
-  if (error instanceof IpcCallError) return error.message;
+  if (error instanceof IpcCallError) return readableConnectorError(error.message);
   return "The source could not be reached.";
 }
 
@@ -65,7 +66,9 @@ function statusText(
   filter: SourceFilter,
   gmail: ConnectorStatus | null,
   vklass: ConnectorStatus | null,
+  connectorsEnabled: boolean,
 ): string {
+  if (!connectorsEnabled) return "Connectors are off";
   if (filter === "all") {
     if (status?.status === "syncing") return "Syncing\u2026";
     if (status?.status === "error") return "Last sync failed";
@@ -97,7 +100,13 @@ function errorStatus(message: string): ConnectorStatus {
   };
 }
 
-export function MailScreen({ workspace }: { workspace: Workspace }) {
+export function MailScreen({
+  workspace,
+  connectorsEnabled,
+}: {
+  workspace: Workspace;
+  connectorsEnabled: boolean;
+}) {
   const { report, sidebarOpen } = workspace;
   const [tab, setTab] = useState<Tab>("updates");
   const [filter, setFilter] = useState<SourceFilter>("all");
@@ -187,6 +196,10 @@ export function MailScreen({ workspace }: { workspace: Workspace }) {
   }, [signInPolling]);
 
   const sync = useCallback(async () => {
+    if (!connectorsEnabled) {
+      report(EXPERIMENTAL_OFF_HINT);
+      return;
+    }
     setBusy(true);
     const sources: Array<"vklass" | "gmail"> =
       filter === "all" ? ["vklass", "gmail"] : [filter];
@@ -214,7 +227,7 @@ export function MailScreen({ workspace }: { workspace: Workspace }) {
     } finally {
       setBusy(false);
     }
-  }, [filter, refresh, report]);
+  }, [connectorsEnabled, filter, refresh, report]);
 
   const startSignIn = async () => {
     setSignInBusy(true);
@@ -341,8 +354,8 @@ export function MailScreen({ workspace }: { workspace: Workspace }) {
   const unreadTotal = (status?.unreadNotifications ?? 0) + (status?.unreadMessages ?? 0);
   const vklassSignedOut = Boolean(vklass?.available && !vklass.hasSession);
   const gmailSignedOut = Boolean(gmail?.available && !gmail.hasSession);
-  const showVklassSignIn = filter !== "gmail" && vklassSignedOut;
-  const showGmailSignIn = filter !== "vklass" && gmailSignedOut;
+  const showVklassSignIn = connectorsEnabled && filter !== "gmail" && vklassSignedOut;
+  const showGmailSignIn = connectorsEnabled && filter !== "vklass" && gmailSignedOut;
   const connectorMissing =
     filter === "gmail"
       ? gmail && !gmail.available
@@ -433,7 +446,7 @@ export function MailScreen({ workspace }: { workspace: Workspace }) {
           <div className="save">
             <span className="org-status">
               <span className="org-dot" data-state={dotState} />
-              {statusText(status, connector, filter, gmail, vklass)}
+              {statusText(status, connector, filter, gmail, vklass, connectorsEnabled)}
             </span>
             <button
               className="btn btn-quiet"
@@ -476,7 +489,7 @@ export function MailScreen({ workspace }: { workspace: Workspace }) {
                   <span className="org-dot" data-state={dotState} />
                   <strong>{filterLabel(filter)}</strong>
                   <span className="org-meta">
-                    {statusText(status, connector, filter, gmail, vklass)}
+                    {statusText(status, connector, filter, gmail, vklass, connectorsEnabled)}
                   </span>
                 </div>
                 <div className="org-actions">
@@ -515,6 +528,8 @@ export function MailScreen({ workspace }: { workspace: Workspace }) {
               </p>
             )}
 
+            {!connectorsEnabled && <p className="org-note">{EXPERIMENTAL_OFF_HINT}</p>}
+
             {showVklassSignIn && (
               <VklassSignIn
                 busy={busy}
@@ -541,7 +556,7 @@ export function MailScreen({ workspace }: { workspace: Workspace }) {
               />
             )}
 
-            {(status?.statusMessage || connector?.message) && (
+            {connectorsEnabled && (status?.statusMessage || connector?.message) && (
               <p className="org-error" role="status">
                 {status?.statusMessage ?? connector?.message}
               </p>

@@ -127,6 +127,16 @@ export const commands = {
 	 *  needs it before there is an open vault.
 	 */
 	passphraseStrength: (passphrase: string) => __TAURI_INVOKE<PassphraseStrengthDto_Serialize>("passphrase_strength", { passphrase }),
+	/**
+	 *  Whether browser connectors are switched on. The choice lives in the vault's
+	 *  settings table, so a locked app has nothing to report.
+	 */
+	experimentalGet: () => __TAURI_INVOKE<boolean>("experimental_get"),
+	/**
+	 *  Turn browser connectors on or off. Turning them off also stops the running
+	 *  processes at once; turning them on starts the background syncs.
+	 */
+	experimentalSet: (enabled: boolean) => __TAURI_INVOKE<null>("experimental_set", { enabled }),
 	/**  Put a page inside another page, or at the top level when `parent_id` is null. */
 	pageMove: (pageId: string, parentId: string | null) => __TAURI_INVOKE<null>("page_move", { pageId, parentId }),
 	/**  Full-text search over page titles and content. */
@@ -425,6 +435,11 @@ export const commands = {
 	sourceSetHidden: (sourceId: string, hidden: boolean) => __TAURI_INVOKE<null>("source_set_hidden", { sourceId, hidden }),
 	connectorsList: () => __TAURI_INVOKE<ConnectorInfoDto[]>("connectors_list"),
 	connectorStatus: (connectorId: string) => __TAURI_INVOKE<ConnectorStatusDto_Serialize>("connector_status", { connectorId }),
+	/**
+	 *  The requirements for every connector this build knows. Safe while locked or
+	 *  while the switch is off: it starts no connector process.
+	 */
+	connectorsRequirements: () => __TAURI_INVOKE<ConnectorRequirementsDto_Serialize[]>("connectors_requirements"),
 	connectorSignInStart: (connectorId: string) => __TAURI_INVOKE<SignInStatusDto_Serialize>("connector_sign_in_start", { connectorId }),
 	connectorSignInStatus: (connectorId: string) => __TAURI_INVOKE<SignInStatusDto_Serialize>("connector_sign_in_status", { connectorId }),
 	connectorSignInFinish: (connectorId: string) => __TAURI_INVOKE<SignInStatusDto_Serialize>("connector_sign_in_finish", { connectorId }),
@@ -608,6 +623,22 @@ export type ConnectorInfoDto = {
 	id: string,
 	name: string,
 	available: boolean,
+};
+
+export type ConnectorRequirementsDto = ConnectorRequirementsDto_Serialize | ConnectorRequirementsDto_Deserialize;
+
+export type ConnectorRequirementsDto_Deserialize = {
+	id: string,
+	name: string,
+	ok: boolean,
+	items: RequirementItemDto_Deserialize[],
+};
+
+export type ConnectorRequirementsDto_Serialize = {
+	id: string,
+	name: string,
+	ok: boolean,
+	items: RequirementItemDto_Serialize[],
 };
 
 export type ConnectorStatusDto = ConnectorStatusDto_Serialize | ConnectorStatusDto_Deserialize;
@@ -1519,6 +1550,24 @@ export type RelationDto = {
 	collection_id: string,
 	entry_id: string,
 	title: string,
+};
+
+export type RequirementItemDto = RequirementItemDto_Serialize | RequirementItemDto_Deserialize;
+
+export type RequirementItemDto_Deserialize = {
+	id: string,
+	label: string,
+	ok: boolean,
+	problem?: string | null,
+	fix?: string | null,
+};
+
+export type RequirementItemDto_Serialize = {
+	id: string,
+	label: string,
+	ok: boolean,
+	problem: string | null,
+	fix: string | null,
 };
 
 export type ScopeDto = {

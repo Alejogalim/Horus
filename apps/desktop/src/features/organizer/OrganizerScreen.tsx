@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Workspace } from "../../app/Shell";
 import { Icon } from "../../components/Icon";
+import { EXPERIMENTAL_OFF_HINT, readableConnectorError } from "../../lib/experimental";
 import { VklassSignIn } from "../vklass/VklassSignIn";
 import {
   IpcCallError,
@@ -73,7 +74,12 @@ const KIND_LABEL: Record<string, string> = {
   other: "Event",
 };
 
-function statusText(source: OrganizerSource | null, status: ConnectorStatus | null): string {
+function statusText(
+  source: OrganizerSource | null,
+  status: ConnectorStatus | null,
+  connectorsEnabled: boolean,
+): string {
+  if (!connectorsEnabled) return "Connectors are off";
   if (!status) return "Checking connector…";
   if (!status.available) return "Connector not installed";
   if (!status.hasSession) return "Not signed in";
@@ -84,11 +90,17 @@ function statusText(source: OrganizerSource | null, status: ConnectorStatus | nu
 }
 
 function readableError(error: unknown): string {
-  if (error instanceof IpcCallError) return error.message;
+  if (error instanceof IpcCallError) return readableConnectorError(error.message);
   return "Vklass could not be reached.";
 }
 
-export function OrganizerScreen({ workspace }: { workspace: Workspace }) {
+export function OrganizerScreen({
+  workspace,
+  connectorsEnabled,
+}: {
+  workspace: Workspace;
+  connectorsEnabled: boolean;
+}) {
   const { report, sidebarOpen } = workspace;
   const range = useMemo(() => ({ from: isoDate(-DAYS_BACK), to: isoDate(DAYS_AHEAD) }), []);
   const [events, setEvents] = useState<OrganizerEvent[]>([]);
@@ -142,6 +154,10 @@ export function OrganizerScreen({ workspace }: { workspace: Workspace }) {
   }, [refresh]);
 
   const sync = useCallback(async () => {
+    if (!connectorsEnabled) {
+      report(EXPERIMENTAL_OFF_HINT);
+      return;
+    }
     setBusy(true);
     try {
       const result = await ipc.organizerSyncNow();
@@ -157,7 +173,7 @@ export function OrganizerScreen({ workspace }: { workspace: Workspace }) {
     } finally {
       setBusy(false);
     }
-  }, [refresh, report]);
+  }, [connectorsEnabled, refresh, report]);
 
   const signOut = async () => {
     setBusy(true);
@@ -249,7 +265,7 @@ export function OrganizerScreen({ workspace }: { workspace: Workspace }) {
         <div className="save">
           <span className="org-status">
             <span className="org-dot" data-state={dotState} />
-            {statusText(source, status)}
+            {statusText(source, status, connectorsEnabled)}
           </span>
           <button
             className="btn btn-quiet"
@@ -283,7 +299,7 @@ export function OrganizerScreen({ workspace }: { workspace: Workspace }) {
                     {row.id === VKLASS_SOURCE_ID
                       ? row.status === "ready" && status?.hasSession
                         ? "Up to date"
-                        : statusText(source, status)
+                        : statusText(source, status, connectorsEnabled)
                       : row.hiddenFromApps
                         ? "Hidden from apps"
                         : "Shared with apps"}
@@ -317,7 +333,11 @@ export function OrganizerScreen({ workspace }: { workspace: Workspace }) {
             </p>
           )}
 
-          {signedOut && (
+          {signedOut && !connectorsEnabled && (
+            <p className="org-note">{EXPERIMENTAL_OFF_HINT}</p>
+          )}
+
+          {signedOut && connectorsEnabled && (
             <VklassSignIn
               busy={busy}
               onBusy={setBusy}
@@ -330,7 +350,7 @@ export function OrganizerScreen({ workspace }: { workspace: Workspace }) {
             />
           )}
 
-          {(source?.statusMessage || status?.message) && (
+          {connectorsEnabled && (source?.statusMessage || status?.message) && (
             <p className="org-error" role="status">
               {source?.statusMessage ?? status?.message}
             </p>

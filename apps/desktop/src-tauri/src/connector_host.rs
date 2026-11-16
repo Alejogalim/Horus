@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use horus_core::connectors::{
@@ -53,10 +53,18 @@ pub struct ConnectorHost {
     secrets: Mutex<Option<(String, String)>>,
     client: Mutex<Option<McpClient>>,
     stop: AtomicBool,
+    /// The "Experimental connectors" switch. Off until the owner turns it on;
+    /// shared by both hosts, so one call flips the whole build.
+    enabled: Arc<AtomicBool>,
 }
 
 impl ConnectorHost {
-    pub fn new(paths: ConnectorPaths, display_name: &str, session_dir: Option<PathBuf>) -> Self {
+    fn with_gate(
+        paths: ConnectorPaths,
+        display_name: &str,
+        session_dir: Option<PathBuf>,
+        enabled: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             paths,
             display_name: display_name.to_owned(),
@@ -64,20 +72,28 @@ impl ConnectorHost {
             secrets: Mutex::new(None),
             client: Mutex::new(None),
             stop: AtomicBool::new(false),
+            enabled,
         }
     }
 
-    /// For tests and for builds without the Python connector.
+    /// A host the tests can call: no paths, and its own gate already on.
     #[cfg(test)]
     pub fn unavailable() -> Self {
-        Self::new(
+        Self::with_gate(
             ConnectorPaths {
                 python: PathBuf::new(),
                 entry: PathBuf::new(),
             },
             "Vklass",
             None,
+            Arc::new(AtomicBool::new(true)),
         )
+    }
+
+    /// A real host whose gate is on, for the ignored tests that need a venv.
+    #[cfg(test)]
+    fn enabled(paths: ConnectorPaths, display_name: &str) -> Self {
+        Self::with_gate(paths, display_name, None, Arc::new(AtomicBool::new(true)))
     }
 
     pub fn display_name(&self) -> &str {
@@ -86,6 +102,16 @@ impl ConnectorHost {
 
     pub fn available(&self) -> bool {
         self.paths.available()
+    }
+
+    /// Where the interpreter and entry point were resolved, for the setup
+    /// checklist. Reading it starts nothing.
+    pub fn paths(&self) -> &ConnectorPaths {
+        &self.paths
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::SeqCst)
     }
 
     /// Called after an unlock, before the background loop starts.
@@ -245,6 +271,11 @@ impl ConnectorHost {
     }
 
     fn with_client<T>(&self, f: impl FnOnce(&mut McpClient) -> Result<T>) -> Result<T> {
+        if !self.is_enabled() {
+            return Err(Error::Connector(
+                "experimental connectors are turned off".into(),
+            ));
+        }
         if self.stop.load(Ordering::SeqCst) {
             return Err(Error::Connector(format!(
                 "the {} connector is stopping",
@@ -347,31 +378,72 @@ impl SourceSpec {
 pub struct Connectors {
     pub vklass: ConnectorHost,
     pub google: ConnectorHost,
+    /// The experimental switch both hosts consult. Off by default.
+    enabled: Arc<AtomicBool>,
 }
 
 impl Connectors {
     /// `root` holds the connector packages; `data_dir` is the vault's folder,
     /// where the browser session lives in a private subfolder outside backups.
     pub fn new(root: &Path, data_dir: &Path) -> Self {
+        let enabled = Arc::new(AtomicBool::new(false));
         Self {
-            vklass: ConnectorHost::new(
+            vklass: ConnectorHost::with_gate(
                 ConnectorPaths::resolve_with("VKLASS", &root.join("vklass")),
                 "Vklass",
                 Some(data_dir.join("connectors").join("vklass").join("session")),
+                Arc::clone(&enabled),
             ),
-            google: ConnectorHost::new(
+            google: ConnectorHost::with_gate(
                 ConnectorPaths::resolve_with("GOOGLE", &root.join("google")),
                 "Google",
                 None,
+                Arc::clone(&enabled),
             ),
+            enabled,
         }
     }
 
     #[cfg(test)]
     pub fn unavailable() -> Self {
+        let enabled = Arc::new(AtomicBool::new(false));
         Self {
-            vklass: ConnectorHost::unavailable(),
-            google: ConnectorHost::unavailable(),
+            vklass: ConnectorHost::with_gate(
+                ConnectorPaths {
+                    python: PathBuf::new(),
+                    entry: PathBuf::new(),
+                },
+                "Vklass",
+                None,
+                Arc::clone(&enabled),
+            ),
+            google: ConnectorHost::with_gate(
+                ConnectorPaths {
+                    python: PathBuf::new(),
+                    entry: PathBuf::new(),
+                },
+                "Google",
+                None,
+                Arc::clone(&enabled),
+            ),
+            enabled,
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::SeqCst)
+    }
+
+    /// Apply the "Experimental connectors" switch. Turning it off stops both
+    /// hosts without touching the lock's `stop` flag, so a later unlock still
+    /// resumes the hosts as it always did; the switch is what refuses calls.
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::SeqCst);
+        if !enabled {
+            self.stop_all();
+            // Undo the stop a lock would otherwise leave behind: being off is
+            // the switch's job, and re-enabling must not need an unlock.
+            self.resume_all();
         }
     }
 
@@ -449,7 +521,7 @@ mod tests {
         std::env::set_var("HORUS_VKLASS_SESSION_DIR", &session);
         std::env::set_var("VKLASS_FIXTURES", "1");
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../connectors/vklass");
-        let host = ConnectorHost::new(ConnectorPaths::resolve(&dir), "Vklass", None);
+        let host = ConnectorHost::enabled(ConnectorPaths::resolve(&dir), "Vklass");
         let output = host.list_events("2026-11-06", "2026-12-13").unwrap();
         assert_eq!(output.events.len(), 4);
         assert_eq!(output.covered.from, "2026-11-06");
@@ -468,6 +540,47 @@ mod tests {
         std::env::remove_var("VKLASS_FIXTURES");
         std::env::remove_var("HORUS_VKLASS_SESSION_DIR");
     }
+    #[test]
+    fn the_switch_is_off_by_default_and_refuses_calls_before_spawning() {
+        let connectors = Connectors::unavailable();
+        assert!(!connectors.is_enabled());
+        // The refusal comes before the install check and before any spawn, so
+        // even a build with the venv installed cannot start Python.
+        let error = connectors.vklass.status().unwrap_err();
+        assert!(
+            matches!(&error, Error::Connector(message) if message.contains("turned off")),
+            "{error}"
+        );
+
+        connectors.set_enabled(true);
+        let error = connectors.vklass.status().unwrap_err();
+        assert!(
+            matches!(&error, Error::Connector(message) if message.contains("not installed")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn turning_the_switch_off_takes_the_hosts_down_and_frees_the_lock_flag() {
+        let connectors = Connectors::unavailable();
+        connectors.set_enabled(true);
+        assert!(connectors.vklass.is_enabled() && connectors.google.is_enabled());
+        connectors
+            .vklass
+            .set_secrets(Some(("alice".into(), "hunter2".into())));
+
+        connectors.set_enabled(false);
+        assert!(!connectors.is_enabled());
+        assert!(!connectors.vklass.is_enabled() && !connectors.google.is_enabled());
+        // What stop_all leaves behind: nothing is held for a next process.
+        assert!(lock(&connectors.vklass.secrets).is_none());
+        assert!(lock(&connectors.vklass.client).is_none());
+        // And the lock's own flag is not set: the switch is what refuses calls,
+        // so turning it back on needs no unlock.
+        assert!(!connectors.vklass.stop.load(Ordering::SeqCst));
+        assert!(!connectors.google.stop.load(Ordering::SeqCst));
+    }
+
     #[test]
     fn locking_forgets_the_sign_in_held_in_memory() {
         let host = ConnectorHost::unavailable();
@@ -515,7 +628,7 @@ mod tests {
         std::fs::create_dir_all(&session).unwrap();
         std::env::set_var("HORUS_VKLASS_SESSION_DIR", &session);
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../connectors/vklass");
-        let host = ConnectorHost::new(ConnectorPaths::resolve(&dir), "Vklass", None);
+        let host = ConnectorHost::enabled(ConnectorPaths::resolve(&dir), "Vklass");
         assert!(host.available());
         host.status().unwrap();
         std::env::remove_var("HORUS_VKLASS_SESSION_DIR");
@@ -531,7 +644,7 @@ mod tests {
         std::env::set_var("HORUS_GOOGLE_SESSION_DIR", &session);
         std::env::set_var("GOOGLE_FIXTURES", "1");
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../connectors/google");
-        let host = ConnectorHost::new(ConnectorPaths::resolve_with("GOOGLE", &dir), "Google", None);
+        let host = ConnectorHost::enabled(ConnectorPaths::resolve_with("GOOGLE", &dir), "Google");
         assert!(host.available());
         let events = host.list_events("2026-11-15", "2026-11-30").unwrap();
         assert_eq!(events.events.len(), 2);

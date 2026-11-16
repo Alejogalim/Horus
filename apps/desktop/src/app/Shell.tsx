@@ -36,19 +36,12 @@ import {
   TEMPLATE_EVENT,
 } from "../lib/pageTitles";
 import { moveChoices, withDescendants } from "../lib/pageTree";
+import { sectionVisible, type Section } from "../lib/sections";
 import { CLOSE_BLOCKED, saveAll } from "../lib/saveRegistry";
 import { currentTheme, setTheme, type Theme } from "../lib/theme";
 import { revealTheme } from "../lib/transition";
 
-export type Section =
-  | "life"
-  | "projects"
-  | "collections"
-  | "keys"
-  | "documents"
-  | "organizer"
-  | "mail"
-  | "connector";
+export type { Section };
 
 /** What the sections can read and do. Owned here so both share one copy. */
 export interface Workspace {
@@ -143,6 +136,8 @@ export function Shell() {
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
   const [mailNotice, setMailNotice] = useState<{ count: number; id: number } | null>(null);
   const [inboxUnread, setInboxUnread] = useState(0);
+  /** The "Experimental connectors" switch, as last read from the vault. */
+  const [experimental, setExperimental] = useState(false);
 
   const report = useCallback((message: string) => setToast({ message, id: Date.now() }), []);
   /** Stable so the vault panel does not re-read the model status every render. */
@@ -177,6 +172,17 @@ export function Shell() {
   );
 
   useEffect(() => setDocumentTitles(documents), [documents]);
+
+  useEffect(() => {
+    ipc.experimentalGet().then(setExperimental, () => setExperimental(false));
+  }, []);
+
+  // Turning the switch off hides the Connector section; nothing may stay on a
+  // section the ribbon no longer offers.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- leaving a hidden section is a reaction to the switch
+    if (!sectionVisible(section, experimental)) setSection("life");
+  }, [experimental, section]);
 
   useEffect(() => {
     Promise.all([ipc.pageList(), ipc.projectList(), ipc.documentAll()])
@@ -744,12 +750,16 @@ export function Shell() {
         keys: "Ctrl 7",
         run: () => setSection("mail"),
       },
-      {
-        id: "connector",
-        group: "Actions",
-        label: "Go to Connector",
-        run: () => setSection("connector"),
-      },
+      ...(sectionVisible("connector", experimental)
+        ? [
+            {
+              id: "connector",
+              group: "Actions",
+              label: "Go to Connector",
+              run: () => setSection("connector"),
+            },
+          ]
+        : []),
       {
         id: "new-from-template",
         group: "Actions",
@@ -878,6 +888,7 @@ export function Shell() {
     addProject,
     applyTheme,
     chooseIcon,
+    experimental,
     lock,
     movePageOrdered,
     newPage,
@@ -1062,15 +1073,17 @@ export function Shell() {
           )}
           <span className="sr-only">Mail{inboxUnread > 0 ? `, ${inboxUnread} unread` : ""}</span>
         </button>
-        <button
-          className="ribbon-btn"
-          aria-current={section === "connector" ? "true" : undefined}
-          onClick={() => setSection("connector")}
-          title="Connector"
-        >
-          <Icon name="terminal" />
-          <span className="sr-only">Connector</span>
-        </button>
+        {sectionVisible("connector", experimental) && (
+          <button
+            className="ribbon-btn"
+            aria-current={section === "connector" ? "true" : undefined}
+            onClick={() => setSection("connector")}
+            title="Connector"
+          >
+            <Icon name="terminal" />
+            <span className="sr-only">Connector</span>
+          </button>
+        )}
         <div className="ribbon-spacer" />
         <button className="ribbon-btn" onClick={() => setOverlay("palette")} title="Search and commands (Ctrl+K)">
           <Icon name="search" />
@@ -1126,9 +1139,9 @@ export function Shell() {
           onReport={report}
         />
       ) : section === "organizer" ? (
-        <OrganizerScreen workspace={workspace} />
+        <OrganizerScreen workspace={workspace} connectorsEnabled={experimental} />
       ) : section === "mail" ? (
-        <MailScreen workspace={workspace} />
+        <MailScreen workspace={workspace} connectorsEnabled={experimental} />
       ) : (
         <ConnectorScreen workspace={workspace} />
       )}
@@ -1187,7 +1200,12 @@ export function Shell() {
         />
       )}
       {overlay === "vault" && (
-        <VaultPanel onClose={() => setOverlay(null)} onSemanticReady={markSemanticReady} />
+        <VaultPanel
+          onClose={() => setOverlay(null)}
+          onSemanticReady={markSemanticReady}
+          connectorsEnabled={experimental}
+          onConnectorsEnabledChange={setExperimental}
+        />
       )}
       {overlay === "apps" && (
         <ConnectedAppsPanel

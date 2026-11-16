@@ -6518,6 +6518,81 @@ button.twisty:hover {
   color: var(--red);
 }
 
+.connector-setup {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1.2rem;
+  padding: 1rem;
+  border: 1px solid var(--red);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+}
+.connector-setup-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.connector-setup-head h2 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.connector-setup-head p {
+  margin-top: 0.35rem;
+  color: var(--muted);
+  font-size: 0.88rem;
+  text-wrap: pretty;
+}
+.connector-setup-group h3 {
+  margin-bottom: 0.45rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.connector-setup-group ul {
+  display: grid;
+  gap: 0.6rem;
+  list-style: none;
+}
+.connector-setup-group li {
+  display: grid;
+  gap: 0.3rem;
+}
+.connector-setup-label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.9rem;
+}
+.connector-setup-label .icon {
+  color: var(--red);
+}
+.connector-setup-group li[data-ok="true"] .connector-setup-label .icon {
+  color: var(--muted);
+}
+.connector-setup-problem {
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-wrap: pretty;
+}
+.connector-setup-fix {
+  overflow-x: auto;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: all;
+}
+
 @media (max-width: 720px) {
   .organizer,
   .mail,

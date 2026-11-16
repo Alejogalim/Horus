@@ -396,14 +396,19 @@ impl AppState {
     }
 
     /// Start the connector poll loop after an unlock. A no-op if it is already
-    /// running or the Python connector is not installed.
+    /// running, the Python connector is not installed, or the Experimental
+    /// connectors switch is off.
     pub fn start_background(&self, app: tauri::AppHandle) {
-        // Every unlock hands the connector the password from Keys, or none when
-        // the entry was deleted, so nothing is asked for again until a lock.
-        self.load_vklass_secrets();
         // A loop from the previous unlock may still be finishing its last
         // poll; resuming lets it continue instead of starting a second one.
         self.connectors.resume_all();
+        // Nothing below may run a connector before the switch is on.
+        if !self.connectors.is_enabled() {
+            return;
+        }
+        // Every unlock hands the connector the password from Keys, or none when
+        // the entry was deleted, so nothing is asked for again until a lock.
+        self.load_vklass_secrets();
         if self.connectors.vklass.available() {
             self.start_schedule_loop(app.clone());
             self.start_mail_loop(app.clone());
@@ -436,7 +441,9 @@ impl AppState {
             loop {
                 {
                     let state = app.state::<AppState>();
-                    if !state.session.is_unlocked() {
+                    // A lock or the switch being turned off ends the loop; the
+                    // switch turning on again starts it anew.
+                    if !state.session.is_unlocked() || !state.connectors.is_enabled() {
                         break;
                     }
                     if !first && !wait_while_unlocked(&state, interval) {
@@ -464,7 +471,9 @@ impl AppState {
             loop {
                 {
                     let state = app.state::<AppState>();
-                    if !state.session.is_unlocked() {
+                    // A lock or the switch being turned off ends the loop; the
+                    // switch turning on again starts it anew.
+                    if !state.session.is_unlocked() || !state.connectors.is_enabled() {
                         break;
                     }
                     if !first && !wait_while_unlocked(&state, interval) {
@@ -494,7 +503,9 @@ impl AppState {
             loop {
                 {
                     let state = app.state::<AppState>();
-                    if !state.session.is_unlocked() {
+                    // A lock or the switch being turned off ends the loop; the
+                    // switch turning on again starts it anew.
+                    if !state.session.is_unlocked() || !state.connectors.is_enabled() {
                         break;
                     }
                     if !first && !wait_while_unlocked(&state, jitter(interval)) {
@@ -3052,7 +3063,7 @@ fn emit_mail_new(app: &tauri::AppHandle, source: &str, count: usize) {
 fn wait_while_unlocked(state: &AppState, duration: Duration) -> bool {
     let deadline = Instant::now() + duration;
     while Instant::now() < deadline {
-        if !state.session.is_unlocked() {
+        if !state.session.is_unlocked() || !state.connectors.is_enabled() {
             return false;
         }
         std::thread::sleep(Duration::from_secs(1));

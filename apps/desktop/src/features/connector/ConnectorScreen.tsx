@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Workspace } from "../../app/Shell";
 import { Icon } from "../../components/Icon";
+import { readableConnectorError } from "../../lib/experimental";
 import {
   IpcCallError,
   ipc,
+  type ConnectorRequirements,
   type ConnectorStatus,
   type SignInStatus,
 } from "../../lib/ipc";
+import { ConnectorSetup } from "./ConnectorSetup";
 import {
   GoogleSessionPanel,
   SIGN_IN_OPEN,
@@ -135,7 +138,7 @@ function viewConnector(view: ViewKey): "vklass" | "google" {
 }
 
 function readableError(error: unknown): string {
-  if (error instanceof IpcCallError) return error.message;
+  if (error instanceof IpcCallError) return readableConnectorError(error.message);
   return "The connector call failed.";
 }
 
@@ -162,6 +165,25 @@ export function ConnectorScreen({ workspace }: { workspace: Workspace }) {
   const [error, setError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState<number | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [requirements, setRequirements] = useState<ConnectorRequirements[]>([]);
+  const [checking, setChecking] = useState(false);
+
+  const checkRequirements = useCallback(async () => {
+    setChecking(true);
+    try {
+      setRequirements(await ipc.connectorsRequirements());
+    } catch {
+      // The checklist is help, not a gate: a failed probe just hides it.
+      setRequirements([]);
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the probe runs once on open
+    void checkRequirements();
+  }, [checkRequirements]);
 
   useEffect(() => {
     let alive = true;
@@ -486,6 +508,12 @@ export function ConnectorScreen({ workspace }: { workspace: Workspace }) {
               </div>
               <span className="org-meta">{status?.message ?? "No secrets are logged."}</span>
             </div>
+
+            <ConnectorSetup
+              requirements={requirements}
+              checking={checking}
+              onCheckAgain={() => void checkRequirements()}
+            />
 
             {connectorId === "google" && (
               <GoogleSessionPanel

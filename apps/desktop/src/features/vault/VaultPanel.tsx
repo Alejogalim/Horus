@@ -1,6 +1,7 @@
 import { useEffect, useState, type SubmitEventHandler } from "react";
 import { Icon } from "../../components/Icon";
 import { AUTO_LOCK_CHOICES, AUTO_LOCK_DEFAULT, autoLockLabel } from "../../lib/autoLock";
+import { EXPERIMENTAL_WARNING } from "../../lib/experimental";
 import {
   IpcCallError,
   ipc,
@@ -47,14 +48,26 @@ interface Props {
   onClose: () => void;
   /** Tells the shell the model is now loaded, so "by meaning" can appear. */
   onSemanticReady?: () => void;
+  /** The Experimental connectors switch, owned by the shell. */
+  connectorsEnabled: boolean;
+  /** Told whenever the switch was saved, so the shell can hide its section. */
+  onConnectorsEnabledChange: (enabled: boolean) => void;
 }
 
 /** Vault settings: passphrase, recovery key, auto-lock, system lock, backups. */
-export function VaultPanel({ onClose, onSemanticReady }: Props) {
-  const [busy, setBusy] = useState<"passphrase" | "recovery" | "backup" | "folder" | null>(null);
+export function VaultPanel({
+  onClose,
+  onSemanticReady,
+  connectorsEnabled,
+  onConnectorsEnabledChange,
+}: Props) {
+  const [busy, setBusy] = useState<
+    "passphrase" | "recovery" | "backup" | "folder" | "connectors" | null
+  >(null);
   const [passNote, setPassNote] = useState<Note | null>(null);
   const [keyNote, setKeyNote] = useState<Note | null>(null);
   const [backupNote, setBackupNote] = useState<Note | null>(null);
+  const [connectorsNote, setConnectorsNote] = useState<Note | null>(null);
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [newKey, setNewKey] = useState<string | null>(null);
   const [hardening, setHardening] = useState<HardeningStatus | null>(null);
@@ -281,6 +294,20 @@ export function VaultPanel({ onClose, onSemanticReady }: Props) {
     }
   };
 
+  const toggleConnectors = async () => {
+    const enabled = !connectorsEnabled;
+    setBusy("connectors");
+    setConnectorsNote(null);
+    try {
+      await ipc.experimentalSet(enabled);
+      onConnectorsEnabledChange(enabled);
+    } catch {
+      setConnectorsNote({ text: "The switch couldn't be saved.", bad: true });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const chooseSecondFolder = async () => {
     setBusy("folder");
     setBackupNote(null);
@@ -441,6 +468,27 @@ export function VaultPanel({ onClose, onSemanticReady }: Props) {
                 System lock events are not available on this computer.
               </p>
             )}
+          </section>
+
+          <section className="panel-section">
+            <h3 className="sheet-title">Experimental connectors</h3>
+            <p className="panel-text">
+              Vklass and Google are read through a browser Horus starts on this computer. The
+              connector is early software: a change on the other side can break it, so it stays
+              off until you turn it on.
+            </p>
+            <button
+              role="switch"
+              aria-checked={connectorsEnabled}
+              aria-label="Experimental connectors"
+              className="choice"
+              disabled={busy !== null}
+              onClick={() => void toggleConnectors()}
+            >
+              {connectorsEnabled ? "On" : "Off"}
+            </button>
+            <p className="panel-text panel-warn">{EXPERIMENTAL_WARNING}</p>
+            <Status note={connectorsNote} />
           </section>
 
           <section className="panel-section">

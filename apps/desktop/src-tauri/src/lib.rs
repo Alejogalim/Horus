@@ -1,5 +1,6 @@
 mod collection_commands;
 mod commands;
+mod connector_check;
 mod connector_host;
 mod document_commands;
 mod door_backend;
@@ -66,6 +67,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         hardening_commands::backup_second_folder_pick,
         hardening_commands::backup_second_folder_clear,
         hardening_commands::passphrase_strength,
+        hardening_commands::experimental_get,
+        hardening_commands::experimental_set,
         commands::page_move,
         commands::search,
         commands::page_backlinks,
@@ -190,6 +193,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::source_set_hidden,
         commands::connectors_list,
         commands::connector_status,
+        connector_check::connectors_requirements,
         commands::connector_sign_in_start,
         commands::connector_sign_in_status,
         commands::connector_sign_in_finish,

@@ -24,6 +24,9 @@ use lock_events::{LockCallback, LockEventSource, LockReason};
 pub const SETTING_AUTO_LOCK: &str = "hardening.auto_lock_minutes";
 pub const SETTING_LOCK_ON_SLEEP: &str = "hardening.lock_on_sleep";
 pub const SETTING_SECOND_FOLDER: &str = "hardening.backup_second_folder";
+/// The "Experimental connectors" switch. Off until the owner turns it on, and
+/// kept in the vault, so a locked app cannot read it.
+pub const SETTING_EXPERIMENTAL_CONNECTORS: &str = "experimental.connectors";
 /// A plain, non-secret copy of the second folder's path. The unlock screen may
 /// need to restore from it while the vault is still locked, so the path is
 /// kept where it can be read without the passphrase. The vault settings remain
@@ -168,6 +171,7 @@ pub struct HardeningSettings {
     pub auto_lock_minutes: u32,
     pub lock_on_sleep: bool,
     pub second_folder: Option<PathBuf>,
+    pub experimental_connectors: bool,
 }
 
 impl Default for HardeningSettings {
@@ -176,6 +180,7 @@ impl Default for HardeningSettings {
             auto_lock_minutes: AUTO_LOCK_DEFAULT,
             lock_on_sleep: true,
             second_folder: None,
+            experimental_connectors: false,
         }
     }
 }
@@ -197,10 +202,15 @@ impl HardeningSettings {
             .setting(SETTING_SECOND_FOLDER)?
             .filter(|value| !value.trim().is_empty())
             .map(PathBuf::from);
+        let experimental_connectors = workspace
+            .setting(SETTING_EXPERIMENTAL_CONNECTORS)?
+            .map(|value| value == "1")
+            .unwrap_or(false);
         Ok(Self {
             auto_lock_minutes,
             lock_on_sleep,
             second_folder,
+            experimental_connectors,
         })
     }
 
@@ -209,6 +219,14 @@ impl HardeningSettings {
         workspace.set_setting(
             SETTING_LOCK_ON_SLEEP,
             if self.lock_on_sleep { "1" } else { "0" },
+        )?;
+        workspace.set_setting(
+            SETTING_EXPERIMENTAL_CONNECTORS,
+            if self.experimental_connectors {
+                "1"
+            } else {
+                "0"
+            },
         )?;
         match &self.second_folder {
             Some(folder) => {
@@ -278,6 +296,12 @@ impl AppState {
             .clone()
     }
 
+    /// The vault's "Experimental connectors" choice as last read or saved.
+    /// Off until an unlock has read it; while locked it is not authoritative.
+    pub fn experimental_connectors_enabled(&self) -> bool {
+        self.hardening_settings().experimental_connectors
+    }
+
     /// Persist the preferences in the vault and in memory. Only while unlocked.
     pub fn store_hardening_settings(&self, settings: HardeningSettings) -> IpcResult<()> {
         self.with_workspace(|workspace| settings.save(workspace))?;
@@ -308,6 +332,10 @@ impl AppState {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .set_minutes(minutes, Instant::now());
+            // The vault is open, so its "Experimental connectors" choice can be
+            // read and applied before the background loops resume.
+            self.connectors
+                .set_enabled(self.experimental_connectors_enabled());
         }
         self.hardening
             .idle

@@ -155,6 +155,37 @@ pub async fn hardening_activity_ping(state: State<'_, AppState>) -> IpcResult<()
     Ok(())
 }
 
+/// Whether browser connectors are switched on. The choice lives in the vault's
+/// settings table, so a locked app has nothing to report.
+#[tauri::command]
+#[specta::specta]
+pub async fn experimental_get(state: State<'_, AppState>) -> IpcResult<bool> {
+    state.with_workspace(|_| Ok(()))?;
+    Ok(state.experimental_connectors_enabled())
+}
+
+/// Turn browser connectors on or off. Turning them off also stops the running
+/// processes at once; turning them on starts the background syncs.
+#[tauri::command]
+#[specta::specta]
+pub async fn experimental_set(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> IpcResult<()> {
+    let mut settings = state.hardening_settings();
+    settings.experimental_connectors = enabled;
+    // Only an unlocked vault can keep the choice, so this refuses while locked.
+    state.store_hardening_settings(settings)?;
+    state.connectors.set_enabled(enabled);
+    if enabled {
+        // The sign-in from Keys and the poll loops only start once the switch
+        // is on, so turning it on mid-session behaves like a fresh unlock.
+        state.start_background(app);
+    }
+    Ok(())
+}
+
 /// The page finished its savers (or gave up) for an automatic lock. This only
 /// answers the pending request; it never locks or unlocks by itself, and a
 /// late answer finds nothing to signal.
@@ -741,6 +772,39 @@ mod tests {
             .unwrap();
         reopened.hardening_on_unlocked();
         assert_eq!(reopened.hardening_settings().auto_lock_minutes, 15);
+    }
+
+    #[test]
+    fn the_experimental_switch_defaults_off_and_survives_a_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        assert!(!state.hardening_settings().experimental_connectors);
+        assert!(!state.connectors.is_enabled(), "a fresh vault starts off");
+
+        let mut settings = state.hardening_settings();
+        settings.experimental_connectors = true;
+        state.store_hardening_settings(settings).unwrap();
+        state.hardening_on_unlocked();
+        assert!(state.connectors.is_enabled());
+        drop(state);
+
+        // A cold start reads the choice back before the background loops
+        // resume, so the switch survives lock and unlock.
+        let reopened = AppState::new(
+            dir.path().to_path_buf(),
+            None,
+            crate::connector_host::Connectors::unavailable(),
+        )
+        .unwrap();
+        let unlocked = Workspace::open(
+            vault::unlock(dir.path(), &SecretString::from(PASS.to_owned())).unwrap(),
+        )
+        .unwrap();
+        let (_, ticket) = reopened.session().begin().unwrap();
+        reopened.session().finish(ticket.unwrap(), Some(unlocked));
+        reopened.hardening_on_unlocked();
+        assert!(reopened.experimental_connectors_enabled());
+        assert!(reopened.connectors.is_enabled());
     }
 
     #[test]

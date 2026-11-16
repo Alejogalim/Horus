@@ -50,6 +50,7 @@ import {
 } from "./bindings";
 import type {
   ConnectorInfoDto,
+  ConnectorRequirementsDto_Serialize,
   ConnectorStatusDto_Serialize,
   EventDto_Serialize,
   MailStatusDto_Serialize,
@@ -1246,6 +1247,23 @@ export interface ConnectorInfo {
   available: boolean;
 }
 
+/** One thing a connector needs before it can run, and how to fix it. */
+export interface ConnectorRequirementItem {
+  id: string;
+  label: string;
+  ok: boolean;
+  problem: string | null;
+  fix: string | null;
+}
+
+/** The setup checklist for one connector. */
+export interface ConnectorRequirements {
+  id: string;
+  name: string;
+  ok: boolean;
+  items: ConnectorRequirementItem[];
+}
+
 export interface SignInStatus {
   state: "idle" | "launching" | "waiting" | "ready" | "finishing" | "closed" | "failed" | string;
   gmail: boolean;
@@ -1358,6 +1376,21 @@ function toConnectorInfo(dto: ConnectorInfoDto): ConnectorInfo {
   return { id: dto.id, name: dto.name, available: dto.available };
 }
 
+function toConnectorRequirements(dto: ConnectorRequirementsDto_Serialize): ConnectorRequirements {
+  return {
+    id: dto.id,
+    name: dto.name,
+    ok: dto.ok,
+    items: dto.items.map((item) => ({
+      id: item.id,
+      label: item.label,
+      ok: item.ok,
+      problem: item.problem ?? null,
+      fix: item.fix ?? null,
+    })),
+  };
+}
+
 function toSignInStatus(dto: SignInStatusDto_Serialize): SignInStatus {
   return {
     state: dto.state,
@@ -1448,6 +1481,10 @@ export const ipc = {
   hardeningSetLockOnSleep: async (enabled: boolean): Promise<HardeningStatus> =>
     toHardeningStatus(await call(commands.hardeningSetLockOnSleep(enabled))),
   hardeningActivityPing: (): Promise<void> => call(commands.hardeningActivityPing()).then(done),
+  /** Whether browser connectors are switched on. Off until the owner turns it on. */
+  experimentalGet: (): Promise<boolean> => call(commands.experimentalGet()),
+  experimentalSet: (enabled: boolean): Promise<void> =>
+    call(commands.experimentalSet(enabled)).then(done),
   /** Answers an automatic lock's save request. It never locks by itself. */
   lockSaveDone: (): Promise<void> => call(commands.lockSaveDone()).then(done),
   /** Opens the system folder dialog. Null when it was cancelled. */
@@ -1988,6 +2025,9 @@ export const ipc = {
     (await call(commands.connectorsList())).map(toConnectorInfo),
   connectorStatus: async (connectorId: string): Promise<ConnectorStatus> =>
     toConnectorStatus(await call(commands.connectorStatus(connectorId))),
+  /** What each connector needs before it can run. Starts no process. */
+  connectorsRequirements: async (): Promise<ConnectorRequirements[]> =>
+    (await call(commands.connectorsRequirements())).map(toConnectorRequirements),
   connectorSignInStart: async (connectorId: string): Promise<SignInStatus> =>
     toSignInStatus(await call(commands.connectorSignInStart(connectorId))),
   connectorSignInStatus: async (connectorId: string): Promise<SignInStatus> =>
