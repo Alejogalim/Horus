@@ -7,7 +7,7 @@ In a packaged build (no checkout), the Setup panel has an "Install" button that 
 Path resolution (core), installer (Rust host), commands, Setup panel UI. **Out of scope:** bundling Python itself, installing system Python, Windows polish, auto-updating packages, uninstall UI beyond a "Remove environment" button, touching connector protocol, door and Keys.
 
 ## Implementation
-Work in `/home/alejogalim/Documents/Projects/Horus`. Builds on plan 04 (Setup panel, `connector_check.rs`, `Connectors`, Experimental switch).
+Work in the current directory (this worktree). Builds on plan 04 (Setup panel, `connector_check.rs`, `Connectors`, Experimental switch).
 1. **Path resolution** `crates/horus-core/src/connectors/mod.rs` `ConnectorPaths::resolve_with(prefix, default_dir)`: add an optional `venv_dir: Option<&Path>` (new fn `resolve_with_venv`; keep `resolve_with` as wrapper so tests/callers don't break). Python order: env `HORUS_<P>_CONNECTOR_PYTHON` > `<dir>/.venv` python if it is a file (dev checkout) > `<venv_dir>/bin/python` (`Scripts/python.exe` on Windows). Entry unchanged. `Connectors::new(root, data_dir)` in `connector_host.rs` passes `data_dir/connectors/<name>/.venv` as `venv_dir`.
 2. **Installer** new `apps/desktop/src-tauri/src/connector_install.rs`: `install(name, paths_info, progress: impl Fn(Step))`. Steps, each a child process with stdout/stderr lines streamed to `progress`:
    1. find system python: `HORUS_SYSTEM_PYTHON` env, else `python3`, else `python` (Windows `py -3`); require >= 3.10 (`<py> -c "import sys;print(sys.version_info[:2]>=(3,10))"`), else fail with a plain message.
