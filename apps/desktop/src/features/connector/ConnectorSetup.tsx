@@ -90,7 +90,8 @@ export function ConnectorSetup({
           <h2>Setup</h2>
           <p>
             Install builds this connector's Python environment under the data folder and downloads
-            the browser. It uses the network only when you click.
+            the Camoufox browser (about 1.3 GB) into Camoufox's own cache, outside the data folder
+            and backups. It uses the network only when you click.
           </p>
         </div>
         <button className="btn btn-quiet" onClick={onCheckAgain} disabled={checking}>
@@ -138,7 +139,7 @@ export function ConnectorSetup({
                   Remove environment
                 </button>
                 <span className="connector-install-hint">
-                  Downloads the pinned packages and the Camoufox browser.
+                  Downloads the pinned packages and about 1.3 GB for the browser. Removing the environment leaves the browser cache.
                 </span>
               </div>
             )}
