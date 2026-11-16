@@ -7,6 +7,6 @@ Integrating PR #11 (Vklass and Google connectors, Organizer, Mail) into Horus. O
 3. [x] `03-secrets-to-keys.md`: Secrets to Keys: the Vklass password becomes a Keys entry "used by Vklass"; browser sessions move to the data folder (0700), out of backups, deleted at sign-out.
 4. [x] `04-experimental-switch.md`: "Experimental connectors" switch in the Vault panel (off by default, gates the Connector area and all spawning) + Setup status panel for missing Python/packages/Camoufox; connector sources bundled in release builds (connectors are NOT left out).
 5. [x] `05-one-click-setup.md`: One-click setup: build a venv in the data dir from system python3, pip install, `camoufox fetch`, so packaged builds work without the checkout. Note: the Camoufox browser lives in its own global cache (platformdirs), outside the data dir; plan 06 documents it.
-6. [ ] Threat model chapter for connectors, README, roadmap and decision docs, and a `pytest` job in CI.
+6. [ ] `06-connector-docs-and-ci.md`: Threat model chapter for connectors, README, roadmap and decision docs, and a `pytest` job in CI.
 
 Not planned yet: Windows support for the door socket and sleep lock; official ICS connector as a fallback.
