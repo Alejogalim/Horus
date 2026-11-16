@@ -8,8 +8,8 @@ Horus protects data **at rest** (a stolen disk, a copied data folder, a stolen b
 
 ## Scope and assumptions
 
-- **In scope (runtime):** vault and key handling (`crates/horus-core/src/vault`), the door (`crates/horus-core/src/door`, `apps/desktop/src-tauri/src/door_server.rs`, `crates/horus-mcp`), Life, collections, Keys, Documents, calendar, mail, Projects stores, backups, the webview and its CSP, the hardening listeners (`apps/desktop/src-tauri/src/hardening`).
-- **Out of scope:** the connectors' own sign-in and sync (`connectors/`), development tooling, tests. How their events and mail reach a paired app is covered in Data flows. CI and release are covered only where they affect what users download.
+- **In scope (runtime):** vault and key handling (`crates/horus-core/src/vault`), the door (`crates/horus-core/src/door`, `apps/desktop/src-tauri/src/door_server.rs`, `crates/horus-mcp`), Life, collections, Keys, Documents, calendar, mail, Projects stores, the connectors (`connectors/`, `apps/desktop/src-tauri/src/connector_host.rs`, `connector_install.rs`), backups, the webview and its CSP, the hardening listeners (`apps/desktop/src-tauri/src/hardening`).
+- **Out of scope:** development tooling and tests. CI and release are covered only where they affect what users download.
 - **Assumptions (confirmed by the owner on 15 Nov 2026 unless marked):** the owner's laptop has full-disk encryption and is physically safe; a collaborator uses a tower PC (disk encryption not stated: assumed **not** encrypted, shared home folder not assumed); the repository will be free and open source, so people the owner does not know may install it later; paired apps are authorised but not fully trusted; Projects are intentionally unencrypted (decision 0004). *Unconfirmed:* whether the cloud switch of any app will be turned on.
 - **Open questions that change the ranking:** does any paired app get the cloud switch; will releases be built and signed by CI; will the tower PC use disk encryption.
 
@@ -26,6 +26,14 @@ Horus protects data **at rest** (a stolen disk, a copied data folder, a stolen b
 - **Backups**: daily copies, optional second folder, retention, one verification each (`crates/horus-core/src/domain/backup.rs`).
 - **Hardening**: one lock path for the Lock button, idle timer, sleep and screen-lock events (`apps/desktop/src-tauri/src/commands.rs` `lock_vault`, `hardening/`).
 - **External editor sessions**: decrypted temporary copy for Word/LibreOffice (`domain/documents/session.rs`).
+
+### Connectors
+
+Vklass and Google run as **child processes with the owner's privileges**. Horus starts them over MCP stdio and never gives them vault keys; their events, messages and notifications are validated against the connector contract before anything is stored. The Vklass username and password are a Keys entry ("Vklass sign-in") and are passed to the process in the initial `configure` call (`connectors/vklass`, `apps/desktop/src-tauri/src/connector_host.rs`).
+
+Browser sessions are bearer tokens. Vklass keeps its session under `<data>/connectors/vklass/session` (0700, outside backups), and sign-out deletes it. Google keeps its profile in the connector's own `.session/` folder (`HORUS_GOOGLE_SESSION_DIR` overrides it), which Horus does not back up; sign-out clears it. The Camoufox browser itself lives in Camoufox's global cache (platformdirs, for example `~/.cache/camoufox`), outside the data folder, so Horus backups and "Remove environment" do not touch it.
+
+The **Experimental connectors** switch is off by default and gates every process spawn and the installer. Requirements are pinned. One-click setup uses the system Python (3.10 or newer) to build `<data>/connectors/<name>/.venv`, installs the pinned requirements with `pip`, and downloads the browser with `camoufox fetch`; the venv sits outside backups and is removed only by "Remove environment". Connector events and mail reach paired apps only through `list_events` (`calendar:read`) and `list_mail` (`mail:read`), and a source the owner marks **Hidden from apps** contributes nothing.
 
 ### Data flows and trust boundaries
 
@@ -143,6 +151,10 @@ flowchart LR
 | TM-008 | Supply chain | Open-source dependency or release channel compromised | Malicious update or dependency | Compromise of every user | All | Exact version pins, Linux CI (`.github/workflows/ci.yml`) | No `cargo audit` or `cargo deny`, no reproducible build, no signed releases, no updater | Add `cargo deny`/`audit` and `pnpm audit` to CI; sign release artifacts; publish checksums; lockfile review; reproducible builds later | CI alerts on advisories | medium | high | high |
 | TM-009 | Local process | D-Bus access | Fake lock signals | Repeated locks | Availability | Lock path only locks, never unlocks (`hardening/`) | None for DoS | Rate-limit auto-locks per minute; show a notice | Log lock reasons | low | low | low |
 | TM-010 | Local process | Network access to `127.0.0.1` | Guess or replay a token | Read within that token's scopes | Door data | Tokens random and hashed, constant-time compare, shared bucket for bad tokens, loopback only | Token in an MCP client config is plain text | Show token only once (done); offer token rotation; document the storage risk of client configs | Log failed auth counts | low | medium | low |
+| TM-011 | Malicious or compromised connector package | A connector file is replaced, or a connector outside the shipped pair is run | Read decrypted data, exfiltrate it, or return hostile content | Compromise of everything the owner's user can read while unlocked | All encrypted assets while unlocked | Only bundled connectors run; the installer accepts only `vklass` and `google`; no vault keys are passed; output is validated against the contract (`connector_install_commands.rs`, `connector_host.rs`) | No signature or checksum of the connector files; `HORUS_<NAME>_CONNECTOR_*` can point at any file in a debug build | Sign the release resources; verify checksums before starting; ignore path overrides in release builds | Log the resolved connector path when a process starts | medium | high | high |
+| TM-012 | Local process, backup tool, or thief | Read access to the data folder or to a connector's `.session/` | Copy a browser profile or `storage_state.json` | Sign in as the owner to Vklass or Google without the password; read mail and calendar | Vklass and Google accounts; mail and calendar | Vklass session is 0700 (file 0600), outside the vault and backups, and deleted at sign-out (`connector_host.rs`, `connectors/vklass/src/vklass/paths.py`); Google profile is git-ignored and cleared at sign-out | The Google profile sits in the connector folder, not the data folder; Camoufox's cache is outside both; same-user copying is not prevented | Move the Google profile under the data folder; encrypt profiles at rest; keep sessions short-lived | Log when a session is loaded, cleared or missing | medium | high | high |
+| TM-013 | Content fetched from Vklass or Google | A paired app holds `calendar:read` or `mail:read`, and its agent follows text | Scraped titles or message bodies carry instructions to the agent | Disclosure or actions within that app's scopes; Keys stay unreachable | Life, collections and Documents within the app's scopes | Read-only scopes; no Keys route; the door returns data and never executes it (`door/calendar.rs`, `door/mail.rs`); bodies are capped and flagged | Connector text is not marked as untrusted or escaped, so agents treat it as content | Describe connector results as untrusted in the tool text and API; keep agent scopes narrow; never auto-approve bulk reads after a mail or calendar read | Watch per-app read volume after connector syncs | high | medium | high |
+| TM-014 | Supply-chain attacker on PyPI, a dependency, or the Camoufox download host | The owner clicks Install with network access | Serve a malicious wheel or browser build | Code execution as the owner; browser profile theft | All local data; connector sessions | Requirements are pinned; the install starts only on an explicit click; the venv is built under the data folder, never as root (`connector_install.rs`, `connectors/*/requirements.txt`, `connectors/*/paths.py` settings) | No hashes in requirements; no checksum on the Camoufox download; `pip` runs with the owner's privileges; the system Python is whatever PATH provides | Add `--require-hashes` pins; verify Camoufox assets; treat system Python as a trusted input; log the installed versions | Compare installed versions against the lock file after an install | medium | high | high |
 
 ## Criticality calibration
 
@@ -167,6 +179,7 @@ flowchart LR
 | `apps/desktop/src-tauri/src/door_server.rs` | Loopback HTTP and socket | TM-002, TM-010 |
 | `apps/desktop/src-tauri/src/hardening/` | Lock triggers and D-Bus | TM-001, TM-009 |
 | `apps/desktop/src-tauri/tauri.conf.json` | CSP and capabilities | TM-007 |
+| `connectors/`, `apps/desktop/src-tauri/src/connector_install.rs` | Connector child processes, browser sessions, pip and Camoufox downloads | TM-011, TM-012, TM-013, TM-014 |
 | `.github/workflows/ci.yml` | What is and is not checked before release | TM-008 |
 
 ## What about spyware such as Pegasus?
@@ -175,8 +188,8 @@ Horus cannot defend against it, and no ordinary application can. Pegasus-class t
 
 ## Quality check
 
-- Entry points covered: door (socket, HTTP, MCP), IPC, importers, previews, editor sessions, projects store, backups, system bus, passphrase entry, release.
-- Each trust boundary appears in a threat: owner session (TM-001), app → door (TM-002, TM-010), disk (TM-004 to TM-006), parsers (TM-007), build to user (TM-008), system bus (TM-009), operating system (TM-003).
+- Entry points covered: door (socket, HTTP, MCP), IPC, importers, previews, editor sessions, connector spawn and install, projects store, backups, system bus, passphrase entry, release.
+- Each trust boundary appears in a threat: owner session (TM-001), app → door (TM-002, TM-010), disk (TM-004 to TM-006), parsers (TM-007), connector → contract (TM-011, TM-013), connector disk (TM-012), download → disk (TM-014), build to user (TM-008), system bus (TM-009), operating system (TM-003).
 - Runtime and CI/release are separated; tests and examples are excluded.
 - Owner clarifications reflected: open-source and future users (TM-008), encrypted laptop disk, unconfirmed tower disk and cloud switch (conditional on TM-002 and TM-006).
 - Open questions are listed in "Scope and assumptions".

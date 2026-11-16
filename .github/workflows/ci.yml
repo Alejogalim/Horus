@@ -51,3 +51,22 @@ jobs:
         run: pnpm lint
       - name: Vitest
         run: pnpm test
+
+  connectors-python:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        connector: [vklass, google]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned requirements and pytest
+        run: pip install -r connectors/${{ matrix.connector }}/requirements.txt pytest
+
+      - name: Connector tests
+        run: python -m pytest connectors/${{ matrix.connector }}/tests

@@ -25,6 +25,11 @@ Self-Managed Memory: a local, encrypted desktop app that keeps your notes, proje
 - "Open in your editor": the file opens in whatever application the computer has (Word, LibreOffice...), and every save becomes a new version automatically. Version history keeps the latest 25 and restores any of them. While a file is open, an unencrypted temporary copy exists; Horus deletes it when you finish, at lock and at exit, but editors may keep their own recovery copies (see `docs/decisions/0006-documents.md`).
 - Folders, tags, Private, trash, and `[[` links from Life pages. Apps read only the extracted text, with their own permission.
 
+**Calendar and Mail** (from Vklass and Google, read-only)
+- Vklass timetable, tests and homework; Gmail threads and Google Classroom deadlines. Each source is read by a local Python connector that drives a pinned Camoufox browser.
+- Off by default: turn on **Experimental connectors** in the Vault panel. The Connector screen then shows a Setup panel that names anything missing and an **Install** button that builds the connector's environment in the app data folder (Python 3.10 or newer, pinned packages, Camoufox) with live progress. Manual steps stay behind "Show manual steps", and "Remove environment" deletes only the data-folder venv.
+- Read-only. Sign in manually where a source requires it. The Vklass username and password live in Keys; browser sessions are bearer tokens in private folders (Vklass in the data folder, Google in its connector folder), outside backups, and are cleared at sign-out. Apps can read events and mail only with the `calendar:read` or `mail:read` scope, and never from a source marked **Hidden from apps**.
+
 **The door for other apps**
 - An MCP server (the `horus-mcp` helper) and a local HTTP API on `127.0.0.1`, both generated from one tool list. Apps are paired with a token shown once, scoped per section, tag, page subtree and collection, rate-limited, logged and revocable, with a per-app cloud switch.
 - Tools: search, semantic search, pages as Markdown, page tree and links, collections and entries, add to Inbox, suggest an edit, changes since a cursor, and the Projects tools (list, graph, notes, tags, links, tours), which also answer while the vault is locked. Keys are never reachable. See [`docs/API.md`](docs/API.md).
@@ -32,7 +37,7 @@ Self-Managed Memory: a local, encrypted desktop app that keeps your notes, proje
 **Vault**
 - Passphrase with Argon2id and a strength meter, SQLCipher database, recovery key, passphrase change, lock on idle, on sleep and on screen lock (Linux), daily backups with an optional second folder, retention and verification, and restore. The threat model is in [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
 
-**Planned:** Calendar (Vklass, Google and your own events, built separately), an editor inside Horus for documents, then release work. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
+**Planned:** an editor inside Horus for documents, then release work. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Development
 
@@ -64,7 +69,7 @@ Your real vault lives in the app data folder (`~/.local/share/app.horus.desktop`
 
 In debug builds these environment variables skip the system dialogs so a flow can be tested unattended: `HORUS_SAVE_DIR` for the single-page and vault Markdown export destinations and for a document export, `HORUS_PICK_FOLDER` for the folder picker used by import and projects, `HORUS_PICK_CSV` for the file chosen by a collection's CSV import, and `HORUS_PICK_FILE` for the file chosen when adding a document. They are ignored in release builds. Editing sessions put their temporary decrypted copy under `$XDG_RUNTIME_DIR` (or `<data dir>/open/` in debug builds without one) and delete it at lock and at exit.
 
-Connectors (the programs that import data from Vklass and Google) are developed separately from the app: start at [`connectors/README.md`](connectors/README.md).
+Connector tests run without the app. Create that connector's virtualenv, install its pinned requirements and `pytest`, then run, for example, `connectors/vklass/.venv/bin/python -m pytest connectors/vklass/tests` (the Google equivalent is `connectors/google/...`). The `connectors-python` CI job does the same for both on every pull request. Start at [`connectors/README.md`](connectors/README.md).
 
 Vaults made with this branch's own early connector migrations (schema versions 3 and 4) must be recreated: those version numbers are now used by the app's own migrations (index and door), so an old connector vault cannot be opened in place.
 

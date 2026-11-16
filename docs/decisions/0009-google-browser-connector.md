@@ -15,9 +15,12 @@ for this connector.
    open a visible Camoufox window on the Gmail inbox. The person signs in,
    including 2FA and any challenge. The Done button closes the window and the
    connector validates the same profile headlessly before saving a marker.
-4. **The profile is persistent** at `connectors/google/.session/profile/` and
-   is git-ignored. It is a bearer token. It is not copied into the vault, logs,
-   backups, or UI state.
+4. **The profile is persistent** at `connectors/google/.session/profile/`
+   (`HORUS_GOOGLE_SESSION_DIR` overrides the folder) and is git-ignored. It is
+   a bearer token. It is not copied into the vault, logs, backups, or UI
+   state. One-click setup (decision 0010) builds the venv under the data
+   folder and downloads Camoufox into its own global cache; neither contains
+   this profile.
 5. **The fingerprint is pinned.** A Camoufox preset is generated once and kept
    in `.session/fingerprint.json`; every headed and headless launch reuses it,
    together with the host OS and `Europe/Stockholm`. Randomly rotating the
@@ -25,7 +28,12 @@ for this connector.
 6. **Read-only first slice.** Gmail inbox threads, Classroom courses, and
    outstanding deadlines. No send, delete, archive, mark read, turn in, or
    comment. No Google-side writes.
-7. **No packaging yet.** Packaging Camoufox and the Python runtime is deferred.
+7. **Packaging.** One-click setup (decision 0010) creates the venv under
+   `<data>/connectors/google/.venv` from the system Python and fetches
+   Camoufox, and the connector sources ship in the release bundle. Python
+   itself is not bundled. The Google profile still sits in the connector's
+   `.session/` folder rather than the data folder; moving it there is a known
+   gap.
 
 ## Why not the alternatives
 

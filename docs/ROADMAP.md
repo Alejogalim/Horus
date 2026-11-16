@@ -55,7 +55,7 @@ What is left to build, organised by feature. Last updated 14 November 2026: Mile
 | Life and the door | Done (Feature 1): MCP and HTTP door with pairing, scopes, Private and a log; Inbox; Markdown export and import; collections; search by meaning; tags, drag to reorder, daily note, quick capture, math, icons, templates |
 | Keys | Done (Feature 3): reveal, copy and clear, generator, label search, opt-in leak check, no door |
 | Documents | Done (Feature 5): encrypted chunked file store, previews (PDF, DOCX/ODT, images, spreadsheets), export of the identical original, versions, open in any editor with automatic save-back, folders, tags, Private, search by words and meaning, and the door with extracted text only |
-| Calendar | Being built separately by a collaborator. Connector contract and fake connector exist in `connectors/` |
+| Calendar | Partly done (Feature 4): own events and a merged calendar, Vklass and Google browser connectors, the door's `list_events` and `list_mail`, source secrets in Keys, the Experimental switch and one-click setup. Change detection, notifications, the Sheets connector and the week/month view are not built |
 | Release | Not started. Linux CI only |
 
 Done before this plan: Milestone 0 (close v0.3: selection box, v0.3 merge, picture drop, calm unlock screen, background indexing) and Milestone 1 (Projects 1.1–1.18). See git history for details.
@@ -183,10 +183,10 @@ Goal: your Vklass timetable, the IB deadlines sheet, Google calendars and your o
 
 | # | Slice | Layers | You will see | Size |
 |---|---|---|---|---|
-| 4.4 | **Connector runner on the fake connector.** Rust starts a connector over MCP stdio, validates every answer, writes events by source and replaces only the covered window. A Sync now button for one test source. | Core Cmd UI Conn | Fake school events in Calendar | L |
+| 4.4 | **Connector runner on the fake connector.** Rust starts a connector over MCP stdio, validates every answer, writes events by source and replaces only the covered window. A Sync now button for one test source. **Done** (`connector_host.rs`). | Core Cmd UI Conn | Fake school events in Calendar | L |
 | 4.5 | **Check: two-week feed test.** Save the Vklass ICS once a day for two weeks and compare around a known cancelled lesson: does it disappear, stay, or get marked? Are UIDs stable? | — | — | S (you) |
 | 4.6 | **Sources panel.** Add a source, fill its fields (secrets in Keys, 3.5), enable, disable, last sync, errors. | DB Core Cmd UI | Add and remove sources yourself | M |
-| 4.7 | **Vklass live.** The `ical` connector with your Vklass link (`includeLectures=true`), synced every 15 minutes and at unlock, with conditional GET. | Conn Core UI | Your real timetable in Horus | M |
+| 4.7 | **Vklass live.** The `ical` connector with your Vklass link (`includeLectures=true`), synced every 15 minutes and at unlock, with conditional GET. **Superseded by decision 0008:** the live connector is the signed-in scraper (timetable, tests and homework) and messages, synced by Horus. | Conn Core UI | Your real timetable in Horus | M |
 
 ### 4C. Changes and notifications
 
@@ -200,9 +200,9 @@ Goal: your Vklass timetable, the IB deadlines sheet, Google calendars and your o
 
 | # | Slice | Layers | You will see | Size |
 |---|---|---|---|---|
-| 4.11 | **Google sign-in.** System browser, loopback, PKCE; token in Keys; short-lived tokens to connectors. | Core Cmd UI | "Connect Google" works | L |
-| 4.12 | **Sheets schedule connector** (friend). Checks the sheet's modified time every 2 minutes and fetches only on change; 4.8 applies. | Conn Core | Edit the IB sheet; Horus updates a minute later | L (friend) + S |
-| 4.13 | **Google Calendar, Classroom and Contacts connectors** (friend). Contacts land in People. | Conn | Every Google calendar and assignment in Horus | L (friend) |
+| 4.11 | **Google sign-in.** System browser, loopback, PKCE; token in Keys; short-lived tokens to connectors. **Done, superseded by decision 0009:** manual sign-in in a headed Camoufox window, no OAuth token. | Core Cmd UI | "Connect Google" works | L |
+| 4.12 | **Sheets schedule connector** (friend). Checks the sheet's modified time every 2 minutes and fetches only on change; 4.8 applies. **Not built:** the browser connectors (0008, 0009) cover Vklass and Google Classroom; the IB sheet still needs its own connector. | Conn Core | Edit the IB sheet; Horus updates a minute later | L (friend) + S |
+| 4.13 | **Google Calendar, Classroom and Contacts connectors** (friend). Contacts land in People. **Partly done, superseded by decision 0009:** one `google` browser connector reads Gmail and Classroom deadlines; Google Calendar and Contacts are not built. | Conn | Every Google calendar and assignment in Horus | L (friend) |
 | 4.14 | **Week and month (Schedule-X).** Spike under WebKitGTK and the CSP first; hand-built grid if it fails. All sources merged, one colour per source, filter by source. | UI | The compact view of all your calendars | L |
 | 4.15 | **Link events and pages.** Notes attached to an event; a page can mention an event. | Core UI | "Prepare for Chem test" next to the test | M |
 
