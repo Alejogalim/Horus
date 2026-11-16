@@ -169,6 +169,8 @@ const COMMANDS: &[&str] = &[
     "connectors_list",
     "connector_status",
     "connectors_requirements",
+    "connector_install",
+    "connector_install_remove",
     "connector_sign_in_start",
     "connector_sign_in_status",
     "connector_sign_in_finish",

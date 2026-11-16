@@ -2,6 +2,8 @@ mod collection_commands;
 mod commands;
 mod connector_check;
 mod connector_host;
+mod connector_install;
+mod connector_install_commands;
 mod document_commands;
 mod door_backend;
 mod door_commands;
@@ -194,6 +196,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::connectors_list,
         commands::connector_status,
         connector_check::connectors_requirements,
+        connector_install_commands::connector_install,
+        connector_install_commands::connector_install_remove,
         commands::connector_sign_in_start,
         commands::connector_sign_in_status,
         commands::connector_sign_in_finish,

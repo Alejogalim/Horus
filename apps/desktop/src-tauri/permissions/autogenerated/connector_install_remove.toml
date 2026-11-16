@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connector-install-remove"
+description = "Enables the connector_install_remove command without any pre-configured scope."
+commands.allow = ["connector_install_remove"]
+
+[[permission]]
+identifier = "deny-connector-install-remove"
+description = "Denies the connector_install_remove command without any pre-configured scope."
+commands.deny = ["connector_install_remove"]

@@ -387,15 +387,25 @@ impl Connectors {
     /// where the browser session lives in a private subfolder outside backups.
     pub fn new(root: &Path, data_dir: &Path) -> Self {
         let enabled = Arc::new(AtomicBool::new(false));
+        let vklass_venv = data_dir.join("connectors").join("vklass").join(".venv");
+        let google_venv = data_dir.join("connectors").join("google").join(".venv");
         Self {
             vklass: ConnectorHost::with_gate(
-                ConnectorPaths::resolve_with("VKLASS", &root.join("vklass")),
+                ConnectorPaths::resolve_with_venv(
+                    "VKLASS",
+                    &root.join("vklass"),
+                    Some(&vklass_venv),
+                ),
                 "Vklass",
                 Some(data_dir.join("connectors").join("vklass").join("session")),
                 Arc::clone(&enabled),
             ),
             google: ConnectorHost::with_gate(
-                ConnectorPaths::resolve_with("GOOGLE", &root.join("google")),
+                ConnectorPaths::resolve_with_venv(
+                    "GOOGLE",
+                    &root.join("google"),
+                    Some(&google_venv),
+                ),
                 "Google",
                 None,
                 Arc::clone(&enabled),

@@ -6592,6 +6592,71 @@ button.twisty:hover {
   word-break: break-word;
   user-select: all;
 }
+.connector-install {
+  display: grid;
+  gap: 0.6rem;
+}
+.connector-install-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  list-style: none;
+}
+.connector-install-steps li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.connector-install-steps li[data-state="done"] .icon {
+  color: var(--muted);
+}
+.connector-install-steps li[data-state="active"] {
+  color: var(--text);
+}
+.connector-install-steps li[data-state="active"] .icon {
+  color: var(--red);
+}
+.connector-install-steps li[data-state="failed"] {
+  color: var(--red);
+}
+.connector-install-log {
+  max-height: 11rem;
+  overflow: auto;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.connector-install-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.connector-install-hint {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.connector-setup-manual {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.connector-setup-manual summary {
+  cursor: pointer;
+  user-select: none;
+}
+.connector-setup-manual .connector-setup-fix {
+  margin-top: 0.4rem;
+}
+
 
 @media (max-width: 720px) {
   .organizer,

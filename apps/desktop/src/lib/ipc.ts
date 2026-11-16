@@ -1264,6 +1264,22 @@ export interface ConnectorRequirements {
   items: ConnectorRequirementItem[];
 }
 
+/** One line of connector install progress. */
+export interface ConnectorInstallProgress {
+  name: string;
+  /** One of `python`, `environment`, `packages`, `browser`. */
+  step: string;
+  /** Null when the step starts; otherwise one line of its output. */
+  line: string | null;
+}
+
+/** The end of an install; `error` carries the failing step and the tail. */
+export interface ConnectorInstallDone {
+  name: string;
+  done: boolean;
+  error: string | null;
+}
+
 export interface SignInStatus {
   state: "idle" | "launching" | "waiting" | "ready" | "finishing" | "closed" | "failed" | string;
   gmail: boolean;
@@ -1331,6 +1347,43 @@ export function onInboxChanged(handler: () => void): Promise<() => void> {
 /** New unread mail reported by a source. Returns the unsubscribe function. */
 export function onInboxNew(handler: (event: InboxNewEvent) => void): Promise<() => void> {
   return listen<InboxNewEvent>("inbox://new", (event) => handler(event.payload));
+}
+
+
+/** One connector install's output line. Returns the unsubscribe function. */
+export function onConnectorInstallProgress(
+  handler: (event: ConnectorInstallProgress) => void,
+): () => void {
+  let stop: (() => void) | null = null;
+  let cancelled = false;
+  void listen<ConnectorInstallProgress>("connector-install-progress", (event) =>
+    handler(event.payload),
+  ).then((unlisten) => {
+    if (cancelled) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
+}
+
+/** The end of one connector install. Returns the unsubscribe function. */
+export function onConnectorInstallDone(
+  handler: (event: ConnectorInstallDone) => void,
+): () => void {
+  let stop: (() => void) | null = null;
+  let cancelled = false;
+  void listen<ConnectorInstallDone>("connector-install-done", (event) =>
+    handler(event.payload),
+  ).then((unlisten) => {
+    if (cancelled) unlisten();
+    else stop = unlisten;
+  });
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
 }
 
 
@@ -2028,6 +2081,12 @@ export const ipc = {
   /** What each connector needs before it can run. Starts no process. */
   connectorsRequirements: async (): Promise<ConnectorRequirements[]> =>
     (await call(commands.connectorsRequirements())).map(toConnectorRequirements),
+  /** Start building one connector's Python environment. Progress comes as events. */
+  connectorInstall: (name: string): Promise<void> =>
+    call(commands.connectorInstall(name)).then(done),
+  /** Delete the data-folder venv; the checkout's own venv is untouched. */
+  connectorInstallRemove: (name: string): Promise<void> =>
+    call(commands.connectorInstallRemove(name)).then(done),
   connectorSignInStart: async (connectorId: string): Promise<SignInStatus> =>
     toSignInStatus(await call(commands.connectorSignInStart(connectorId))),
   connectorSignInStatus: async (connectorId: string): Promise<SignInStatus> =>

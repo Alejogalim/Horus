@@ -440,6 +440,13 @@ export const commands = {
 	 *  while the switch is off: it starts no connector process.
 	 */
 	connectorsRequirements: () => __TAURI_INVOKE<ConnectorRequirementsDto_Serialize[]>("connectors_requirements"),
+	/**
+	 *  Build one connector's Python environment under the data folder. Returns as
+	 *  soon as the work starts; the outcome comes through the done event.
+	 */
+	connectorInstall: (name: string) => __TAURI_INVOKE<null>("connector_install", { name }),
+	/**  Delete the data-folder venv. The checkout's own venv is never touched. */
+	connectorInstallRemove: (name: string) => __TAURI_INVOKE<null>("connector_install_remove", { name }),
 	connectorSignInStart: (connectorId: string) => __TAURI_INVOKE<SignInStatusDto_Serialize>("connector_sign_in_start", { connectorId }),
 	connectorSignInStatus: (connectorId: string) => __TAURI_INVOKE<SignInStatusDto_Serialize>("connector_sign_in_status", { connectorId }),
 	connectorSignInFinish: (connectorId: string) => __TAURI_INVOKE<SignInStatusDto_Serialize>("connector_sign_in_finish", { connectorId }),

@@ -172,6 +172,8 @@
     "allow-connectors-list",
     "allow-connector-status",
     "allow-connectors-requirements",
+    "allow-connector-install",
+    "allow-connector-install-remove",
     "allow-connector-sign-in-start",
     "allow-connector-sign-in-status",
     "allow-connector-sign-in-finish",

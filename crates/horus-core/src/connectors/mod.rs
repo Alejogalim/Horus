@@ -40,16 +40,26 @@ impl ConnectorPaths {
 
     /// Resolve one connector's process using `HORUS_<PREFIX>_CONNECTOR_*`.
     pub fn resolve_with(prefix: &str, default_dir: &Path) -> Self {
+        Self::resolve_with_venv(prefix, default_dir, None)
+    }
+
+    /// Like [`Self::resolve_with`], but with a second place to look for the
+    /// interpreter: the venv a packaged build installs under the data folder.
+    ///
+    /// The order is the env var, then the checkout's own `.venv` when it is a
+    /// file (a development machine keeps using it), then `venv_dir`.
+    pub fn resolve_with_venv(prefix: &str, default_dir: &Path, venv_dir: Option<&Path>) -> Self {
         let dir = std::env::var_os(format!("HORUS_{prefix}_CONNECTOR_DIR"))
             .map(PathBuf::from)
             .unwrap_or_else(|| default_dir.to_path_buf());
         let python = std::env::var_os(format!("HORUS_{prefix}_CONNECTOR_PYTHON"))
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                if cfg!(windows) {
-                    dir.join(".venv").join("Scripts").join("python.exe")
+                let checkout = venv_python(&dir.join(".venv"));
+                if checkout.is_file() {
+                    checkout
                 } else {
-                    dir.join(".venv").join("bin").join("python")
+                    venv_dir.map(venv_python).unwrap_or(checkout)
                 }
             });
         let entry = std::env::var_os(format!("HORUS_{prefix}_CONNECTOR_ENTRY"))
@@ -60,6 +70,15 @@ impl ConnectorPaths {
 
     pub fn available(&self) -> bool {
         self.python.is_file() && self.entry.is_file()
+    }
+}
+
+/// The interpreter inside one venv, on this platform.
+fn venv_python(venv: &Path) -> PathBuf {
+    if cfg!(windows) {
+        venv.join("Scripts").join("python.exe")
+    } else {
+        venv.join("bin").join("python")
     }
 }
 
@@ -88,4 +107,69 @@ pub fn stable_message_id(source_id: &str, external_id: &str) -> String {
         format!("message:{source_id}:{external_id}").as_bytes(),
     )
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock_env() -> std::sync::MutexGuard<'static, ()> {
+        ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[test]
+    fn the_data_dir_venv_is_used_when_the_checkout_has_none() {
+        let _guard = lock_env();
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let prefix = "HORUS_TEST_VENV";
+        std::env::remove_var(format!("HORUS_{prefix}_CONNECTOR_PYTHON"));
+        std::env::remove_var(format!("HORUS_{prefix}_CONNECTOR_DIR"));
+
+        let venv = data.path().join("connectors").join("vklass").join(".venv");
+        let paths =
+            ConnectorPaths::resolve_with_venv(prefix, &root.path().join("vklass"), Some(&venv));
+        assert_eq!(paths.python, venv_python(&venv));
+        assert_eq!(paths.entry, root.path().join("vklass").join("run.py"));
+    }
+
+    #[test]
+    fn a_checkout_venv_wins_over_the_data_dir_one() {
+        let _guard = lock_env();
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let prefix = "HORUS_TEST_CHECKOUT";
+        std::env::remove_var(format!("HORUS_{prefix}_CONNECTOR_PYTHON"));
+        std::env::remove_var(format!("HORUS_{prefix}_CONNECTOR_DIR"));
+
+        let dir = root.path().join("vklass");
+        let checkout = venv_python(&dir.join(".venv"));
+        std::fs::create_dir_all(checkout.parent().unwrap()).unwrap();
+        std::fs::write(&checkout, "#!/bin/sh\n").unwrap();
+
+        let venv = data.path().join("connectors").join("vklass").join(".venv");
+        let paths = ConnectorPaths::resolve_with_venv(prefix, &dir, Some(&venv));
+        assert_eq!(paths.python, checkout, "the dev checkout must keep working");
+    }
+
+    #[test]
+    fn the_python_env_var_still_wins() {
+        let _guard = lock_env();
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let prefix = "HORUS_TEST_ENVWIN";
+        let chosen = root.path().join("custom-python");
+        std::env::set_var(format!("HORUS_{prefix}_CONNECTOR_PYTHON"), &chosen);
+        std::env::remove_var(format!("HORUS_{prefix}_CONNECTOR_DIR"));
+
+        let venv = data.path().join("connectors").join("vklass").join(".venv");
+        let paths =
+            ConnectorPaths::resolve_with_venv(prefix, &root.path().join("vklass"), Some(&venv));
+        assert_eq!(paths.python, chosen);
+        std::env::remove_var(format!("HORUS_{prefix}_CONNECTOR_PYTHON"));
+    }
 }

@@ -10,6 +10,7 @@ import {
   type SignInStatus,
 } from "../../lib/ipc";
 import { ConnectorSetup } from "./ConnectorSetup";
+import { useConnectorInstall } from "./useConnectorInstall";
 import {
   GoogleSessionPanel,
   SIGN_IN_OPEN,
@@ -184,6 +185,10 @@ export function ConnectorScreen({ workspace }: { workspace: Workspace }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the probe runs once on open
     void checkRequirements();
   }, [checkRequirements]);
+
+  const { installs, install, remove } = useConnectorInstall(() => {
+    void checkRequirements();
+  });
 
   useEffect(() => {
     let alive = true;
@@ -513,6 +518,9 @@ export function ConnectorScreen({ workspace }: { workspace: Workspace }) {
               requirements={requirements}
               checking={checking}
               onCheckAgain={() => void checkRequirements()}
+              installs={installs}
+              onInstall={(id) => void install(id)}
+              onRemove={(id) => void remove(id)}
             />
 
             {connectorId === "google" && (
