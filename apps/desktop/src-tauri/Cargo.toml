@@ -1,6 +1,6 @@
 [package]
 name = "horus-desktop"
-version = "0.0.0"
+version = "0.6.0"
 edition.workspace = true
 license.workspace = true
 publish = false
@@ -11,7 +11,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
 base64 = "0.23.1"
-horus-core = { version = "0.0.0", path = "../../../crates/horus-core" }
+horus-core = { version = "0.6.0", path = "../../../crates/horus-core" }
 notify = "=8.2.1"
 open = "=5.3.3"
 secrecy = "0.10.3"
