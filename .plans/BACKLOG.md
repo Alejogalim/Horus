@@ -5,7 +5,8 @@ Integrating PR #11 (Vklass and Google connectors, Organizer, Mail) into Horus. O
 1. [x] `01-integrate-connectors-pr.md`: merge, resolve conflicts, rename his Inbox to Mail, renumber migrations to 12 and 13.
 2. [x] `02-door-calendar-mail.md`: Door: `list_events(from, to)` with scope `calendar:read` and a Mail read tool with `mail:read`; locked and log apply; Private = per-source "Hidden from apps" switch; on by default for new pairings only (existing apps untouched).
 3. [x] `03-secrets-to-keys.md`: Secrets to Keys: the Vklass password becomes a Keys entry "used by Vklass"; browser sessions move to the data folder (0700), out of backups, deleted at sign-out.
-4. [ ] "Experimental" switch in Settings and a status screen when Python or Camoufox is missing; release builds leave browser connectors out until packaged.
-5. [ ] Threat model chapter for connectors, README, roadmap and decision docs, and a `pytest` job in CI.
+4. [ ] `04-experimental-switch.md`: "Experimental connectors" switch in the Vault panel (off by default, gates the Connector area and all spawning) + Setup status panel for missing Python/packages/Camoufox; connector sources bundled in release builds (connectors are NOT left out).
+5. [ ] One-click setup: build a venv in the data dir from system python3, pip install, `camoufox fetch`, so packaged builds work without the checkout.
+6. [ ] Threat model chapter for connectors, README, roadmap and decision docs, and a `pytest` job in CI.
 
 Not planned yet: Windows support for the door socket and sleep lock; official ICS connector as a fallback.
