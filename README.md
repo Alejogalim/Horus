@@ -65,6 +65,17 @@ pnpm lint                                      # ESLint
 pnpm test                                      # Vitest
 ```
 
+### Install on this computer
+
+Linux only. Builds a release copy for the current user, so Horus opens from the app launcher with its icon and needs no terminal or checkout afterwards.
+
+```sh
+scripts/install-local.sh      # build and install
+scripts/uninstall-local.sh    # remove the install; the vault is kept
+```
+
+It installs the app and `horus-mcp` into `~/.local/bin`, the connector sources into `~/.local/lib/Horus/connectors`, and a desktop entry plus icon under `~/.local/share`. The vault data folder (`~/.local/share/app.horus.desktop`) is never touched, so re-running the script only replaces the install.
+
 Your real vault lives in the app data folder (`~/.local/share/app.horus.desktop` on Linux) and survives restarts; the unlock screen shows the exact path.
 
 In debug builds these environment variables skip the system dialogs so a flow can be tested unattended: `HORUS_SAVE_DIR` for the single-page and vault Markdown export destinations and for a document export, `HORUS_PICK_FOLDER` for the folder picker used by import and projects, `HORUS_PICK_CSV` for the file chosen by a collection's CSV import, and `HORUS_PICK_FILE` for the file chosen when adding a document. They are ignored in release builds. Editing sessions put their temporary decrypted copy under `$XDG_RUNTIME_DIR` (or `<data dir>/open/` in debug builds without one) and delete it at lock and at exit.
