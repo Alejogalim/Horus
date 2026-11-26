@@ -16,8 +16,8 @@ connectors.
    keeps its `storage_state.json` under
    `<data>/connectors/vklass/session` (folder 0700, file 0600). The folder is
    never copied into a backup, and sign-out deletes it. Google keeps its
-   profile in the connector's `.session/` folder (`HORUS_GOOGLE_SESSION_DIR`
-   overrides it), which is git-ignored and cleared at sign-out. Camoufox
+   profile under `<data>/connectors/google/session` the same way (0700,
+   `HORUS_GOOGLE_SESSION_DIR` overrides it); sign-out clears it. Camoufox
    itself lives in its global cache (platformdirs, for example
    `~/.cache/camoufox`), outside the data folder, so Horus backups and
    "Remove environment" leave it alone.
@@ -70,15 +70,16 @@ connectors.
   what to install instead of failing at sync time.
 - A packaged build works without a checkout once Install finishes; a
   development checkout keeps using its own `.venv`.
-- The data folder now holds a browser session (Vklass) that must be protected
-  like a password. It is excluded from backups on purpose, so restoring a
-  backup does not restore a sign-in.
+- The data folder now holds browser sessions (Vklass and Google) that must be
+  protected like a password. They are excluded from backups on purpose, so
+  restoring a backup does not restore a sign-in.
 - The Camoufox cache is outside the data folder and outside backups. Neither a
   restore nor "Remove environment" deletes it.
 - Decision 0009's deferred-packaging note is superseded: the installer is the
   packaging path for the Python environment.
-- Known gap: the Google profile still sits in the connector folder rather than
-  the data folder. Moving it there is follow-up work.
+- The Google profile now lives under the data folder like the Vklass session
+  (`HORUS_GOOGLE_SESSION_DIR`); a profile from an older build stays in the
+  connector's `.session/` folder until the owner signs in again.
 
 ## Related
 

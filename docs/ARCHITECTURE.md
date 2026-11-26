@@ -324,7 +324,7 @@ Rules:
 
 - Sync is a full replace inside the window the connector reports as `covered`, not the window Horus asked for: a source with a short range (Vklass reaches 31 days ahead) must not cause older or later events to be deleted.
 - All-day events carry dates; timed events carry date-times with an offset.
-- Connector secrets (links, tokens) are stored in the vault and handed to the connector through `configure` after it starts, never through environment variables or command-line arguments, which other processes can read. Browser sessions are the exception: they are bearer tokens kept on disk in a private folder outside the vault and backups — Vklass under the data folder, the Google profile in its own `.session/` — and deleted at sign-out.
+- Connector secrets (links, tokens) are stored in the vault and handed to the connector through `configure` after it starts, never through environment variables or command-line arguments, which other processes can read. Browser sessions are the exception: they are bearer tokens kept on disk in a private folder outside the vault and backups — Vklass and Google both under `<data>/connectors/<name>/session` — and deleted at sign-out.
 - Horus owns the Google sign-in and passes Google connectors a short-lived access token. (Superseded for the browser-based Google connector by `docs/decisions/0009-google-browser-connector.md`: it signs in manually and reuses a persistent Camoufox profile instead.)
 - Only connectors shipped with Horus run in the first releases. A connector is code running with the user's privileges, so third-party connectors wait until there is a permission and signing story.
 - A connector failure never blocks the app; the source shows an error state and the last good data stays.

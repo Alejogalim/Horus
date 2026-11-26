@@ -38,7 +38,7 @@ The Connector tab exposes **Vklass**, **Google Classroom**, and **Google Gmail**
 groups; the Google groups share this one profile and the session panel.
 
 Never copy the profile or sign-in state into the repo, logs, backups, or UI
-state. `connectors/google/.session/` is git-ignored.
+state. Without `HORUS_GOOGLE_SESSION_DIR` the session falls back to `connectors/google/.session/` (git-ignored); Horus always sets the variable, pointing at its data folder.
 
 ## Tools
 
@@ -104,11 +104,11 @@ have Horus send `refresh: true` on each poll.
 
 | Path | Contents |
 |---|---|
-| `.session/profile/` | Camoufox persistent profile; a bearer token |
-| `.session/fingerprint.json` | pinned Camoufox preset so the identity does not rotate |
-| `.session/settings.json` | `account_index` |
-| `.session/signed_in.json` | marker written after a headless validation |
-| `.session/signin.json` | last sign-in state (no cookies, no page text) |
+| `<session>/profile/` | Camoufox persistent profile; a bearer token |
+| `<session>/fingerprint.json` | pinned Camoufox preset so the identity does not rotate |
+| `<session>/settings.json` | `account_index` |
+| `<session>/signed_in.json` | marker written after a headless validation |
+| `<session>/signin.json` | last sign-in state (no cookies, no page text) |
 
 `clear_session` closes the browser, deletes the profile and marker, and keeps
 the fingerprint so a later sign-in keeps the same identity.
@@ -116,7 +116,7 @@ the fingerprint so a later sign-in keeps the same identity.
 ## Fixtures and checks
 
 `GOOGLE_FIXTURES=1` or `settings.fixtures = "1"` answers every read from
-`fixtures/`; no browser starts. `google\.session\check.json` is local only
+`fixtures/`; no browser starts. `google\.check.json` is local only
 (git-ignored):
 
 ```json
@@ -126,7 +126,7 @@ the fingerprint so a later sign-in keeps the same identity.
 ```powershell
 # From connectors/ so the check harness runs with that folder as its cwd.
 cd ..
-npx -y pnpm@12.18.0 check -- --config google\.session\check.json `
+npx -y pnpm@12.18.0 check -- --config google\check.json `
   --cmd "google\.venv\Scripts\python.exe" -u "google\run.py"
 
 & "google\.venv\Scripts\python.exe" -m unittest discover -s google\tests -v
@@ -141,7 +141,7 @@ A live check needs the dedicated Google account and must not print page content.
 | `GOOGLE_FIXTURES` | unset | `1`: answer from fixtures, no browser |
 | `GOOGLE_LOG_LEVEL` | `INFO` | stderr verbosity |
 | `HORUS_GOOGLE_GMAIL_REFRESH_SECS` | `600` | full Gmail refresh TTL (120-3600) |
-| `HORUS_GOOGLE_SESSION_DIR` | `connectors/google/.session` | profile and state |
+| `HORUS_GOOGLE_SESSION_DIR` | `connectors/google/.session` (dev fallback) | profile and state |
 | `HORUS_GOOGLE_CONNECTOR_DIR` | checkout folder | connector folder Horus uses |
 | `HORUS_GOOGLE_CONNECTOR_PYTHON` | venv python | interpreter Horus starts |
 | `HORUS_GOOGLE_CONNECTOR_ENTRY` | `run.py` | script Horus starts |

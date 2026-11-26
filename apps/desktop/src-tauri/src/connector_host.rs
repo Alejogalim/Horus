@@ -46,8 +46,10 @@ pub struct ConnectorHost {
     paths: ConnectorPaths,
     display_name: String,
     /// Where the connector keeps its browser session, outside every backup.
-    /// `None` for a connector whose session is not managed here (Google).
+    /// `None` for a connector whose session is not managed here.
     session_dir: Option<PathBuf>,
+    /// The env var that tells the connector where its session lives.
+    session_env: &'static str,
     /// The sign-in Horus holds for the unlocked session. Never written anywhere
     /// by this process: it lives in memory until a lock or a sign-out.
     secrets: Mutex<Option<(String, String)>>,
@@ -63,12 +65,14 @@ impl ConnectorHost {
         paths: ConnectorPaths,
         display_name: &str,
         session_dir: Option<PathBuf>,
+        session_env: &'static str,
         enabled: Arc<AtomicBool>,
     ) -> Self {
         Self {
             paths,
             display_name: display_name.to_owned(),
             session_dir,
+            session_env,
             secrets: Mutex::new(None),
             client: Mutex::new(None),
             stop: AtomicBool::new(false),
@@ -86,6 +90,7 @@ impl ConnectorHost {
             },
             "Vklass",
             None,
+            "HORUS_VKLASS_SESSION_DIR",
             Arc::new(AtomicBool::new(true)),
         )
     }
@@ -93,7 +98,17 @@ impl ConnectorHost {
     /// A real host whose gate is on, for the ignored tests that need a venv.
     #[cfg(test)]
     fn enabled(paths: ConnectorPaths, display_name: &str) -> Self {
-        Self::with_gate(paths, display_name, None, Arc::new(AtomicBool::new(true)))
+        Self::with_gate(
+            paths,
+            display_name,
+            None,
+            if display_name == "Google" {
+                "HORUS_GOOGLE_SESSION_DIR"
+            } else {
+                "HORUS_VKLASS_SESSION_DIR"
+            },
+            Arc::new(AtomicBool::new(true)),
+        )
     }
 
     pub fn display_name(&self) -> &str {
@@ -301,7 +316,7 @@ impl ConnectorHost {
             let mut envs: Vec<(&str, &Path)> = Vec::new();
             if let Some(dir) = self.session_dir.as_deref() {
                 create_private_dir(dir)?;
-                envs.push(("HORUS_VKLASS_SESSION_DIR", dir));
+                envs.push((self.session_env, dir));
             }
             let mut client = McpClient::spawn(&self.paths.python, &self.paths.entry, &envs)?;
             client.initialize()?;
@@ -398,6 +413,7 @@ impl Connectors {
                 ),
                 "Vklass",
                 Some(data_dir.join("connectors").join("vklass").join("session")),
+                "HORUS_VKLASS_SESSION_DIR",
                 Arc::clone(&enabled),
             ),
             google: ConnectorHost::with_gate(
@@ -407,7 +423,8 @@ impl Connectors {
                     Some(&google_venv),
                 ),
                 "Google",
-                None,
+                Some(data_dir.join("connectors").join("google").join("session")),
+                "HORUS_GOOGLE_SESSION_DIR",
                 Arc::clone(&enabled),
             ),
             enabled,
@@ -425,6 +442,7 @@ impl Connectors {
                 },
                 "Vklass",
                 None,
+                "HORUS_VKLASS_SESSION_DIR",
                 Arc::clone(&enabled),
             ),
             google: ConnectorHost::with_gate(
@@ -434,6 +452,7 @@ impl Connectors {
                 },
                 "Google",
                 None,
+                "HORUS_GOOGLE_SESSION_DIR",
                 Arc::clone(&enabled),
             ),
             enabled,
