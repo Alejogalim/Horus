@@ -190,6 +190,25 @@ export function OrganizerScreen({
   const [linkedPages, setLinkedPages] = useState<Page[]>([]);
   const [showLinked, setShowLinked] = useState(false);
 
+  // The event a `[[event]]` link asked to open stays selected until the owner
+  // picks something else themselves — no effect mirrors it into state.
+  const selectEvent = useCallback(
+    (eventId: string | null) => {
+      setSelected(eventId);
+      setShowLinked(eventId !== null);
+      if (eventId === null) {
+        setLinkedPages([]);
+      }
+      if (focusEvent !== null) {
+        onFocusEvent(null);
+      }
+    },
+    [focusEvent, onFocusEvent],
+  );
+  // While a link focus is pending it IS the selection; after the owner's own
+  // pick clears it, the local state rules.
+  const activeSelection = focusEvent ?? selected;
+
   const changeView = useCallback((next: CalendarView) => {
     setView(next);
     writeView(next);
@@ -243,21 +262,11 @@ export function OrganizerScreen({
     };
   }, [refresh]);
 
-  // The event a `[[event]]` link opened: select it and show its pages.
-  useEffect(() => {
-    if (!focusEvent) return;
-    setSelected(focusEvent);
-    setShowLinked(true);
-    onFocusEvent(null);
-  }, [focusEvent, onFocusEvent]);
-
   // Pages whose text links the selected event, refetched when it changes.
-  const linkedEventId = selected;
+  // The effect body starts no state: the fetch lands in a callback.
+  const linkedEventId = activeSelection;
   useEffect(() => {
-    if (!linkedEventId) {
-      setLinkedPages([]);
-      return;
-    }
+    if (!linkedEventId) return;
     let cancelled = false;
     ipc
       .eventBacklinks(linkedEventId)
@@ -527,7 +536,7 @@ export function OrganizerScreen({
             </div>
           )}
 
-          {selected && linkedPages.length > 0 && (
+          {activeSelection && linkedPages.length > 0 && (
             <div className="org-changes">
               <button
                 className="btn btn-quiet org-changes-toggle"
@@ -660,8 +669,8 @@ export function OrganizerScreen({
               anchor={anchor}
               events={filtered}
               today={today}
-              selected={selected}
-              onSelect={setSelected}
+              selected={activeSelection}
+              onSelect={selectEvent}
               onOpen={open}
               slotOf={slotOf}
             />
@@ -670,8 +679,8 @@ export function OrganizerScreen({
               anchor={anchor}
               events={filtered}
               today={today}
-              selected={selected}
-              onSelect={setSelected}
+              selected={activeSelection}
+              onSelect={selectEvent}
               onOpen={open}
               slotOf={slotOf}
             />
