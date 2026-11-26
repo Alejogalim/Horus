@@ -29,8 +29,19 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
-    "icon": ["icons/icon.png"],
+    "targets": ["appimage", "deb", "nsis", "msi"],
+    "category": "Productivity",
+    "publisher": "Horus",
+    "shortDescription": "A local-first, encrypted workspace for notes, documents and keys",
+    "longDescription": "Horus is a local-first personal workspace: encrypted notes and daily pages, an encrypted document store, a key safe, and a door that lets your other apps and agents read only what you scoped — never your keys, and nothing while the vault is locked. Calendar and mail come in through pinned local connectors. All data stays on disk under your user, encrypted at rest.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
     "resources": {
       "../../../connectors/vklass/run.py": "connectors/vklass/run.py",
       "../../../connectors/vklass/requirements.txt": "connectors/vklass/requirements.txt",
@@ -38,6 +49,11 @@
       "../../../connectors/google/run.py": "connectors/google/run.py",
       "../../../connectors/google/requirements.txt": "connectors/google/requirements.txt",
       "../../../connectors/google/src/*/*.py": "connectors/google/src/google_connector/"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
     }
   }
 }

@@ -1,0 +1,127 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# The tauri-action step creates (and later publishes) a draft release.
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libssl-dev libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev \
+            libfuse2 patchelf
+
+      # horus-core reaches OpenSSL through the `native-tls` feature of its
+      # fastembed/ureq/ort dependencies (see scripts/test-desktop.ps1 for the
+      # local Windows equivalent). SQLCipher itself is vendored (bundled), so
+      # only this prebuilt OpenSSL is needed.
+      - name: Install OpenSSL (Windows)
+        if: runner.os == 'Windows'
+        run: choco install openssl -y --no-progress
+      - name: Set OpenSSL path (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $openssl = Get-ChildItem "C:\Program Files\OpenSSL-Win64" -ErrorAction SilentlyContinue
+          if (-not $openssl) { $openssl = (Get-Command openssl).Source | Split-Path | Split-Path }
+          "OPENSSL_DIR=$($openssl.FullName)" >> $env:GITHUB_ENV
+
+      - name: Rust toolchain
+        # channel comes from rust-toolchain.toml (1.100.0)
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: pnpm/action-setup@v4 # version comes from package.json `packageManager`
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build and bundle the desktop app into the draft release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v0.0.0-test' }}
+          releaseName: Horus ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v0.0.0-test' }}
+          releaseDraft: true
+          prerelease: false
+          args: ${{ runner.os == 'Linux' && '--bundles appimage,deb' || '--bundles nsis,msi' }}
+
+      # The door helper must sit next to the installed app binary
+      # (door_commands.rs joins "horus-mcp" onto the running exe's parent),
+      # so it ships as a release asset to install alongside the app.
+      - name: Build horus-mcp
+        run: cargo build --release -p horus-mcp
+
+      - name: Upload horus-mcp asset (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: horus-mcp-linux
+          path: target/release/horus-mcp
+
+      - name: Upload horus-mcp asset (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: horus-mcp-windows
+          path: target/release/horus-mcp.exe
+
+  checksums:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download draft release assets and publish SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          tag="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v0.0.0-test' }}"
+          repo="$GITHUB_REPOSITORY"
+          release_json="$(mktemp)"
+          gh api "repos/$repo/releases" --paginate > "$release_json"
+          id="$(jq -r --arg t "$tag" 'map(select(.tag_name == $t and .draft)) | first | .id // empty' "$release_json")"
+          if [ -z "$id" ]; then
+            echo "no draft release for $tag yet; skipping SHA256SUMS" >&2
+            exit 0
+          fi
+          mkdir assets
+          gh api "repos/$repo/releases/$id/assets" > "assets.json"
+          jq -r '.[].name' assets.json | while read -r name; do
+            jq -r --arg n "$name" '.[] | select(.name == $n) | .browser_download_url' assets.json \
+              | while read -r url; do curl -sL -o "assets/$name" "$url"; done
+          done
+          cd assets
+          sha256sum * > SHA256SUMS
+          cd ..
+          url="$(jq -r --arg n SHA256SUMS '.[] | select(.name == "SHA256SUMS") | .browser_download_url' assets.json)"
+          if [ -n "$url" ]; then
+            asset_id="$(jq -r --arg n SHA256SUMS '.[] | select(.name == "SHA256SUMS") | .id' assets.json)"
+            gh api -X DELETE "repos/$repo/releases/assets/$asset_id"
+          fi
+          gh release upload "$tag" --clobber assets/SHA256SUMS --repo "$repo"
