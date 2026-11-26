@@ -19,6 +19,7 @@ import {
   writeView,
   type CalendarView,
 } from "./organizerViews";
+import { requestOpenPage, setEventTitles } from "../../lib/pageTitles";
 import {
   IpcCallError,
   ipc,
@@ -26,9 +27,12 @@ import {
   type OrganizerChange,
   type OrganizerEvent,
   type OrganizerSource,
+  type Page,
 } from "../../lib/ipc";
 
 const REFRESH_MS = 60_000;
+/** Upcoming events the `[[` menu and the linked-pages panel read. */
+const UPCOMING_LINK_LIMIT = 30;
 const DAYS_BACK = 7;
 const DAYS_AHEAD = 60;
 /// The most chips a month cell draws before it counts the rest.
@@ -159,9 +163,14 @@ function readableError(error: unknown): string {
 export function OrganizerScreen({
   workspace,
   connectorsEnabled,
+  focusEvent,
+  onFocusEvent,
 }: {
   workspace: Workspace;
   connectorsEnabled: boolean;
+  /** An event a `[[event]]` link asked to open; null clears it. */
+  focusEvent: string | null;
+  onFocusEvent: (eventId: string | null) => void;
 }) {
   const { report, sidebarOpen } = workspace;
   const range = useMemo(() => ({ from: isoDate(-DAYS_BACK), to: isoDate(DAYS_AHEAD) }), []);
@@ -177,6 +186,9 @@ export function OrganizerScreen({
   const [anchor, setAnchor] = useState(() => isoDate(0));
   const [selected, setSelected] = useState<string | null>(null);
   const [hiddenSources, setHiddenSources] = useState<string[]>([]);
+  /** Pages whose text links the focused event, with their titles. */
+  const [linkedPages, setLinkedPages] = useState<Page[]>([]);
+  const [showLinked, setShowLinked] = useState(false);
 
   const changeView = useCallback((next: CalendarView) => {
     setView(next);
@@ -186,7 +198,7 @@ export function OrganizerScreen({
   const refresh = useCallback(
     async (quiet = false) => {
       try {
-        const [nextEvents, nextSources, nextStatus, nextChanges] = await Promise.all([
+        const [nextEvents, nextSources, nextStatus, nextChanges, upcoming] = await Promise.all([
           ipc.organizerEventsAll(range.from, range.to),
           ipc.sourceList(),
           ipc.vklassStatus().catch((error: unknown) => {
@@ -202,10 +214,13 @@ export function OrganizerScreen({
             throw error;
           }),
           ipc.organizerChanges(VKLASS_SOURCE_ID),
+          ipc.organizerEventList(UPCOMING_LINK_LIMIT).catch(() => []),
         ]);
         setEvents(nextEvents);
         setSources(nextSources);
         setChanges(nextChanges);
+        // Titles for `[[event]]` links everywhere in the app, live with syncs.
+        setEventTitles(upcoming.map((event) => ({ id: event.id, title: event.title })));
         setSource(nextSources.find((candidate) => candidate.id === VKLASS_SOURCE_ID) ?? null);
         setStatus(nextStatus);
       } catch {
@@ -227,6 +242,35 @@ export function OrganizerScreen({
       window.clearInterval(timer);
     };
   }, [refresh]);
+
+  // The event a `[[event]]` link opened: select it and show its pages.
+  useEffect(() => {
+    if (!focusEvent) return;
+    setSelected(focusEvent);
+    setShowLinked(true);
+    onFocusEvent(null);
+  }, [focusEvent, onFocusEvent]);
+
+  // Pages whose text links the selected event, refetched when it changes.
+  const linkedEventId = selected;
+  useEffect(() => {
+    if (!linkedEventId) {
+      setLinkedPages([]);
+      return;
+    }
+    let cancelled = false;
+    ipc
+      .eventBacklinks(linkedEventId)
+      .then((pages) => {
+        if (!cancelled) setLinkedPages(pages);
+      })
+      .catch(() => {
+        if (!cancelled) setLinkedPages([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [linkedEventId]);
 
   const sync = useCallback(async () => {
     if (!connectorsEnabled) {
@@ -476,6 +520,34 @@ export function OrganizerScreen({
                         {CHANGE_KIND_LABEL[change.kind] ?? "Changed"}
                       </span>
                       <span className="org-change-line">{changeLine(change)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {selected && linkedPages.length > 0 && (
+            <div className="org-changes">
+              <button
+                className="btn btn-quiet org-changes-toggle"
+                onClick={() => setShowLinked((open) => !open)}
+                aria-expanded={showLinked}
+              >
+                <Icon name="organizer" />
+                Linked pages ({linkedPages.length})
+              </button>
+              {showLinked && (
+                <ul className="org-changes-list">
+                  {linkedPages.map((page) => (
+                    <li className="org-change" key={page.id}>
+                      <span className="org-change-kind">Page</span>
+                      <button
+                        className="org-change-line org-linked-page"
+                        onClick={() => requestOpenPage(page.id)}
+                      >
+                        {page.title || "Untitled"}
+                      </button>
                     </li>
                   ))}
                 </ul>

@@ -25,8 +25,10 @@ import { createUpdateBatcher } from "../../lib/updateBatcher";
 import { toMarkdown, type DocNode } from "../../lib/markdown";
 import {
   allDocumentTitles,
+  allEventTitles,
   allPageTitles,
   documentTitle,
+  eventTitle,
   EXPORT_PAGE,
   pageTitle,
   requestOpenPage,
@@ -135,7 +137,7 @@ export const PageEditor = memo(function PageEditor({
     const onExport = () => {
       const editor = editorRef.current;
       if (!editor) return;
-      const markdown = toMarkdown(titleNow, editor.getJSON() as DocNode, pageTitle, documentTitle);
+      const markdown = toMarkdown(titleNow, editor.getJSON() as DocNode, pageTitle, documentTitle, eventTitle);
       ipc.exportMarkdown(titleNow || "Untitled", markdown).then(
         (saved) => {
           if (saved) onReport("Exported. The file is a plain, unencrypted copy of this page.");
@@ -407,13 +409,14 @@ function Surface({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const items = slash ? filterCommands(slash.query, inTable) : [];
-  /** Pages first, then documents; both are linked with the same node. */
+  /** Pages, then documents, then upcoming events; all use the same node. */
   const pageChoices = linkMenu
     ? [
         ...allPageTitles()
           .filter((candidate) => candidate.id !== pageId)
-          .map((candidate) => ({ ...candidate, document: false })),
-        ...allDocumentTitles().map((candidate) => ({ ...candidate, document: true })),
+          .map((candidate) => ({ ...candidate, document: false, event: false })),
+        ...allDocumentTitles().map((candidate) => ({ ...candidate, document: true, event: false })),
+        ...allEventTitles().map((candidate) => ({ ...candidate, document: false, event: true })),
       ]
         .filter((candidate) => candidate.title.toLowerCase().includes(linkMenu.query.toLowerCase()))
         .slice(0, MAX_LINK_CHOICES)
@@ -481,7 +484,7 @@ function Surface({
 
   const choosePage = (
     editor: Editor,
-    target: { id: string; title: string; document: boolean },
+    target: { id: string; title: string; document: boolean; event: boolean },
     state: SlashState,
   ) => {
     editor
@@ -491,9 +494,11 @@ function Surface({
       .insertContent([
         {
           type: "pageLink",
-          attrs: target.document
-            ? { pageId: "", documentId: target.id, label: target.title }
-            : { pageId: target.id, documentId: "", label: target.title },
+          attrs: target.event
+            ? { pageId: "", documentId: "", eventId: target.id, label: target.title }
+            : target.document
+              ? { pageId: "", documentId: target.id, label: target.title }
+              : { pageId: target.id, documentId: "", label: target.title },
         },
         { type: "text", text: " " },
       ])
@@ -694,7 +699,7 @@ function Surface({
           ref={menuRef}
           className="slash"
           role="listbox"
-          aria-label="Link to a page or document"
+          aria-label="Link to a page, document or event"
           data-above={linkMenu.above || undefined}
           style={{ left: linkMenu.left, top: linkMenu.top }}
           onMouseDown={(event) => event.preventDefault()}
@@ -702,8 +707,8 @@ function Surface({
           {pageChoices.length === 0 && (
             <p className="slash-empty">
               {linkMenu.query
-                ? `No page or document called “${linkMenu.query}”`
-                : "No other pages or documents to link to yet"}
+                ? `No page, document or event called “${linkMenu.query}”`
+                : "No other pages, documents or events to link to yet"}
             </p>
           )}
           {pageChoices.map((target, index) => (
@@ -716,7 +721,11 @@ function Surface({
               onClick={() => choosePage(editor, target, linkMenu)}
             >
               <span className="slash-label">
-                {target.document ? `\u{1F4C4} ${target.title}` : target.title}
+                {target.event
+                  ? `\u{1F5D3} ${target.title}`
+                  : target.document
+                    ? `\u{1F4C4} ${target.title}`
+                    : target.title}
               </span>
             </button>
           ))}

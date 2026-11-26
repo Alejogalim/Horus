@@ -31,6 +31,7 @@ import {
 import {
   EXPORT_PAGE,
   OPEN_DOCUMENT,
+  OPEN_ORGANIZER,
   OPEN_PAGE,
   setDocumentTitles,
   setPageTitles,
@@ -117,6 +118,8 @@ export function Shell() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   /** The document open in Documents, if any. */
   const [selectedDocument, setSelectedDocument] = useState<string | null>(null);
+  /** An event to focus in the Organizer, from a `[[event]]` link. */
+  const [selectedEvent, setSelectedEvent] = useState<string | null>(null);
   /** Live documents, for Ctrl+K and for `[[document]]` links in pages. */
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -334,6 +337,12 @@ export function Shell() {
     setSelectedDocument(documentId);
   }, []);
 
+  /** Opens the Organizer at one event, from a `[[event]]` link in a page. */
+  const openEvent = useCallback((eventId: string) => {
+    setSection("organizer");
+    setSelectedEvent(eventId);
+  }, []);
+
   const newPage = useCallback(
     async (projectId: string | null = null, parentId: string | null = null) => {
       try {
@@ -474,6 +483,12 @@ export function Shell() {
     window.addEventListener(OPEN_DOCUMENT, onOpen);
     return () => window.removeEventListener(OPEN_DOCUMENT, onOpen);
   }, [openDocument]);
+
+  useEffect(() => {
+    const onOpen = (event: Event) => openEvent((event as CustomEvent<string>).detail);
+    window.addEventListener(OPEN_ORGANIZER, onOpen);
+    return () => window.removeEventListener(OPEN_ORGANIZER, onOpen);
+  }, [openEvent]);
 
   // The editor's slash menu asks for the template picker.
   useEffect(() => {
@@ -1163,7 +1178,12 @@ export function Shell() {
           onReport={report}
         />
       ) : section === "organizer" ? (
-        <OrganizerScreen workspace={workspace} connectorsEnabled={experimental} />
+        <OrganizerScreen
+          workspace={workspace}
+          connectorsEnabled={experimental}
+          focusEvent={selectedEvent}
+          onFocusEvent={setSelectedEvent}
+        />
       ) : section === "mail" ? (
         <MailScreen workspace={workspace} connectorsEnabled={experimental} />
       ) : (

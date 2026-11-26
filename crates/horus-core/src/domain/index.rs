@@ -44,6 +44,7 @@ pub struct PageGraph {
 pub(super) struct Extracted {
     pub text: String,
     pub links: Vec<Uuid>,
+    pub events: Vec<Uuid>,
     pub tags: Vec<String>,
 }
 
@@ -65,6 +66,8 @@ pub(super) fn extract(state: &[u8]) -> Result<Extracted> {
     }
     out.links.sort();
     out.links.dedup();
+    out.events.sort();
+    out.events.dedup();
     out.tags = tags_in(&out.text);
     Ok(out)
 }
@@ -83,6 +86,12 @@ fn walk<T: ReadTxn>(node: &XmlOut, txn: &T, out: &mut Extracted) {
                 if let Some(Out::Any(Any::String(id))) = element.get_attribute(txn, "pageId") {
                     if let Ok(id) = Uuid::parse_str(&id) {
                         out.links.push(id);
+                    }
+                }
+                // A `[[event]]` link carries only the event's id.
+                if let Some(Out::Any(Any::String(id))) = element.get_attribute(txn, "eventId") {
+                    if let Ok(id) = Uuid::parse_str(&id) {
+                        out.events.push(id);
                     }
                 }
                 if let Some(Out::Any(Any::String(label))) = element.get_attribute(txn, "label") {
@@ -195,6 +204,11 @@ impl Workspace {
              (SELECT id FROM pages WHERE deleted_at IS NOT NULL)",
             [],
         )?;
+        tx.execute(
+            "DELETE FROM event_links WHERE page_id IN
+             (SELECT id FROM pages WHERE deleted_at IS NOT NULL)",
+            [],
+        )?;
         let indexed = stale.len();
         for (id, title, updated_at) in stale {
             let page_id = parse_uuid(0, &id)?;
@@ -210,6 +224,13 @@ impl Workspace {
                 tx.execute(
                     "INSERT OR IGNORE INTO page_links (source_id, target_id) VALUES (?1, ?2)",
                     params![id, target.to_string()],
+                )?;
+            }
+            tx.execute("DELETE FROM event_links WHERE page_id = ?1", [&id])?;
+            for event in &content.events {
+                tx.execute(
+                    "INSERT OR IGNORE INTO event_links (page_id, event_id) VALUES (?1, ?2)",
+                    params![id, event.to_string()],
                 )?;
             }
             tx.execute("DELETE FROM page_tags WHERE page_id = ?1", [&id])?;
@@ -272,6 +293,22 @@ impl Workspace {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Live pages whose text links to the schedule event `event_id`.
+    pub fn event_backlinks(&mut self, event_id: Uuid) -> Result<Vec<PageSummary>> {
+        self.refresh_index()?;
+        let columns = PAGE_COLUMNS
+            .split(", ")
+            .map(|c| format!("p.{c}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut stmt = self.store.conn().prepare(&format!(
+            "SELECT {columns} FROM event_links l JOIN pages p ON p.id = l.page_id
+             WHERE l.event_id = ?1 AND p.deleted_at IS NULL ORDER BY p.id"
+        ))?;
+        let rows = stmt.query_map([event_id.to_string()], super::summary_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// Every link between live pages and every tag, for the graph.
     pub fn page_graph(&mut self) -> Result<PageGraph> {
         self.refresh_index()?;
@@ -314,14 +351,31 @@ mod tests {
     }
 
     /// A Yjs update shaped like the editor's: paragraphs of text, each
-    /// optionally followed by a link to another page.
+    /// optionally followed by a link to another page or an event.
     fn page_update(paragraphs: &[(&str, Option<Uuid>)]) -> Vec<u8> {
+        page_update_with_events(paragraphs, &[])
+    }
+
+    /// The same, with `[[event]]` links carrying only the event's id.
+    fn page_update_with_events(paragraphs: &[(&str, Option<Uuid>)], events: &[Uuid]) -> Vec<u8> {
         let doc = Doc::new();
         let fragment = doc.get_or_insert_xml_fragment(FRAGMENT);
         let mut txn = doc.transact_mut();
+        let mut events = events.iter();
         for (text, link) in paragraphs {
             let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
             paragraph.push_back(&mut txn, XmlTextPrelim::new(*text));
+            if let Some(event) = events.next() {
+                let attrs: HashMap<&str, String> = HashMap::from([
+                    ("eventId", event.to_string()),
+                    ("label", "EventTitle".to_owned()),
+                ]);
+                let element = paragraph.push_back(&mut txn, XmlElementPrelim::empty(PAGE_LINK));
+                for (key, value) in attrs {
+                    element.insert_attribute(&mut txn, key, value);
+                }
+                continue;
+            }
             if let Some(target) = link {
                 let attrs: HashMap<&str, String> = HashMap::from([
                     ("pageId", target.to_string()),
@@ -466,5 +520,53 @@ mod tests {
         ws.trash_page(a.id).unwrap();
         assert!(ws.backlinks(b.id).unwrap().is_empty());
         assert_eq!(ws.page_graph().unwrap(), PageGraph::default());
+    }
+
+    #[test]
+    fn event_links_fill_the_table_and_answer_backlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let a = ws.create_page("A", None, None).unwrap();
+        let event = Uuid::now_v7();
+        ws.append_update(
+            a.id,
+            &page_update_with_events(&[("Before the ", None), ("revision", None)], &[event]),
+        )
+        .unwrap();
+
+        let linked = |ws: &Workspace| -> Option<Uuid> {
+            ws.store()
+                .conn()
+                .query_row(
+                    "SELECT event_id FROM event_links WHERE page_id = ?1",
+                    [a.id.to_string()],
+                    |r| r.get::<_, String>(0),
+                )
+                .map(|id| parse_uuid(0, &id).unwrap())
+                .ok()
+        };
+        ws.refresh_index().unwrap();
+        assert_eq!(linked(&ws), Some(event));
+        assert_eq!(
+            ws.event_backlinks(event)
+                .unwrap()
+                .iter()
+                .map(|p| p.id)
+                .collect::<Vec<_>>(),
+            [a.id]
+        );
+        assert!(ws.event_backlinks(Uuid::now_v7()).unwrap().is_empty());
+
+        // The trash removes the page's rows.
+        ws.trash_page(a.id).unwrap();
+        ws.refresh_index().unwrap();
+        assert_eq!(
+            ws.store()
+                .conn()
+                .query_row("SELECT COUNT(*) FROM event_links", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
     }
 }

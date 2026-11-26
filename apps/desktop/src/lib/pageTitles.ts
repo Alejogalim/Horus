@@ -9,6 +9,8 @@ let titles = new Map<string, string>();
 let icons = new Map<string, string | null>();
 /** Document ids to their names, for `[[document]]` links. */
 let documents = new Map<string, string>();
+/** Event ids to their titles, for `[[event]]` links. */
+let events = new Map<string, string>();
 const listeners = new Set<() => void>();
 
 export function setPageTitles(pages: Page[]): void {
@@ -71,3 +73,25 @@ export const EXPORT_PAGE = "horus:export-page";
 
 /** Asks the shell to open the template picker. */
 export const TEMPLATE_EVENT = "horus:template";
+
+/** The title of a schedule event, or undefined when it is not in the vault. */
+export function eventTitle(eventId: string): string | undefined {
+  return events.get(eventId);
+}
+
+/** Every event the schedule knows, for the `[[` menu. */
+export function allEventTitles(): { id: string; title: string }[] {
+  return [...events].map(([id, title]) => ({ id, title }));
+}
+
+/** Replaces the event titles links resolve against. */
+export function setEventTitles(items: { id: string; title: string }[]): void {
+  events = new Map(items.map((item) => [item.id, item.title]));
+  for (const listener of listeners) listener();
+}
+
+/** Asks the shell to show the Organizer with one event selected. */
+export const OPEN_ORGANIZER = "horus:open-organizer";
+export function requestOpenOrganizer(eventId: string): void {
+  window.dispatchEvent(new CustomEvent<string>(OPEN_ORGANIZER, { detail: eventId }));
+}

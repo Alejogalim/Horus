@@ -22,6 +22,7 @@ import {
   pageIcon,
   pageTitle,
   requestOpenDocument,
+  requestOpenOrganizer,
   requestOpenPage,
 } from "../../lib/pageTitles";
 import { pageIconGlyph } from "./PageIcon";
@@ -161,6 +162,11 @@ export const PageLink = Node.create({
         parseHTML: (element) => element.getAttribute("data-document-id") ?? "",
         renderHTML: (attributes) => ({ "data-document-id": attributes.documentId as string }),
       },
+      eventId: {
+        default: "",
+        parseHTML: (element) => element.getAttribute("data-event-id") ?? "",
+        renderHTML: (attributes) => ({ "data-event-id": attributes.eventId as string }),
+      },
       label: {
         default: "",
         parseHTML: (element) => element.textContent ?? "",
@@ -168,7 +174,7 @@ export const PageLink = Node.create({
       },
     };
   },
-  parseHTML: () => [{ tag: "a[data-page-id], a[data-document-id]" }],
+  parseHTML: () => [{ tag: "a[data-page-id], a[data-document-id], a[data-event-id]" }],
   renderHTML: ({ node, HTMLAttributes }) => [
     "a",
     mergeAttributes(HTMLAttributes, { class: "page-link" }),
@@ -179,9 +185,18 @@ export const PageLink = Node.create({
     return ({ node }) => {
       const pageId = String(node.attrs.pageId);
       const documentId = String(node.attrs.documentId ?? "");
+      const eventId = String(node.attrs.eventId ?? "");
       const dom = document.createElement("a");
       dom.className = "page-link";
       const paint = () => {
+        if (eventId) {
+          // The event's title is read from the page's own text, so it is
+          // honest even when the schedule is not in the vault's sync window.
+          const title = String(node.attrs.label) || "Event";
+          dom.textContent = `\u{1F5D3} ${title}`;
+          dom.title = "Open in the Organizer";
+          return;
+        }
         if (documentId) {
           const name = documentTitle(documentId);
           dom.textContent = `\u{1F4C4} ${name ?? (String(node.attrs.label) || "Untitled")}`;
@@ -199,7 +214,9 @@ export const PageLink = Node.create({
       const stop = onPageTitles(paint);
       dom.addEventListener("click", (event) => {
         event.preventDefault();
-        if (documentId) {
+        if (eventId) {
+          requestOpenOrganizer(eventId);
+        } else if (documentId) {
           if (documentTitle(documentId) !== undefined) requestOpenDocument(documentId);
         } else if (pageTitle(pageId) !== undefined) {
           requestOpenPage(pageId);

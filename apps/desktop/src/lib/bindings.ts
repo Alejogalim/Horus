@@ -149,6 +149,8 @@ export const commands = {
 	search: (query: string) => __TAURI_INVOKE<SearchHitDto_Serialize[]>("search", { query }),
 	/**  Pages that link to this one. */
 	pageBacklinks: (pageId: string) => __TAURI_INVOKE<PageDto_Serialize[]>("page_backlinks", { pageId }),
+	/**  Pages whose text links to a schedule event. */
+	eventBacklinks: (eventId: string) => __TAURI_INVOKE<PageDto_Serialize[]>("event_backlinks", { eventId }),
 	/**  Links between pages and their tags, for the graph. */
 	pageGraph: () => __TAURI_INVOKE<PageGraphDto>("page_graph"),
 	/**
@@ -434,6 +436,12 @@ export const commands = {
 	 *  wider than the screen's own two months.
 	 */
 	organizerEventsAll: (from: string, to: string) => __TAURI_INVOKE<VisibleEventDto_Serialize[]>("organizer_events_all", { from, to }),
+	/**
+	 *  Upcoming events the `[[` menu can offer as link targets, `limit` starting
+	 *  from today, across every source. Not the merged calendar's hidden rule:
+	 *  the menu names events in the owner's own vault.
+	 */
+	organizerEventList: (limit: number) => __TAURI_INVOKE<EventDto_Serialize[]>("organizer_event_list", { limit }),
 	/**
 	 *  What changed at this source's syncs, newest first. The "What changed"
 	 *  list the Organizer shows; it grows as syncs detect changes and the

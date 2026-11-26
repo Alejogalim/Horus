@@ -34,6 +34,7 @@ struct Fixture {
     title: String,
     pages: BTreeMap<String, String>,
     documents: BTreeMap<String, String>,
+    events: BTreeMap<String, String>,
     doc: Json,
 }
 
@@ -59,6 +60,15 @@ fn load(name: &str) -> Fixture {
                 documents
                     .iter()
                     .map(|(id, name)| (id.clone(), name.as_str().unwrap_or("").to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        events: json["events"]
+            .as_object()
+            .map(|events| {
+                events
+                    .iter()
+                    .map(|(id, title)| (id.clone(), title.as_str().unwrap_or("").to_owned()))
                     .collect()
             })
             .unwrap_or_default(),
@@ -197,6 +207,10 @@ fn document_titles(fixture: &Fixture) -> impl Fn(Uuid) -> Option<String> + '_ {
     move |id: Uuid| fixture.documents.get(&id.to_string()).cloned()
 }
 
+fn event_titles(fixture: &Fixture) -> impl Fn(Uuid) -> Option<String> + '_ {
+    move |id: Uuid| fixture.events.get(&id.to_string()).cloned()
+}
+
 #[test]
 fn every_fixture_exports_the_same_markdown_as_the_typescript_converter() {
     let names = names();
@@ -208,9 +222,11 @@ fn every_fixture_exports_the_same_markdown_as_the_typescript_converter() {
         let state = to_state(&fixture);
         let titles = titles(&fixture);
         let document_titles = document_titles(&fixture);
+        let event_titles = event_titles(&fixture);
         let options = MarkdownOptions {
             titles: Some(&titles),
             document_titles: Some(&document_titles),
+            event_titles: Some(&event_titles),
             ..MarkdownOptions::default()
         };
         let markdown = page_markdown(&fixture.title, &state, &options).unwrap();
@@ -224,9 +240,11 @@ fn the_body_export_leaves_the_title_out() {
     let state = to_state(&fixture);
     let titles = titles(&fixture);
     let document_titles = document_titles(&fixture);
+    let event_titles = event_titles(&fixture);
     let options = MarkdownOptions {
         titles: Some(&titles),
         document_titles: Some(&document_titles),
+        event_titles: Some(&event_titles),
         ..MarkdownOptions::default()
     };
     let body = markdown::page_to_markdown(&state, &options).unwrap();

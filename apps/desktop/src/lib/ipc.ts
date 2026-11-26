@@ -1679,6 +1679,9 @@ export const ipc = {
     toSemanticStatus(await call(commands.semanticRebuild())),
   pageBacklinks: async (pageId: string): Promise<Page[]> =>
     (await call(commands.pageBacklinks(pageId))).map(toPage),
+  /** Pages whose text links to a schedule event. */
+  eventBacklinks: async (eventId: string): Promise<Page[]> =>
+    (await call(commands.eventBacklinks(eventId))).map(toPage),
   pageGraph: async (): Promise<PageGraph> => {
     const graph = await call(commands.pageGraph());
     return {
@@ -2134,6 +2137,9 @@ export const ipc = {
   /** Every source's events between two days, for the merged calendar. */
   organizerEventsAll: async (from: string, to: string): Promise<OrganizerEvent[]> =>
     (await call(commands.organizerEventsAll(from, to))).map(toVisibleEvent),
+  /** Upcoming events for the `[[` menu, today onward, every source. */
+  organizerEventList: async (limit = 30): Promise<OrganizerEvent[]> =>
+    (await call(commands.organizerEventList(limit))).map(toEvent),
   organizerSyncNow: async (): Promise<SyncResult> => toSync(await call(commands.organizerSyncNow())),
   /** What changed at a source's syncs, newest first. */
   organizerChanges: async (sourceId: string): Promise<OrganizerChange[]> =>

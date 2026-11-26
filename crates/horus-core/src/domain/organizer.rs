@@ -381,6 +381,41 @@ impl Workspace {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Every source's events, including the ones apps may not see, between
+    /// two days. The owner's own `[[` menu reads this; the door does not.
+    pub fn list_events_all(&self, from: &str, to: &str) -> Result<Vec<OrganizerEvent>> {
+        let from_date = parse_date(from)?;
+        let to_date = parse_date(to)?;
+        if from_date > to_date {
+            return Err(Error::InvalidInput("list window is reversed".into()));
+        }
+        let mut stmt = self.store.conn().prepare(
+            "SELECT id, external_id, title, all_day, start_at, end_at, start_date,
+                    kind, cancelled, location, description, url
+             FROM events
+             WHERE deleted_at IS NULL
+               AND start_date >= ?1 AND start_date <= ?2
+             ORDER BY start_ms, id",
+        )?;
+        let rows = stmt.query_map(params![from, to], |r| {
+            Ok(OrganizerEvent {
+                id: r.get(0)?,
+                external_id: r.get(1)?,
+                title: r.get(2)?,
+                all_day: r.get(3)?,
+                start: r.get(4)?,
+                end: r.get(5)?,
+                start_date: r.get(6)?,
+                kind: r.get(7)?,
+                cancelled: r.get(8)?,
+                location: r.get(9)?,
+                description: r.get(10)?,
+                url: r.get(11)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// Record the outcome of one sync attempt.
     pub fn record_sync(&mut self, source_id: &str, ok: bool, message: Option<&str>) -> Result<()> {
         let (now, hlc) = self.clock.tick();

@@ -21,6 +21,8 @@ interface Fixture {
   pages: Record<string, string>;
   /** Document id to current name, for `[[document]]` links. */
   documents?: Record<string, string>;
+  /** Event id to current title, for `[[event]]` links. */
+  events?: Record<string, string>;
   doc: DocNode;
 }
 
@@ -52,6 +54,7 @@ describe("the shared Markdown fixtures", () => {
         fixture.doc,
         (id) => fixture.pages[id],
         (id) => fixture.documents?.[id],
+        (id) => fixture.events?.[id],
       );
       expect(markdown).toBe(expected);
     });

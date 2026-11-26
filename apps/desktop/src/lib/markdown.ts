@@ -21,7 +21,12 @@ const MARK_WRAP: Record<string, [string, string]> = {
   underline: ["<u>", "</u>"],
 };
 
-function inline(nodes: DocNode[] | undefined, titles: TitleLookup, documents?: TitleLookup): string {
+function inline(
+  nodes: DocNode[] | undefined,
+  titles: TitleLookup,
+  documents?: TitleLookup,
+  events?: TitleLookup,
+): string {
   let out = "";
   for (const node of nodes ?? []) {
     if (node.type === "hardBreak") {
@@ -32,6 +37,11 @@ function inline(nodes: DocNode[] | undefined, titles: TitleLookup, documents?: T
       if (documentId) {
         const name = documents?.(documentId) ?? String(node.attrs?.label ?? "Untitled");
         out += `[[${name}]]`;
+        continue;
+      }
+      const eventId = String(node.attrs?.eventId ?? "");
+      if (eventId) {
+        out += `[[${events?.(eventId) ?? String(node.attrs?.label ?? "Untitled")}]]`;
         continue;
       }
       const id = String(node.attrs?.pageId ?? "");
@@ -62,7 +72,7 @@ function inline(nodes: DocNode[] | undefined, titles: TitleLookup, documents?: T
       const link = marks.find((mark) => mark.type === "link");
       out += link ? `[${text}](${String(link.attrs?.href ?? "")})` : text;
     } else {
-      out += inline(node.content, titles, documents);
+      out += inline(node.content, titles, documents, events);
     }
   }
   return out;
@@ -78,7 +88,7 @@ function indent(text: string, prefix: string, firstPrefix = prefix, blank = ""):
 
 const quote = (text: string) => indent(text, "> ", "> ", ">");
 
-function list(node: DocNode, titles: TitleLookup, documents?: TitleLookup): string {
+function list(node: DocNode, titles: TitleLookup, documents?: TitleLookup, events?: TitleLookup): string {
   const start = Number(node.attrs?.start ?? 1);
   return (node.content ?? [])
     .map((item, index) => {
@@ -90,18 +100,18 @@ function list(node: DocNode, titles: TitleLookup, documents?: TitleLookup): stri
             : "- ";
       // Blocks inside one item are separated by a single newline for the
       // first nested list, a blank line otherwise.
-      const body = blocks(item.content, titles, documents, "\n");
+      const body = blocks(item.content, titles, documents, events, "\n");
       return indent(body, " ".repeat(marker.length), marker);
     })
     .join("\n");
 }
 
-function cellText(cell: DocNode, titles: TitleLookup, documents?: TitleLookup): string {
-  return blocks(cell.content, titles, documents, " ").replace(/\n/g, " ").replace(/\|/g, "\\|").trim();
+function cellText(cell: DocNode, titles: TitleLookup, documents?: TitleLookup, events?: TitleLookup): string {
+  return blocks(cell.content, titles, documents, events, " ").replace(/\n/g, " ").replace(/\|/g, "\\|").trim();
 }
 
-function table(node: DocNode, titles: TitleLookup, documents?: TitleLookup): string {
-  const rows = (node.content ?? []).map((row) => (row.content ?? []).map((cell) => cellText(cell, titles, documents)));
+function table(node: DocNode, titles: TitleLookup, documents?: TitleLookup, events?: TitleLookup): string {
+  const rows = (node.content ?? []).map((row) => (row.content ?? []).map((cell) => cellText(cell, titles, documents, events)));
   const width = Math.max(0, ...rows.map((row) => row.length));
   if (width === 0) return "";
   const line = (cells: string[]) => `| ${Array.from({ length: width }, (_, i) => cells[i] ?? "").join(" | ")} |`;
@@ -109,21 +119,21 @@ function table(node: DocNode, titles: TitleLookup, documents?: TitleLookup): str
   return [line(head), line(Array.from({ length: width }, () => "---")), ...body.map(line)].join("\n");
 }
 
-function block(node: DocNode, titles: TitleLookup, documents?: TitleLookup): string {
+function block(node: DocNode, titles: TitleLookup, documents?: TitleLookup, events?: TitleLookup): string {
   switch (node.type) {
     case "paragraph":
-      return inline(node.content, titles, documents);
+      return inline(node.content, titles, documents, events);
     case "heading":
-      return `${"#".repeat(Math.min(6, Math.max(1, Number(node.attrs?.level ?? 1))))} ${inline(node.content, titles, documents)}`;
+      return `${"#".repeat(Math.min(6, Math.max(1, Number(node.attrs?.level ?? 1))))} ${inline(node.content, titles, documents, events)}`;
     case "bulletList":
     case "orderedList":
     case "taskList":
-      return list(node, titles, documents);
+      return list(node, titles, documents, events);
     case "blockquote":
-      return quote(blocks(node.content, titles, documents));
+      return quote(blocks(node.content, titles, documents, events, undefined));
     case "callout": {
       const tone = String(node.attrs?.tone ?? "note").toUpperCase();
-      return quote(`**${tone}**\n\n${blocks(node.content, titles, documents)}`);
+      return quote(`**${tone}**\n\n${blocks(node.content, titles, documents, events)}`);
     }
     case "codeBlock": {
       const code = (node.content ?? []).map((child) => child.text ?? "").join("");
@@ -132,13 +142,13 @@ function block(node: DocNode, titles: TitleLookup, documents?: TitleLookup): str
     case "horizontalRule":
       return "---";
     case "table":
-      return table(node, titles, documents);
+      return table(node, titles, documents, events);
     case "image":
       return `![${escapeAlt(String(node.attrs?.name ?? "image"))}]()`;
     case "mathBlock":
       return `$$\n${String(node.attrs?.latex ?? "")}\n$$`;
     default:
-      return node.content ? blocks(node.content, titles, documents) : inline([node], titles, documents);
+      return node.content ? blocks(node.content, titles, documents, events) : inline([node], titles, documents, events);
   }
 }
 
@@ -146,10 +156,11 @@ function blocks(
   nodes: DocNode[] | undefined,
   titles: TitleLookup,
   documents?: TitleLookup,
+  events?: TitleLookup,
   separator = "\n\n",
 ): string {
   return (nodes ?? [])
-    .map((node) => block(node, titles, documents))
+    .map((node) => block(node, titles, documents, events))
     .filter((text) => text !== "")
     .join(separator);
 }
@@ -160,8 +171,9 @@ export function toMarkdown(
   doc: DocNode,
   titles: TitleLookup,
   documents?: TitleLookup,
+  events?: TitleLookup,
 ): string {
-  const body = blocks(doc.content, titles, documents);
+  const body = blocks(doc.content, titles, documents, events);
   const page = `# ${title || "Untitled"}\n${body ? `\n${body}\n` : ""}`;
   // No line ends in a space: a hard break is a backslash, not two spaces.
   return page.replace(/[ \t]+$/gm, "");

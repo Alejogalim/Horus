@@ -6198,6 +6198,15 @@ button.twisty:hover {
   min-width: 0;
   font-variant-numeric: tabular-nums;
 }
+.org-linked-page {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  color: var(--text);
+}
 .org-empty {
   display: grid;
   justify-items: center;

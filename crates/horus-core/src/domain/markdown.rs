@@ -101,6 +101,8 @@ pub struct MarkdownOptions<'a> {
     /// Which documents the reader may name. A link to a Private document
     /// renders as [`HIDDEN_DOCUMENT_TEXT`].
     pub document_visible: Option<&'a dyn Fn(Uuid) -> bool>,
+    /// The current title of a schedule event, for `[[event]]` links.
+    pub event_titles: Option<&'a dyn Fn(Uuid) -> Option<String>>,
 }
 
 impl<'a> MarkdownOptions<'a> {
@@ -358,9 +360,9 @@ fn render_plain(nodes: &[Node], options: &MarkdownOptions) -> String {
                     continue;
                 }
                 if tag == "pageLink" {
-                    // A link stands for the page or document it names, unless
-                    // the reader may not see it: then its title stays out of
-                    // the text.
+                    // A link stands for the page, document or event it names,
+                    // unless the reader may not see it: then its title stays
+                    // out of the text.
                     let document = node
                         .attr("documentId")
                         .and_then(Value::as_str)
@@ -384,6 +386,24 @@ fn render_plain(nodes: &[Node], options: &MarkdownOptions) -> String {
                                 .unwrap_or_else(|| "Untitled".to_owned());
                             out.push_str(&label);
                         }
+                        continue;
+                    }
+                    let event = node
+                        .attr("eventId")
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.is_empty())
+                        .and_then(|id| Uuid::parse_str(id).ok());
+                    if let Some(event) = event {
+                        let label = options
+                            .event_titles
+                            .and_then(|titles| titles(event))
+                            .or_else(|| {
+                                node.attr("label")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                            })
+                            .unwrap_or_else(|| "Untitled".to_owned());
+                        out.push_str(&label);
                         continue;
                     }
                     let id = node
@@ -547,6 +567,23 @@ fn page_link(node: &Node, options: &MarkdownOptions) -> String {
         let label = options
             .document_titles
             .and_then(|titles| titles(document))
+            .or_else(|| {
+                node.attr("label")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "Untitled".to_owned());
+        return format!("[[{label}]]");
+    }
+    let event = node
+        .attr("eventId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .and_then(|id| Uuid::parse_str(id).ok());
+    if let Some(event) = event {
+        let label = options
+            .event_titles
+            .and_then(|titles| titles(event))
             .or_else(|| {
                 node.attr("label")
                     .and_then(Value::as_str)

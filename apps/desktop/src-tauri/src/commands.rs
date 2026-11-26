@@ -1882,6 +1882,44 @@ pub async fn page_backlinks(
     })
 }
 
+/// Pages whose text links to a schedule event.
+#[tauri::command]
+#[specta::specta]
+pub async fn event_backlinks(
+    state: State<'_, AppState>,
+    event_id: String,
+) -> IpcResult<Vec<PageDto>> {
+    let id = parse_page_id(&event_id)?;
+    refresh_index_in_batches(&state)?;
+    state.with_workspace(|ws| {
+        Ok(ws
+            .event_backlinks(id)?
+            .into_iter()
+            .map(PageDto::from)
+            .collect())
+    })
+}
+
+/// Upcoming events the `[[` menu can offer as link targets, `limit` starting
+/// from today, across every source. Not the merged calendar's hidden rule:
+/// the menu names events in the owner's own vault.
+#[tauri::command]
+#[specta::specta]
+pub async fn organizer_event_list(
+    state: State<'_, AppState>,
+    limit: u32,
+) -> IpcResult<Vec<EventDto>> {
+    let (from, to) = domain::reminders::horizon(domain::local_date_today(now_ms()));
+    state.with_workspace(|ws| {
+        Ok(ws
+            .list_events_all(&from.to_string(), &to.to_string())?
+            .into_iter()
+            .take(limit as usize)
+            .map(EventDto::from)
+            .collect())
+    })
+}
+
 /// Links between pages and their tags, for the graph.
 #[tauri::command]
 #[specta::specta]
