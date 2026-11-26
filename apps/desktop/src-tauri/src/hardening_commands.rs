@@ -63,6 +63,8 @@ pub struct HardeningStatusDto {
     pub second_folder_error: Option<String>,
     /// The newest backup and whether it has been verified.
     pub newest_backup: Option<BackupStatusDto>,
+    /// Whether closing the window hides it to the tray instead. Off by default.
+    pub close_to_tray: bool,
 }
 
 fn status_of(state: &AppState) -> HardeningStatusDto {
@@ -80,6 +82,7 @@ fn status_of(state: &AppState) -> HardeningStatusDto {
             .second_folder
             .map(|folder| folder.to_string_lossy().into_owned()),
         newest_backup: newest.map(BackupStatusDto::from),
+        close_to_tray: settings.close_to_tray,
     }
 }
 
@@ -162,6 +165,21 @@ pub async fn hardening_activity_ping(state: State<'_, AppState>) -> IpcResult<()
 pub async fn experimental_get(state: State<'_, AppState>) -> IpcResult<bool> {
     state.with_workspace(|_| Ok(()))?;
     Ok(state.experimental_connectors_enabled())
+}
+
+/// Whether closing the window hides it to the tray instead. The choice lives
+/// in the vault's settings table with the other preferences, so only an
+/// unlocked app can change it.
+#[tauri::command]
+#[specta::specta]
+pub async fn hardening_set_close_to_tray(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> IpcResult<HardeningStatusDto> {
+    let mut settings = state.hardening_settings();
+    settings.close_to_tray = enabled;
+    state.store_hardening_settings(settings)?;
+    Ok(status_of(&state))
 }
 
 /// Turn browser connectors on or off. Turning them off also stops the running
@@ -805,6 +823,65 @@ mod tests {
         reopened.hardening_on_unlocked();
         assert!(reopened.experimental_connectors_enabled());
         assert!(reopened.connectors.is_enabled());
+    }
+
+    #[test]
+    fn close_to_tray_defaults_off_and_survives_a_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        assert!(!state.hardening_settings().close_to_tray);
+        assert_eq!(
+            crate::close_outcome(state.close_to_tray_enabled()),
+            crate::CloseOutcome::CloseWindow,
+            "without the switch a close destroys the window as before"
+        );
+
+        let mut settings = state.hardening_settings();
+        settings.close_to_tray = true;
+        state.store_hardening_settings(settings.clone()).unwrap();
+        assert!(state.close_to_tray_enabled());
+        assert_eq!(
+            crate::close_outcome(state.close_to_tray_enabled()),
+            crate::CloseOutcome::HideToTray,
+            "with the switch a close only hides the window"
+        );
+        drop(state);
+
+        // A cold start reads the choice back from the vault's settings table.
+        let reopened = AppState::new(
+            dir.path().to_path_buf(),
+            None,
+            crate::connector_host::Connectors::unavailable(),
+        )
+        .unwrap();
+        let unlocked = Workspace::open(
+            vault::unlock(dir.path(), &SecretString::from(PASS.to_owned())).unwrap(),
+        )
+        .unwrap();
+        let (_, ticket) = reopened.session().begin().unwrap();
+        reopened.session().finish(ticket.unwrap(), Some(unlocked));
+        reopened.hardening_on_unlocked();
+        assert_eq!(reopened.hardening_settings(), settings);
+        assert!(reopened.close_to_tray_enabled());
+
+        // Turning it off again is stored the same way, so a "1" never sticks.
+        let mut settings = reopened.hardening_settings();
+        settings.close_to_tray = false;
+        reopened.store_hardening_settings(settings).unwrap();
+        reopened.hardening_on_unlocked();
+        assert!(!reopened.hardening_settings().close_to_tray);
+        assert_eq!(
+            reopened
+                .with_workspace(|ws| {
+                    Ok::<_, horus_core::Error>(
+                        ws.setting(crate::hardening::SETTING_CLOSE_TO_TRAY)
+                            .unwrap()
+                            .unwrap(),
+                    )
+                })
+                .unwrap(),
+            "0"
+        );
     }
 
     #[test]

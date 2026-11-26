@@ -27,6 +27,9 @@ pub const SETTING_SECOND_FOLDER: &str = "hardening.backup_second_folder";
 /// The "Experimental connectors" switch. Off until the owner turns it on, and
 /// kept in the vault, so a locked app cannot read it.
 pub const SETTING_EXPERIMENTAL_CONNECTORS: &str = "experimental.connectors";
+/// The "Close to tray" switch. Off until the owner turns it on, and kept in
+/// the vault with the other preferences.
+pub const SETTING_CLOSE_TO_TRAY: &str = "hardening.close_to_tray";
 /// A plain, non-secret copy of the second folder's path. The unlock screen may
 /// need to restore from it while the vault is still locked, so the path is
 /// kept where it can be read without the passphrase. The vault settings remain
@@ -172,6 +175,7 @@ pub struct HardeningSettings {
     pub lock_on_sleep: bool,
     pub second_folder: Option<PathBuf>,
     pub experimental_connectors: bool,
+    pub close_to_tray: bool,
 }
 
 impl Default for HardeningSettings {
@@ -181,6 +185,7 @@ impl Default for HardeningSettings {
             lock_on_sleep: true,
             second_folder: None,
             experimental_connectors: false,
+            close_to_tray: false,
         }
     }
 }
@@ -206,11 +211,16 @@ impl HardeningSettings {
             .setting(SETTING_EXPERIMENTAL_CONNECTORS)?
             .map(|value| value == "1")
             .unwrap_or(false);
+        let close_to_tray = workspace
+            .setting(SETTING_CLOSE_TO_TRAY)?
+            .map(|value| value == "1")
+            .unwrap_or(false);
         Ok(Self {
             auto_lock_minutes,
             lock_on_sleep,
             second_folder,
             experimental_connectors,
+            close_to_tray,
         })
     }
 
@@ -227,6 +237,10 @@ impl HardeningSettings {
             } else {
                 "0"
             },
+        )?;
+        workspace.set_setting(
+            SETTING_CLOSE_TO_TRAY,
+            if self.close_to_tray { "1" } else { "0" },
         )?;
         match &self.second_folder {
             Some(folder) => {
@@ -300,6 +314,12 @@ impl AppState {
     /// Off until an unlock has read it; while locked it is not authoritative.
     pub fn experimental_connectors_enabled(&self) -> bool {
         self.hardening_settings().experimental_connectors
+    }
+
+    /// The vault's "Close to tray" choice as last read or saved. Off until an
+    /// unlock has read it; while locked it is not authoritative.
+    pub fn close_to_tray_enabled(&self) -> bool {
+        self.hardening_settings().close_to_tray
     }
 
     /// Persist the preferences in the vault and in memory. Only while unlocked.

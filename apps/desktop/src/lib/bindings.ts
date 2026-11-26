@@ -102,6 +102,12 @@ export const commands = {
 	/**  Turn locking on sleep and screen lock on or off. */
 	hardeningSetLockOnSleep: (enabled: boolean) => __TAURI_INVOKE<HardeningStatusDto_Serialize>("hardening_set_lock_on_sleep", { enabled }),
 	/**
+	 *  Whether closing the window hides it to the tray instead. The choice lives
+	 *  in the vault's settings table with the other preferences, so only an
+	 *  unlocked app can change it.
+	 */
+	hardeningSetCloseToTray: (enabled: boolean) => __TAURI_INVOKE<HardeningStatusDto_Serialize>("hardening_set_close_to_tray", { enabled }),
+	/**
 	 *  A throttled activity ping from the webview. Door requests and background
 	 *  jobs never send one, so they cannot keep the vault open.
 	 */
@@ -1022,6 +1028,8 @@ export type HardeningStatusDto_Deserialize = {
 	second_folder_error?: string | null,
 	/**  The newest backup and whether it has been verified. */
 	newest_backup?: BackupStatusDto_Deserialize | null,
+	/**  Whether closing the window hides it to the tray instead. Off by default. */
+	close_to_tray: boolean,
 };
 
 export type HardeningStatusDto_Serialize = {
@@ -1042,6 +1050,8 @@ export type HardeningStatusDto_Serialize = {
 	second_folder_error: string | null,
 	/**  The newest backup and whether it has been verified. */
 	newest_backup: BackupStatusDto_Serialize | null,
+	/**  Whether closing the window hides it to the tray instead. Off by default. */
+	close_to_tray: boolean,
 };
 
 /**  What an import created, for the summary the person is shown. */

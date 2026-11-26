@@ -68,6 +68,7 @@ export function VaultPanel({
   const [keyNote, setKeyNote] = useState<Note | null>(null);
   const [backupNote, setBackupNote] = useState<Note | null>(null);
   const [connectorsNote, setConnectorsNote] = useState<Note | null>(null);
+  const [trayNote, setTrayNote] = useState<Note | null>(null);
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [newKey, setNewKey] = useState<string | null>(null);
   const [hardening, setHardening] = useState<HardeningStatus | null>(null);
@@ -294,6 +295,16 @@ export function VaultPanel({
     }
   };
 
+  const toggleCloseToTray = async () => {
+    const enabled = !(hardening?.closeToTray ?? false);
+    try {
+      setHardening(await ipc.hardeningSetCloseToTray(enabled));
+      setTrayNote(null);
+    } catch {
+      setTrayNote({ text: "The close-to-tray choice couldn't be saved.", bad: true });
+    }
+  };
+
   const toggleConnectors = async () => {
     const enabled = !connectorsEnabled;
     setBusy("connectors");
@@ -468,6 +479,24 @@ export function VaultPanel({
                 System lock events are not available on this computer.
               </p>
             )}
+          </section>
+
+          <section className="panel-section">
+            <h3 className="sheet-title">Close to tray</h3>
+            <p className="panel-text">
+              Keep Horus running in the tray when the window closes. Reminders and sync keep working; the door stays
+              reachable.
+            </p>
+            <button
+              role="switch"
+              aria-checked={hardening?.closeToTray ?? false}
+              aria-label="Close to tray"
+              className="choice"
+              onClick={() => void toggleCloseToTray()}
+            >
+              {hardening?.closeToTray ? "On" : "Off"}
+            </button>
+            <Status note={trayNote} />
           </section>
 
           <section className="panel-section">

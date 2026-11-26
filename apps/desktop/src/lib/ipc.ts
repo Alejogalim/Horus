@@ -569,6 +569,8 @@ export interface HardeningStatus {
   secondFolder: string | null;
   secondFolderError: string | null;
   newestBackup: BackupStatus | null;
+  /** Whether closing the window hides it to the tray instead. Off by default. */
+  closeToTray: boolean;
 }
 
 /** What the passphrase meter shows. Advice only; the minimum length is the rule. */
@@ -925,6 +927,7 @@ function toHardeningStatus(dto: HardeningStatusDto_Serialize): HardeningStatus {
     secondFolder: dto.second_folder ?? null,
     secondFolderError: dto.second_folder_error ?? null,
     newestBackup: dto.newest_backup ? toBackupStatus(dto.newest_backup) : null,
+    closeToTray: dto.close_to_tray,
   };
 }
 
@@ -1587,6 +1590,8 @@ export const ipc = {
     toHardeningStatus(await call(commands.hardeningSetAutoLock(minutes))),
   hardeningSetLockOnSleep: async (enabled: boolean): Promise<HardeningStatus> =>
     toHardeningStatus(await call(commands.hardeningSetLockOnSleep(enabled))),
+  hardeningSetCloseToTray: async (enabled: boolean): Promise<HardeningStatus> =>
+    toHardeningStatus(await call(commands.hardeningSetCloseToTray(enabled))),
   hardeningActivityPing: (): Promise<void> => call(commands.hardeningActivityPing()).then(done),
   /** Whether browser connectors are switched on. Off until the owner turns it on. */
   experimentalGet: (): Promise<boolean> => call(commands.experimentalGet()),

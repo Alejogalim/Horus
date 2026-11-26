@@ -64,6 +64,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         hardening_commands::hardening_status,
         hardening_commands::hardening_set_auto_lock,
         hardening_commands::hardening_set_lock_on_sleep,
+        hardening_commands::hardening_set_close_to_tray,
         hardening_commands::hardening_activity_ping,
         hardening_commands::lock_save_done,
         hardening_commands::backup_second_folder_pick,
@@ -250,19 +251,19 @@ pub fn run() {
             // The idle timer and the system lock listeners. Both lock through
             // the same path as the Lock button.
             hardening::install(app.handle());
+            // The tray icon is always there: the switch decides whether the
+            // close button uses it, and the menu always offers a real quit.
+            setup_tray(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
         .map(|app| {
             app.run(|handle, event| {
                 // The app is really going away: leave no listening socket or
-                // port file behind. (A window that closes is not the app.)
+                // port file behind. (A window that closes is not the app; a
+                // tray hide is not even that.)
                 if let tauri::RunEvent::Exit = event {
-                    // Closing the app ends every editing session and deletes
-                    // its temporary copy before anything else.
-                    let state = handle.state::<AppState>();
-                    document_commands::sync_and_stop_sessions(&state);
-                    state.stop_door_transports();
+                    run_exit_cleanup(handle);
                 }
             });
         });
@@ -272,8 +273,75 @@ pub fn run() {
     }
 }
 
+/// The teardown an app exit needs: end every editing session (and delete its
+/// temporary copy), then take the Projects door down. Runs on `RunEvent::Exit`
+/// whichever way the app got there.
+fn run_exit_cleanup(handle: &tauri::AppHandle) {
+    let state = handle.state::<AppState>();
+    document_commands::sync_and_stop_sessions(&state);
+    state.stop_door_transports();
+}
+
+/// Build the tray icon and its menu. "Show Horus" brings the window back; the
+/// menu's Quit runs the normal exit, so `RunEvent::Exit` still cleans up.
+/// `app.exit` triggers ExitRequested then Exit, so nothing is duplicated here.
+fn setup_tray(app: &tauri::AppHandle) {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder};
+    use tauri::tray::TrayIconBuilder;
+
+    let show = match MenuItemBuilder::with_id("tray-show", "Show Horus").build(app) {
+        Ok(item) => item,
+        Err(_) => return,
+    };
+    let menu = match MenuBuilder::new(app).items(&[&show]).quit().build() {
+        Ok(menu) => menu,
+        Err(_) => return,
+    };
+    let icon = tauri::include_image!("icons/32x32.png");
+    let _ = TrayIconBuilder::with_id("horus-tray")
+        .icon(icon)
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == "tray-show" {
+                show_window(app);
+            }
+        })
+        .build(app);
+}
+
+/// Show and focus the main window from the tray. On Linux the left click
+/// opens the menu, so "Show Horus" is the way back in everywhere.
+fn show_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 /// How long the webview gets to save its edits before a close goes through.
 const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What a window close does. The tray switch hides the window and lets the
+/// app keep running (the door stays reachable even while the vault is locked);
+/// otherwise the usual save dance destroys it, and the app exits with it.
+#[derive(Debug, PartialEq, Eq)]
+enum CloseOutcome {
+    HideToTray,
+    CloseWindow,
+}
+
+/// The tray setting decides alone: hiding never destroys the webview, so
+/// pending saves keep running, and locking still stops the connectors as it
+/// always did. Tested in `hardening_commands.rs`.
+fn close_outcome(close_to_tray: bool) -> CloseOutcome {
+    if close_to_tray {
+        CloseOutcome::HideToTray
+    } else {
+        CloseOutcome::CloseWindow
+    }
+}
 
 /// Closing the window waits for the webview to flush its debounced edits. The
 /// webview answers through `app_close_ready`, so this needs no window or event
@@ -289,6 +357,14 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     let WindowEvent::CloseRequested { api, .. } = event else {
         return;
     };
+    // With the tray switch on, a close only hides: the reminder, schedule and
+    // mail loops and the Projects door keep running behind the icon.
+    let hide = close_outcome(window.state::<AppState>().close_to_tray_enabled())
+        == CloseOutcome::HideToTray;
+    if hide {
+        let _ = window.hide();
+        return;
+    }
     api.prevent_close();
     let state = window.state::<AppState>();
     state.connectors.stop_all();

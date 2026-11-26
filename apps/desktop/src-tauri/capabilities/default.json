@@ -39,6 +39,7 @@
     "allow-hardening-status",
     "allow-hardening-set-auto-lock",
     "allow-hardening-set-lock-on-sleep",
+    "allow-hardening-set-close-to-tray",
     "allow-hardening-activity-ping",
     "allow-lock-save-done",
     "allow-backup-second-folder-pick",
