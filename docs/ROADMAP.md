@@ -54,8 +54,8 @@ What is left to build, organised by feature. Last updated 26 November 2026: Mile
 | Projects | Done (Feature 2): a plain `projects.db` (notes, tags, links, tours, activity), the door answers `list_projects`, `get_project` and `project_graph` **while locked**, agents write notes, tags, links, tour steps and draft tours, activity marks in the graph, a cross-project map, and tours written by agents |
 | Life and the door | Done (Feature 1): MCP and HTTP door with pairing, scopes, Private and a log; Inbox; Markdown export and import; collections; search by meaning; tags, drag to reorder, daily note, quick capture, math, icons, templates |
 | Keys | Done (Feature 3): reveal, copy and clear, generator, label search, opt-in leak check, no door |
-| Documents | Done (Feature 5): encrypted chunked file store, previews (PDF, DOCX/ODT, images, spreadsheets), export of the identical original, versions, open in any editor with automatic save-back, folders, tags, Private, search by words and meaning, and the door with extracted text only |
-| Calendar | Partly done (Feature 4): own events and a merged calendar, Vklass and Google browser connectors, the door's `list_events` and `list_mail`, source secrets in Keys, the Experimental switch, one-click setup, change detection with a "What changed" list (4.8), reminders with an on-start change summary (4.9), and week/month views with per-source colour and filter (4.14). The week/month view and the merged list need a look in the running app. The Sheets connector, Google Calendar/Contacts and tray mode are not built |
+| Documents | Done (Feature 5), plus the first suite slice: encrypted chunked file store, previews (PDF, DOCX/ODT, images, spreadsheets), export of the identical original, versions, open in any editor with automatic save-back, folders, tags, Private, search by words and meaning, the door with extracted text only, and Markdown files editing inside Horus versioned through the encrypted store |
+| Calendar | Partly done (Feature 4): own events and a merged calendar, Vklass and Google browser connectors, the door's `list_events` and `list_mail`, source secrets in Keys, the Experimental switch, one-click setup, change detection with a "What changed" list (4.8), reminders with an on-start change summary (4.9), close-to-tray (4.10), week/month views with per-source colour and filter (4.14), and event-page links (4.15). The week/month view, the tray and the merged list need a look in the running app. The Sheets connector and Google Calendar/Contacts are not built |
 | Release | Started (Feature 6): a local install script for this computer (plan 07) and tag-triggered CI installers for Linux and Windows (plan 08). Auto-update with a signing key and a Settings screen are not built |
 
 Done before this plan: Milestone 0 (close v0.3: selection box, v0.3 merge, picture drop, calm unlock screen, background indexing) and Milestone 1 (Projects 1.1–1.18). See git history for details.
@@ -194,7 +194,7 @@ Goal: your Vklass timetable, the IB deadlines sheet, Google calendars and your o
 |---|---|---|---|---|
 | 4.8 | **Detect changes.** At each sync, compare with stored events by external id: added, removed (inside both windows), moved (time or room). One "Schedule updated" notice for bulk re-imports; never compare against a failed or empty feed. Contract gets optional `status` and `sequence`. A "What changed" list. **Done.** | DB Core Cmd UI Conn | "Maths moved 10:15 → 13:00, room B204" | M |
 | 4.9 | **Notifications and reminders.** A system notification per change, and reminders (15 min before classes; 1 day and 1 hour before exams and deadlines), each once. On start, one summary of what changed while Horus was closed. **Done** (in-app notice; the OS-notification route is out of scope by decision 0009 — reminders are an in-app notice from a Rust scheduler that stops at lock). | Core Cmd UI | A notification when a lesson moves | M |
-| 4.10 | **Run in the tray** (off by default) so notifications and Projects for agents keep working with the window closed. | Core UI | Alerts without the window | M |
+| 4.10 | **Run in the tray** (off by default) so notifications and Projects for agents keep working with the window closed. **Done** — a tray icon with Show/Quit, a "Close to tray" switch in the Vault panel (off by default), and closing hides the window instead of quitting. | Core UI | Alerts without the window | M |
 
 ### 4D. Google and the compact view
 
@@ -204,7 +204,7 @@ Goal: your Vklass timetable, the IB deadlines sheet, Google calendars and your o
 | 4.12 | **Sheets schedule connector** (friend). Checks the sheet's modified time every 2 minutes and fetches only on change; 4.8 applies. **Not built:** the browser connectors (0008, 0009) cover Vklass and Google Classroom; the IB sheet still needs its own connector. | Conn Core | Edit the IB sheet; Horus updates a minute later | L (friend) + S |
 | 4.13 | **Google Calendar, Classroom and Contacts connectors** (friend). Contacts land in People. **Partly done, superseded by decision 0009:** one `google` browser connector reads Gmail and Classroom deadlines; Google Calendar and Contacts are not built. | Conn | Every Google calendar and assignment in Horus | L (friend) |
 | 4.14 | **Week and month (Schedule-X).** Spike under WebKitGTK and the CSP first; hand-built grid if it fails. All sources merged, one colour per source, filter by source. **Done** — hand-built grid: Schedule-X injects its styles through a runtime `<style>` element, which the production CSP (`style-src 'self'`) blocks; the spike failed exactly as the slice anticipated. | UI | The compact view of all your calendars | L |
-| 4.15 | **Link events and pages.** Notes attached to an event; a page can mention an event. | Core UI | "Prepare for Chem test" next to the test | M |
+| 4.15 | **Link events and pages.** Notes attached to an event; a page can mention an event. **Done** — `[[ an event ]]` from the `[[` menu, a derived `event_links` table gives backlinks, and a selected event shows its linked pages on the Organizer. | Core UI | "Prepare for Chem test" next to the test | M |
 
 ### 4E. Vklass beyond the timetable (after the school answers)
 
@@ -256,7 +256,7 @@ Self-contained SQLCipher build, a Linux package from CI tested on a clean system
 ### Later
 
 - **Sync and phone.** Iroh 1.0, mDNS, Yjs updates on `yrs`, pairing that hands over the vault key; the same channel becomes the remote door for apps on a server or phone. Traps: compaction must still answer an offline device; locking closes sync; school Wi-Fi blocks discovery, so keep a relay.
-- **Horus document suite**: editing Documents inside Horus.
+- **Horus document suite**: the first slice is built — Markdown documents edit inside Horus, versioned through the encrypted store. The rest (DOCX/ODT editing, richer previews) is still future.
 - **Reminders while Horus is closed**: OS scheduler plus a small unencrypted cache of event titles; opt-in only.
 - **Public release**: Windows and macOS builds and signing, first-run guide, website, outside review of the encryption.
 
