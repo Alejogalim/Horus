@@ -18,8 +18,8 @@ use crate::vault::{self, DatabaseKey, KdfParams, RecoveryKey, UnlockedVault};
 use crate::{Error, Result};
 
 mod backup;
-mod collections;
 mod changes;
+mod collections;
 mod daily;
 mod documents;
 mod git;
@@ -33,6 +33,7 @@ mod markdown_test;
 mod order;
 mod organizer;
 mod preview;
+pub mod reminders;
 pub mod semantic;
 mod summary;
 mod tags;
@@ -44,6 +45,10 @@ pub use backup::{
     list_backups_everywhere, read_manifest, restore_backup, restore_backup_from,
     second_backups_root, BackupEntry, BackupInfo, BackupLocation, VerificationManifest, BACKUP_DIR,
     BACKUP_INTERVAL_MS, DAILY_KEPT_MS, SECOND_BACKUP_SUBDIR, VERIFY_STEP_BUDGET, WEEKLY_KEPT_MS,
+};
+pub use changes::{
+    change_summary_line, classify, EventSnapshot, ScheduleChange, CHANGE_ADDED, CHANGE_BULK,
+    CHANGE_MOVED, CHANGE_REMOVED,
 };
 pub use collections::{
     apply as apply_view, collection_csv, guess_field_type, import_csv, matches as entry_matches,
@@ -81,16 +86,17 @@ pub use markdown::{
     replace_page_markdown, MarkdownOptions, FRAGMENT as MARKDOWN_FRAGMENT, HIDDEN_DOCUMENT_TEXT,
     HIDDEN_PAGE_TEXT,
 };
-pub use changes::{
-    classify, EventSnapshot, ScheduleChange, CHANGE_ADDED, CHANGE_BULK, CHANGE_MOVED,
-    CHANGE_REMOVED,
-};
 pub use organizer::{
     schedule_window, OrganizerEvent, SourceSummary, VisibleEvent, STATUS_ERROR, STATUS_IDLE,
     STATUS_NEEDS_AUTH, STATUS_READY, STATUS_SYNCING,
 };
 pub use preview::{
     image_mime, read_image, read_text, TextPreview, MAX_IMAGE_BYTES, MAX_TEXT_BYTES,
+};
+pub use reminders::{
+    due_reminders, horizon, in_horizon, local_date_today, reminder_events, when_label, DueReminder,
+    ReminderEvent, ALL_DAY_HOUR, CLASS_LEAD_MINUTES, DAY_LEAD_MINUTES, EXAM_LEAD_MINUTES,
+    HORIZON_DAYS_AHEAD, KIND_CLASS_SOON, KIND_DAY_BEFORE, KIND_HOUR_BEFORE,
 };
 pub use summary::{
     folder_modified_ms, folder_summary, FileInfo, FolderSummary, LanguageInfo, ReadmeExcerpt,
@@ -196,7 +202,7 @@ impl Hlc {
     }
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)

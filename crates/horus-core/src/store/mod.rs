@@ -23,6 +23,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (13, include_str!("migrations/0013_mail.sql")),
     (14, include_str!("migrations/0014_source_hidden.sql")),
     (15, include_str!("migrations/0015_schedule_changes.sql")),
+    (16, include_str!("migrations/0016_reminders_fired.sql")),
 ];
 
 /// One open, keyed connection. M0 uses a single connection; the writer
@@ -271,6 +272,7 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert_eq!(version, 14);
+        // The upgrade runs every later migration, not only 14.
+        assert_eq!(version, 16);
     }
 }

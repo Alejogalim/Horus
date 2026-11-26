@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::connectors::{stable_event_id, ConnectorEvent, CoveredWindow};
 
-use super::Workspace;
+use super::{now_ms, Workspace};
 use crate::{Error, Result};
 
 /// Source states the UI understands.
@@ -419,6 +419,43 @@ impl Workspace {
         }
         Ok(())
     }
+
+    /// The reminder keys already shown, so a reminder fires once. Persisted,
+    /// not held in memory: it must survive a lock and unlock.
+    pub fn fired_reminders(&self) -> Result<std::collections::HashSet<String>> {
+        let mut stmt = self
+            .store
+            .conn()
+            .prepare("SELECT key FROM reminders_fired")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<std::collections::HashSet<_>>>()?)
+    }
+
+    /// Record that a reminder was shown, so the next tick stays quiet.
+    pub fn mark_reminder_fired(&mut self, key: &str) -> Result<()> {
+        let (now, _hlc) = self.clock.tick();
+        self.store.conn().execute(
+            "INSERT INTO reminders_fired (key, fired_at) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET fired_at = excluded.fired_at",
+            params![key, now],
+        )?;
+        Ok(())
+    }
+
+    /// Drop fired keys for events that no longer exist, and any key older
+    /// than the horizon can ever reach again, so the table stays small.
+    pub fn prune_reminders(&mut self) -> Result<()> {
+        let cutoff = now_ms() - 3 * 24 * 60 * 60 * 1000;
+        self.store.conn().execute(
+            "DELETE FROM reminders_fired
+             WHERE fired_at < ?1
+                OR key NOT IN (SELECT id || ':' || 'class-soon' FROM events WHERE deleted_at IS NULL)
+                AND key NOT IN (SELECT id || ':' || 'day-before' FROM events WHERE deleted_at IS NULL)
+                AND key NOT IN (SELECT id || ':' || 'hour-before' FROM events WHERE deleted_at IS NULL)",
+            params![cutoff],
+        )?;
+        Ok(())
+    }
 }
 
 fn normalize_kind(kind: &str) -> &'static str {
@@ -635,6 +672,59 @@ mod tests {
         assert_eq!(to.len(), 10);
         parse_date(&from).unwrap();
         parse_date(&to).unwrap();
+    }
+
+    #[test]
+    fn fired_reminders_persist_and_prune() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        assert!(ws.fired_reminders().unwrap().is_empty());
+
+        ws.mark_reminder_fired("evt-1:class-soon").unwrap();
+        let fired = ws.fired_reminders().unwrap();
+        assert_eq!(fired.len(), 1);
+        assert!(fired.contains("evt-1:class-soon"));
+
+        // Re-marking the same key updates it instead of failing.
+        ws.mark_reminder_fired("evt-1:class-soon").unwrap();
+        assert_eq!(ws.fired_reminders().unwrap().len(), 1);
+
+        // A key whose event row is gone is pruned; one backed by a real
+        // event survives.
+        let source = ws
+            .ensure_source(crate::connectors::VKLASS_SOURCE_ID, "vklass", "Vklass")
+            .unwrap();
+        ws.upsert_events(
+            &source.id,
+            &[event("keep", "Chemistry", "2026-11-26T09:00:00+01:00")],
+            &covered("2026-11-01", "2026-11-30"),
+        )
+        .unwrap();
+        let live = ws
+            .list_events(&source.id, "2026-11-01", "2026-11-30")
+            .unwrap()
+            .remove(0);
+        ws.mark_reminder_fired(&format!("{}:class-soon", live.id))
+            .unwrap();
+        ws.mark_reminder_fired("evt-gone:class-soon").unwrap();
+        ws.prune_reminders().unwrap();
+        let fired = ws.fired_reminders().unwrap();
+        assert!(!fired.contains("evt-gone:class-soon"), "no event backs it");
+        assert!(
+            fired.contains(&format!("{}:class-soon", live.id)),
+            "its event still exists"
+        );
+
+        // A key too old to be re-reached inside the horizon is pruned too.
+        ws.store()
+            .conn()
+            .execute(
+                "UPDATE reminders_fired SET fired_at = ?1",
+                [super::super::now_ms() - 4 * 24 * 60 * 60 * 1000],
+            )
+            .unwrap();
+        ws.prune_reminders().unwrap();
+        assert!(ws.fired_reminders().unwrap().is_empty());
     }
 
     #[test]

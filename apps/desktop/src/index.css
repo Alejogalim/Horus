@@ -1067,6 +1067,35 @@ body {
   border-color: var(--red);
 }
 
+/* The schedule reminder: same shape as the mail notice, its own accent. */
+.reminder-notice {
+  position: fixed;
+  right: 1.5rem;
+  bottom: 1.5rem;
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  max-width: min(24rem, 100% - 2rem);
+  padding: 0.65rem 0.95rem;
+  border: 1px solid color-mix(in srgb, var(--red) 50%, transparent);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.35);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+  animation: settle 0.35s var(--ease) both;
+}
+.reminder-notice .icon {
+  color: var(--red);
+}
+.reminder-notice:hover {
+  border-color: var(--red);
+}
+
 /* ---------- Sidebar rows: groups, actions, trash ---------- */
 
 .pages-label {

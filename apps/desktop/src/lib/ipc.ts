@@ -1362,6 +1362,19 @@ export function onInboxNew(handler: (event: InboxNewEvent) => void): Promise<() 
   return listen<InboxNewEvent>("inbox://new", (event) => handler(event.payload));
 }
 
+/** One schedule reminder or the on-start change summary, from the Rust loop. */
+export interface ReminderDueEvent {
+  /** The event's title, or the summary line that starts with "While you were away". */
+  title: string;
+  /** `class-soon`, `day-before`, `hour-before`, or `changes` for the summary. */
+  kind: string;
+}
+
+/** A reminder or change summary came due. Returns the unsubscribe function. */
+export function onReminderDue(handler: (event: ReminderDueEvent) => void): Promise<() => void> {
+  return listen<ReminderDueEvent>("reminder://due", (event) => handler(event.payload));
+}
+
 
 /** One connector install's output line. Returns the unsubscribe function. */
 export function onConnectorInstallProgress(

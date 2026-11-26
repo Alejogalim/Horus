@@ -129,7 +129,11 @@ pub fn classify(old: &[EventSnapshot], fresh: &[EventSnapshot]) -> Vec<ScheduleC
         {
             let from = slot_label(&old_event.start, &old_event.end, &old_event.location);
             let to = slot_label(&new_event.start, &new_event.end, &new_event.location);
-            changes.push(ScheduleChange::moved(&new_event.title, Some(from), Some(to)));
+            changes.push(ScheduleChange::moved(
+                &new_event.title,
+                Some(from),
+                Some(to),
+            ));
         }
     }
     changes
@@ -204,12 +208,7 @@ impl Workspace {
     }
 
     /// The stored live events of one source as snapshots, inside a window.
-    fn event_snapshots(
-        &self,
-        source_id: &str,
-        from: &str,
-        to: &str,
-    ) -> Result<Vec<EventSnapshot>> {
+    fn event_snapshots(&self, source_id: &str, from: &str, to: &str) -> Result<Vec<EventSnapshot>> {
         let mut stmt = self.store.conn().prepare(
             "SELECT external_id, title, start_at, end_at, location
              FROM events
@@ -299,11 +298,7 @@ impl Workspace {
     }
 
     /// The change list the Organizer shows, newest first.
-    pub fn list_event_changes(
-        &self,
-        source_id: &str,
-        limit: usize,
-    ) -> Result<Vec<ScheduleChange>> {
+    pub fn list_event_changes(&self, source_id: &str, limit: usize) -> Result<Vec<ScheduleChange>> {
         let mut stmt = self.store.conn().prepare(
             "SELECT kind, external_id, title, from_value, to_value
              FROM schedule_changes
@@ -330,6 +325,70 @@ impl Workspace {
             params![source_id],
         )?;
         Ok(())
+    }
+
+    /// Changes detected at or after `since_ms`, newest first, across every
+    /// source. The on-start summary reads the rows the owner has not seen.
+    pub fn list_event_changes_since(
+        &self,
+        since_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<ScheduleChange>> {
+        let mut stmt = self.store.conn().prepare(
+            "SELECT kind, external_id, title, from_value, to_value
+             FROM schedule_changes
+             WHERE detected_at >= ?1
+             ORDER BY detected_at DESC, rowid DESC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![since_ms, limit as i64], |r| {
+            Ok(ScheduleChange {
+                kind: r.get(0)?,
+                external_id: r.get(1)?,
+                title: r.get(2)?,
+                from: r.get(3)?,
+                to: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}
+
+/// The one-line summary the notice shows: "Maths moved 13:00" or
+/// "3 new events". A bulk row carries its counts in `from`/`to`.
+pub fn change_summary_line(change: &ScheduleChange) -> String {
+    if change.kind == CHANGE_BULK {
+        let added = change.from.as_deref().unwrap_or("0");
+        let removed = change.to.as_deref().unwrap_or("0");
+        let mut line = format!("{added} new {}", plural(added, "event"));
+        if removed != "0" {
+            line.push_str(&format!(", {removed} removed"));
+        }
+        return line;
+    }
+    if change.kind == CHANGE_MOVED {
+        return format!(
+            "{} moved {}",
+            change.title.as_deref().unwrap_or("Event"),
+            change.to.as_deref().unwrap_or("")
+        );
+    }
+    let title = change.title.as_deref().unwrap_or("Event");
+    match change.kind.as_str() {
+        CHANGE_REMOVED => format!("{title} removed"),
+        _ => format!("{title} added"),
+    }
+}
+
+fn plural<'a>(count: &str, noun: &'a str) -> &'a str {
+    if count == "1" {
+        noun
+    } else {
+        match noun {
+            "event" => "events",
+            "removal" => "removals",
+            other => other,
+        }
     }
 }
 
@@ -407,21 +466,34 @@ mod tests {
             moved.from.as_deref(),
             Some("2026-11-20T10:15:00+01:00, B204")
         );
-        assert_eq!(
-            moved.to.as_deref(),
-            Some("2026-11-20T13:00:00+01:00, B204")
-        );
+        assert_eq!(moved.to.as_deref(), Some("2026-11-20T13:00:00+01:00, B204"));
     }
 
     #[test]
     fn a_move_that_only_changes_the_room_is_detected() {
-        let old = vec![snapshot("r", "Maths", "2026-11-20T10:15:00+01:00", Some("B204"))];
-        let fresh = vec![snapshot("r", "Maths", "2026-11-20T10:15:00+01:00", Some("A101"))];
+        let old = vec![snapshot(
+            "r",
+            "Maths",
+            "2026-11-20T10:15:00+01:00",
+            Some("B204"),
+        )];
+        let fresh = vec![snapshot(
+            "r",
+            "Maths",
+            "2026-11-20T10:15:00+01:00",
+            Some("A101"),
+        )];
         let changes = classify(&old, &fresh);
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].kind, CHANGE_MOVED);
-        assert_eq!(changes[0].from.as_deref(), Some("2026-11-20T10:15:00+01:00, B204"));
-        assert_eq!(changes[0].to.as_deref(), Some("2026-11-20T10:15:00+01:00, A101"));
+        assert_eq!(
+            changes[0].from.as_deref(),
+            Some("2026-11-20T10:15:00+01:00, B204")
+        );
+        assert_eq!(
+            changes[0].to.as_deref(),
+            Some("2026-11-20T10:15:00+01:00, A101")
+        );
     }
 
     #[test]
@@ -436,10 +508,24 @@ mod tests {
     #[test]
     fn a_bulk_re_import_becomes_one_notice_and_moves_stay_individual() {
         let old: Vec<EventSnapshot> = (0..12)
-            .map(|i| snapshot(&format!("e{i}"), "Lesson", "2026-11-20T10:15:00+01:00", None))
+            .map(|i| {
+                snapshot(
+                    &format!("e{i}"),
+                    "Lesson",
+                    "2026-11-20T10:15:00+01:00",
+                    None,
+                )
+            })
             .collect();
         let fresh: Vec<EventSnapshot> = (10..24)
-            .map(|i| snapshot(&format!("e{i}"), "Lesson", "2026-11-20T10:15:00+01:00", None))
+            .map(|i| {
+                snapshot(
+                    &format!("e{i}"),
+                    "Lesson",
+                    "2026-11-20T10:15:00+01:00",
+                    None,
+                )
+            })
             .collect();
         let shaped = shape(classify(&old, &fresh), false);
         assert_eq!(shaped.len(), 1);
@@ -505,7 +591,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(stored, 0);
-        assert!(ws.list_event_changes(crate::connectors::VKLASS_SOURCE_ID, 50).unwrap().is_empty());
+        assert!(ws
+            .list_event_changes(crate::connectors::VKLASS_SOURCE_ID, 50)
+            .unwrap()
+            .is_empty());
         // The covered window was not replaced: a later good sync still sees
         // this as the source's first sync.
         assert!(ws
@@ -558,5 +647,78 @@ mod tests {
 
         ws.clear_event_changes(source_id).unwrap();
         assert!(ws.list_event_changes(source_id, 50).unwrap().is_empty());
+    }
+
+    #[test]
+    fn changes_since_reads_new_rows_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = open(dir.path());
+        let source_id = crate::connectors::VKLASS_SOURCE_ID;
+        ws.ensure_source(source_id, "vklass", "Vklass").unwrap();
+
+        let first = vec![event("a", "Maths", "2026-11-20T10:15:00+01:00", None)];
+        ws.detect_event_changes(source_id, &first, &covered("2026-11-01", "2026-11-30"))
+            .unwrap();
+        ws.upsert_events(source_id, &first, &covered("2026-11-01", "2026-11-30"))
+            .unwrap();
+
+        // The stored rows are detectable only after they exist: a `since`
+        // from before the sync returns them, one from after returns none.
+        let stored_at = ws
+            .store()
+            .conn()
+            .query_row("SELECT max(detected_at) FROM schedule_changes", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap();
+        assert_eq!(
+            ws.list_event_changes_since(stored_at - 1, 50)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(ws
+            .list_event_changes_since(stored_at + 1, 50)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn summary_lines_read_like_the_notice() {
+        let moved = ScheduleChange {
+            kind: CHANGE_MOVED.to_owned(),
+            external_id: None,
+            title: Some("Maths".to_owned()),
+            from: Some("10:15".to_owned()),
+            to: Some("13:00".to_owned()),
+        };
+        assert_eq!(change_summary_line(&moved), "Maths moved 13:00");
+
+        let added = ScheduleChange {
+            kind: CHANGE_ADDED.to_owned(),
+            external_id: None,
+            title: Some("Chemistry".to_owned()),
+            from: None,
+            to: None,
+        };
+        assert_eq!(change_summary_line(&added), "Chemistry added");
+
+        let bulk = ScheduleChange {
+            kind: CHANGE_BULK.to_owned(),
+            external_id: None,
+            title: None,
+            from: Some("3".to_owned()),
+            to: Some("1".to_owned()),
+        };
+        assert_eq!(change_summary_line(&bulk), "3 new events, 1 removed");
+
+        let bulk_adds_only = ScheduleChange {
+            kind: CHANGE_BULK.to_owned(),
+            external_id: None,
+            title: None,
+            from: Some("1".to_owned()),
+            to: Some("0".to_owned()),
+        };
+        assert_eq!(change_summary_line(&bulk_adds_only), "1 new event");
     }
 }

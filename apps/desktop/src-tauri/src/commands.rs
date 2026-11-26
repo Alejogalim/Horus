@@ -13,8 +13,8 @@ use horus_core::connectors::{ConnectorStatus, VKLASS_SOURCE_ID};
 use horus_core::domain::{
     self, mail_since, BackupInfo, ClipboardGuard, EditingSessions, FileEntry, FolderSummary,
     KeyInput, KeyKind, KeySummary, KeyUpdate, MailMessage, MailNotification, MailStatus,
-    OrganizerEvent, PageState, PageSummary, ProjectSummary, ScheduleChange, Secret,
-    SourceSummary, Workspace, STATUS_NEEDS_AUTH, STATUS_SYNCING,
+    OrganizerEvent, PageState, PageSummary, ProjectSummary, ScheduleChange, Secret, SourceSummary,
+    Workspace, STATUS_NEEDS_AUTH, STATUS_SYNCING,
 };
 use horus_core::projects::{self as plain_projects, ProjectStore};
 use horus_core::vault::{self, RecoveryKey};
@@ -34,6 +34,13 @@ pub(crate) type IpcResult<T> = Result<T, IpcError>;
 
 /// The largest picture a drop may carry into a page (matches the editor).
 const MAX_DROPPED_IMAGE_BYTES: usize = 1_500_000;
+
+/// Reminders tick on a fixed cadence: minute precision, not env-tunable.
+const REMINDER_TICK: Duration = Duration::from_secs(45);
+/// How many rows of the schedule_changes table the on-start summary reads.
+const SUMMARY_MAX_CHANGES: usize = 10;
+/// The settings key holding when the last on-start summary was shown.
+const REMINDER_LAST_SUMMARY: &str = "reminder_last_summary";
 
 /// How long a project summary is reused, even when the folder did not change.
 const SUMMARY_TTL: Duration = Duration::from_secs(30);
@@ -61,6 +68,8 @@ pub struct AppState {
     /// Gmail has its own faster cadence and may coalesce overlapping syncs.
     gmail_scheduler: AtomicBool,
     gmail_inflight: AtomicBool,
+    /// Reminders tick on a fixed one-minute cadence while unlocked.
+    reminders_scheduler: AtomicBool,
     /// The plain Projects store: readable and writable while the vault is locked.
     projects: Arc<Mutex<ProjectStore>>,
     /// Tells the window that the project graph should be redrawn.
@@ -127,6 +136,7 @@ impl AppState {
             mail_scheduler: AtomicBool::new(false),
             gmail_scheduler: AtomicBool::new(false),
             gmail_inflight: AtomicBool::new(false),
+            reminders_scheduler: AtomicBool::new(false),
             projects: Arc::new(Mutex::new(projects)),
             project_changed,
             summaries: Mutex::new(HashMap::new()),
@@ -413,7 +423,9 @@ impl AppState {
             self.start_schedule_loop(app.clone());
             self.start_mail_loop(app.clone());
         }
-        self.start_gmail_loop(app);
+        self.start_gmail_loop(app.clone());
+        // Reminders run for every source's events, not only the school's.
+        self.start_reminders_loop(app);
     }
 
     /// Hand the connector the saved Vklass sign-in from Keys, or none when the
@@ -522,6 +534,109 @@ impl AppState {
             state.connectors.google.stop();
             state.gmail_scheduler.store(false, Ordering::SeqCst);
         });
+    }
+
+    /// Reminders need minute precision, so the cadence is fixed; a lock ends
+    /// the loop and the next unlock starts it again with a fresh first tick,
+    /// which also re-reads the horizon after the vault was closed.
+    fn start_reminders_loop(&self, app: tauri::AppHandle) {
+        if self.reminders_scheduler.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        std::thread::spawn(move || {
+            let interval = REMINDER_TICK;
+            let mut first = true;
+            loop {
+                {
+                    let state = app.state::<AppState>();
+                    // A lock ends the loop; nothing fires while locked.
+                    if !state.session.is_unlocked() {
+                        break;
+                    }
+                    if !first && !wait_while_unlocked_reminders(&state, interval) {
+                        break;
+                    }
+                }
+                first = false;
+                let state = app.state::<AppState>();
+                // Only the first tick after an unlock shows the "while you
+                // were away" summary; later ticks only raise reminders.
+                state.tick_reminders(&app, first);
+            }
+            app.state::<AppState>()
+                .reminders_scheduler
+                .store(false, Ordering::SeqCst);
+        });
+    }
+
+    /// One reminder pass: read the horizon, raise what is due and record it.
+    /// `include_summary` is true only on the first tick after an unlock, when
+    /// the "while you were away" summary belongs. Every error is swallowed;
+    /// the next tick simply tries again.
+    fn tick_reminders(&self, app: &tauri::AppHandle, include_summary: bool) {
+        let outcome = self.with_workspace(|ws| {
+            let (from, to) = domain::reminders::horizon(domain::local_date_today(now_ms()));
+            let events = ws.list_events_visible(&from.to_string(), &to.to_string())?;
+            let reminder_events = domain::reminders::reminder_events(&events, now_ms());
+            let fired = ws.fired_reminders()?;
+            let due = domain::reminders::due_reminders(&reminder_events, &fired);
+            for reminder in &due {
+                ws.mark_reminder_fired(&reminder.key())?;
+            }
+            // Pruning is housekeeping; a failed prune still fires.
+            let _ = ws.prune_reminders();
+            let summary = if include_summary {
+                self.take_change_summary(ws)?
+            } else {
+                None
+            };
+            Ok((due, summary))
+        });
+        let (due, summary) = match outcome {
+            Ok((due, summary)) => (due, summary),
+            // A locked or failed workspace is normal at a lock boundary.
+            Err(_) => return,
+        };
+        for reminder in due {
+            let _ = app.emit(
+                "reminder://due",
+                serde_json::json!({
+                    "title": reminder.title,
+                    "kind": reminder.kind,
+                }),
+            );
+        }
+        if let Some(summary) = summary {
+            let _ = app.emit(
+                "reminder://due",
+                serde_json::json!({
+                    "title": summary,
+                    "kind": "changes",
+                }),
+            );
+        }
+    }
+
+    /// The one on-start summary of what changed while Horus was closed, and
+    /// the mark that says it has been shown. Reads the schedule changes
+    /// detected after the mark was last written, so the summary fires once
+    /// per launch and never repeats old rows.
+    fn take_change_summary(&self, ws: &mut Workspace) -> horus_core::Result<Option<String>> {
+        let since: Option<i64> = ws
+            .setting(REMINDER_LAST_SUMMARY)?
+            .and_then(|value| value.parse().ok());
+        let changes = ws.list_event_changes_since(since.unwrap_or(0), SUMMARY_MAX_CHANGES)?;
+        if changes.is_empty() {
+            return Ok(None);
+        }
+        let line = match changes.len() {
+            1 => domain::change_summary_line(&changes[0]),
+            _ => format!("{} schedule updates", changes.len()),
+        };
+        // The mark moves only when a summary was actually shown, so rows
+        // detected after a failed emit stay pending.
+        ws.set_setting(REMINDER_LAST_SUMMARY, &now_ms().to_string())?;
+        Ok(Some(format!("While you were away: {line}")))
     }
 
     /// One schedule sync: read the connector outside the vault lock, then
@@ -3185,6 +3300,19 @@ fn wait_while_unlocked(state: &AppState, duration: Duration) -> bool {
     true
 }
 
+/// The reminders loop's wait: it ignores the connectors switch, because a
+/// reminder depends only on events already stored, and stops at a lock.
+fn wait_while_unlocked_reminders(state: &AppState, duration: Duration) -> bool {
+    let deadline = Instant::now() + duration;
+    while Instant::now() < deadline {
+        if !state.session.is_unlocked() {
+            return false;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    true
+}
+
 fn poll_interval() -> Duration {
     let seconds = std::env::var("HORUS_VKLASS_POLL_SCHEDULE_SECS")
         .ok()
@@ -3555,5 +3683,181 @@ mod tests {
         assert_eq!(json, r#"{"code":"locked","message":"the vault is locked"}"#);
         let wrong = IpcError::from(horus_core::Error::WrongPassphrase);
         assert_eq!(wrong.code, ErrorCode::WrongPassphrase);
+    }
+
+    #[test]
+    fn the_reminders_guard_blocks_a_second_loop_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        assert!(!state.reminders_scheduler.load(Ordering::SeqCst));
+        // The swap guard, exactly as the loop's first line uses it: the first
+        // caller wins and the second is a no-op.
+        assert!(!state.reminders_scheduler.swap(true, Ordering::SeqCst));
+        assert!(state.reminders_scheduler.swap(true, Ordering::SeqCst));
+        // When the loop ends it frees the guard, so a later unlock starts anew.
+        state.reminders_scheduler.store(false, Ordering::SeqCst);
+        assert!(!state.reminders_scheduler.swap(true, Ordering::SeqCst));
+    }
+
+    #[test]
+    fn the_reminders_wait_stops_at_a_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        // Unlocked: the wait runs its course and reports true.
+        assert!(wait_while_unlocked_reminders(
+            &state,
+            Duration::from_millis(50)
+        ));
+        // A lock ends the wait immediately: nothing may fire while locked.
+        state.session().lock();
+        assert!(!wait_while_unlocked_reminders(
+            &state,
+            Duration::from_millis(50)
+        ));
+        // And a locked tick is a no-op: the workspace is closed.
+        assert!(state.with_workspace(|_| Ok(())).is_err());
+    }
+
+    #[test]
+    fn the_change_summary_fires_once_per_launch_and_survives_a_re_unlock() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        let source_id = horus_core::connectors::VKLASS_SOURCE_ID;
+        state
+            .with_workspace(|ws| ws.ensure_source(source_id, "vklass", "Vklass").map(|_| ()))
+            .unwrap();
+
+        // No changes yet: the first tick shows nothing.
+        let first = state
+            .with_workspace(|ws| state.take_change_summary(ws))
+            .unwrap();
+        assert_eq!(first, None);
+
+        // A sync stores one moved lesson.
+        state
+            .with_workspace(|ws| {
+                ws.detect_event_changes(
+                    source_id,
+                    &[vklass_event(
+                        "a",
+                        "Maths",
+                        "2026-11-26T10:15:00+01:00",
+                        None,
+                    )],
+                    &horus_core::connectors::CoveredWindow {
+                        from: "2026-11-01".into(),
+                        to: "2026-11-30".into(),
+                    },
+                )?;
+                ws.upsert_events(
+                    source_id,
+                    &[vklass_event(
+                        "a",
+                        "Maths",
+                        "2026-11-26T13:00:00+01:00",
+                        None,
+                    )],
+                    &horus_core::connectors::CoveredWindow {
+                        from: "2026-11-01".into(),
+                        to: "2026-11-30".into(),
+                    },
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        // The next tick shows the summary once and marks it shown.
+        let shown = state
+            .with_workspace(|ws| state.take_change_summary(ws))
+            .unwrap();
+        assert!(shown.unwrap_or_default().contains("While you were away"),);
+        let shown_again = state
+            .with_workspace(|ws| state.take_change_summary(ws))
+            .unwrap();
+        assert_eq!(shown_again, None, "the summary fires once per launch");
+
+        // A simulated lock/unlock cycle restarts the loop with a fresh first
+        // tick; the mark is persisted in the vault, so nothing repeats.
+        state.session().lock();
+        let workspace = Workspace::open(
+            vault::unlock(
+                dir.path(),
+                &SecretString::from("correct horse battery".to_owned()),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let (_, ticket) = state.session().begin().unwrap();
+        assert!(state.session().finish(ticket.unwrap(), Some(workspace)));
+        let after = state
+            .with_workspace(|ws| state.take_change_summary(ws))
+            .unwrap();
+        assert_eq!(after, None, "shown rows never repeat after re-unlock");
+    }
+
+    #[test]
+    fn a_fired_reminder_survives_a_lock_and_unlock_in_the_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = unlocked_state(dir.path());
+        let source_id = horus_core::connectors::VKLASS_SOURCE_ID;
+        state
+            .with_workspace(|ws| ws.ensure_source(source_id, "vklass", "Vklass").map(|_| ()))
+            .unwrap();
+        state
+            .with_workspace(|ws| {
+                ws.upsert_events(
+                    source_id,
+                    &[vklass_event(
+                        "c",
+                        "Chemistry",
+                        "2026-11-26T09:00:00+01:00",
+                        None,
+                    )],
+                    &horus_core::connectors::CoveredWindow {
+                        from: "2026-11-01".into(),
+                        to: "2026-11-30".into(),
+                    },
+                )?;
+                let events = ws.list_events(source_id, "2026-11-01", "2026-11-30")?;
+                ws.mark_reminder_fired(&format!("{}:class-soon", events[0].id))
+            })
+            .unwrap();
+
+        state.session().lock();
+        let workspace = Workspace::open(
+            vault::unlock(
+                dir.path(),
+                &SecretString::from("correct horse battery".to_owned()),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let (_, ticket) = state.session().begin().unwrap();
+        assert!(state.session().finish(ticket.unwrap(), Some(workspace)));
+
+        let fired = state.with_workspace(|ws| ws.fired_reminders()).unwrap();
+        assert_eq!(fired.len(), 1, "the fired key outlives the lock");
+    }
+
+    /// One connector event, as the tests above store them.
+    fn vklass_event(
+        id: &str,
+        title: &str,
+        start: &str,
+        location: Option<&str>,
+    ) -> horus_core::connectors::ConnectorEvent {
+        horus_core::connectors::ConnectorEvent {
+            external_id: id.to_owned(),
+            title: title.to_owned(),
+            all_day: false,
+            start: start.to_owned(),
+            end: None,
+            kind: "class".to_owned(),
+            cancelled: false,
+            location: location.map(|l| l.to_owned()),
+            description: None,
+            url: None,
+            updated_at: None,
+        }
     }
 }

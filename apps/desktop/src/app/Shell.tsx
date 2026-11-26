@@ -23,6 +23,7 @@ import {
   onDocumentsChanged,
   onInboxChanged,
   onInboxNew,
+  onReminderDue,
   type DocumentItem,
   type Page,
   type Project,
@@ -135,6 +136,8 @@ export function Shell() {
   const [moving, setMoving] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
   const [mailNotice, setMailNotice] = useState<{ count: number; id: number } | null>(null);
+  /** One schedule reminder or the on-start change summary, from the Rust loop. */
+  const [reminderNotice, setReminderNotice] = useState<{ text: string; id: number } | null>(null);
   const [inboxUnread, setInboxUnread] = useState(0);
   /** The "Experimental connectors" switch, as last read from the vault. */
   const [experimental, setExperimental] = useState(false);
@@ -274,6 +277,27 @@ export function Shell() {
     const timer = window.setTimeout(() => setMailNotice(null), 8_000);
     return () => window.clearTimeout(timer);
   }, [mailNotice]);
+
+  // The Rust loop raises a reminder or the "while you were away" summary.
+  // The notice replaces the previous one: the newest schedule news is the
+  // one worth clicking, and the loop never floods (one emit per reminder).
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void onReminderDue((event) => {
+      setReminderNotice({ text: event.title, id: Date.now() });
+    }).then((stop) => {
+      unlisten = stop;
+    });
+    return () => unlisten?.();
+  }, []);
+
+  // A reminder reads like "Chem test tomorrow", so it stays a little longer
+  // than the mail badge before dismissing itself.
+  useEffect(() => {
+    if (!reminderNotice) return;
+    const timer = window.setTimeout(() => setReminderNotice(null), 20_000);
+    return () => window.clearTimeout(timer);
+  }, [reminderNotice]);
 
   const openPage = useCallback(
     (pageId: string) => {
@@ -1239,6 +1263,21 @@ export function Shell() {
         <div className="dropzone" aria-hidden="true">
           <p>Drop a folder to add it as a project</p>
         </div>
+      )}
+
+      {reminderNotice && (
+        <button
+          type="button"
+          key={reminderNotice.id}
+          className="reminder-notice"
+          onClick={() => {
+            setSection("organizer");
+            setReminderNotice(null);
+          }}
+        >
+          <Icon name="organizer" />
+          <span>{reminderNotice.text}</span>
+        </button>
       )}
 
       {mailNotice && (
