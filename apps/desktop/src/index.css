@@ -6125,6 +6125,50 @@ button.twisty:hover {
   padding: 0.2rem 0.5rem;
   font-size: 0.78rem;
 }
+.org-changes {
+  margin-top: 1rem;
+}
+.org-changes-toggle {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.org-changes-list {
+  display: grid;
+  gap: 0.1rem;
+  margin-top: 0.4rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  list-style: none;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+.org-change {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.25rem 0.25rem;
+  font-size: 0.84rem;
+}
+.org-change-kind {
+  flex: none;
+  min-width: 8.5rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.org-change[data-kind="removed"] .org-change-line,
+.org-change[data-kind="bulk"] .org-change-line {
+  color: var(--muted);
+}
+.org-change[data-kind="moved"] .org-change-line {
+  color: var(--text);
+}
+.org-change-line {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
 .org-empty {
   display: grid;
   justify-items: center;

@@ -430,7 +430,7 @@ fn normalize_kind(kind: &str) -> &'static str {
     }
 }
 
-fn truncate_message(message: &str) -> String {
+pub(crate) fn truncate_message(message: &str) -> String {
     let trimmed = message.trim();
     if trimmed.chars().count() <= MAX_STATUS_MESSAGE_CHARS {
         return trimmed.to_owned();

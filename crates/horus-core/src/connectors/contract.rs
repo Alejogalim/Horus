@@ -41,6 +41,13 @@ pub struct CoveredWindow {
 pub struct ListEventsOutput {
     pub events: Vec<ConnectorEvent>,
     pub covered: CoveredWindow,
+    /// `partial` marks a degraded answer; Horus keeps its stored events and
+    /// skips change detection. Anything else (or absent) is complete.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// Counts this source's answers in order; a gap means one was missed.
+    #[serde(default)]
+    pub sequence: Option<u64>,
 }
 
 /// One notification as a connector reports it (CONTRACT.md, list_notifications).

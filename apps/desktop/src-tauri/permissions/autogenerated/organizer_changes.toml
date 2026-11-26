@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-organizer-changes"
+description = "Enables the organizer_changes command without any pre-configured scope."
+commands.allow = ["organizer_changes"]
+
+[[permission]]
+identifier = "deny-organizer-changes"
+description = "Denies the organizer_changes command without any pre-configured scope."
+commands.deny = ["organizer_changes"]

@@ -7,6 +7,7 @@ import {
   IpcCallError,
   ipc,
   type ConnectorStatus,
+  type OrganizerChange,
   type OrganizerEvent,
   type OrganizerSource,
 } from "../../lib/ipc";
@@ -74,6 +75,28 @@ const KIND_LABEL: Record<string, string> = {
   other: "Event",
 };
 
+const CHANGE_KIND_LABEL: Record<string, string> = {
+  added: "New",
+  removed: "Removed",
+  moved: "Moved",
+  bulk: "Schedule updated",
+};
+
+/// One line for the "What changed" list: "Maths moved 10:15 → 13:00, B204".
+function changeLine(change: OrganizerChange): string {
+  if (change.kind === "bulk") {
+    const added = Number(change.from ?? 0);
+    const removed = Number(change.to ?? 0);
+    return `${added} ${added === 1 ? "event" : "events"} added, ${removed} ${
+      removed === 1 ? "event" : "events"
+    } removed.`;
+  }
+  if (change.kind === "moved") {
+    return `${change.title ?? "Event"} moved ${change.from ?? ""} → ${change.to ?? ""}`;
+  }
+  return `${change.title ?? "Event"} ${change.kind === "added" ? "added" : "removed"}`;
+}
+
 function statusText(
   source: OrganizerSource | null,
   status: ConnectorStatus | null,
@@ -104,6 +127,8 @@ export function OrganizerScreen({
   const { report, sidebarOpen } = workspace;
   const range = useMemo(() => ({ from: isoDate(-DAYS_BACK), to: isoDate(DAYS_AHEAD) }), []);
   const [events, setEvents] = useState<OrganizerEvent[]>([]);
+  const [changes, setChanges] = useState<OrganizerChange[]>([]);
+  const [showChanges, setShowChanges] = useState(false);
   const [source, setSource] = useState<OrganizerSource | null>(null);
   const [sources, setSources] = useState<OrganizerSource[]>([]);
   const [status, setStatus] = useState<ConnectorStatus | null>(null);
@@ -113,7 +138,7 @@ export function OrganizerScreen({
   const refresh = useCallback(
     async (quiet = false) => {
       try {
-        const [nextEvents, nextSources, nextStatus] = await Promise.all([
+        const [nextEvents, nextSources, nextStatus, nextChanges] = await Promise.all([
           ipc.organizerEvents(range.from, range.to),
           ipc.sourceList(),
           ipc.vklassStatus().catch((error: unknown) => {
@@ -128,9 +153,11 @@ export function OrganizerScreen({
             }
             throw error;
           }),
+          ipc.organizerChanges(VKLASS_SOURCE_ID),
         ]);
         setEvents(nextEvents);
         setSources(nextSources);
+        setChanges(nextChanges);
         setSource(nextSources.find((candidate) => candidate.id === VKLASS_SOURCE_ID) ?? null);
         setStatus(nextStatus);
       } catch {
@@ -324,6 +351,31 @@ export function OrganizerScreen({
               </div>
             ))}
           </div>
+
+          {changes.length > 0 && (
+            <div className="org-changes">
+              <button
+                className="btn btn-quiet org-changes-toggle"
+                onClick={() => setShowChanges((open) => !open)}
+                aria-expanded={showChanges}
+              >
+                <Icon name="organizer" />
+                What changed ({changes.length})
+              </button>
+              {showChanges && (
+                <ul className="org-changes-list">
+                  {changes.map((change, index) => (
+                    <li className="org-change" key={index} data-kind={change.kind}>
+                      <span className="org-change-kind">
+                        {CHANGE_KIND_LABEL[change.kind] ?? "Changed"}
+                      </span>
+                      <span className="org-change-line">{changeLine(change)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           {status && !status.available && (
             <p className="org-note">

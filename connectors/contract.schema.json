@@ -270,6 +270,18 @@
             ],
             "additionalProperties": false,
             "description": "The part of the requested window the source really answered for. Horus only replaces events inside it."
+          },
+          "status": {
+            "description": "ok (the default): the answer is complete for covered. partial: the source truncated or degraded the answer; Horus keeps its stored events and skips change detection.",
+            "type": "string",
+            "enum": [
+              "ok",
+              "partial"
+            ]
+          },
+          "sequence": {
+            "description": "Counts this source's list_events answers in order. A gap tells Horus it missed an answer, so it treats the next sync as a re-import.",
+            "type": "number"
           }
         },
         "required": [

@@ -49,6 +49,13 @@ A date-time without an offset is rejected: `08:15` means different moments in di
 
 A source with a limited range must say so. The Vklass feed reaches 31 days ahead; asked for the next 90 days, the connector answers with `covered.to` 31 days from today, and Horus leaves anything later alone.
 
+Two optional fields on the `list_events` answer describe how trustworthy it is:
+
+| Field | Notes |
+|---|---|
+| `status` | Optional. `ok` (the default when absent): the answer is complete for `covered`. `partial`: the source truncated or degraded the answer; Horus keeps its stored events and does not treat anything as added or removed. |
+| `sequence` | Optional number counting the source's `list_events` answers in order. A gap tells Horus it missed an answer, so it treats the next sync as a re-import. |
+
 ### Notifications
 
 `external_id`, `title`, `posted_at` (date-time with offset), and optional `body` and `url`.

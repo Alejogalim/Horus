@@ -422,6 +422,18 @@ export const commands = {
 	documentEmbedBatch: () => __TAURI_INVOKE<number | null>("document_embed_batch"),
 	organizerSource: () => __TAURI_INVOKE<SourceDto_Serialize | null>("organizer_source"),
 	organizerEvents: (from: string, to: string) => __TAURI_INVOKE<EventDto_Serialize[]>("organizer_events", { from, to }),
+	/**
+	 *  Events of every source the owner has not hidden, between two days: the
+	 *  merged calendar's data. The webview asks for a `YYYY-MM-DD` window no
+	 *  wider than the screen's own two months.
+	 */
+	organizerEventsAll: (from: string, to: string) => __TAURI_INVOKE<VisibleEventDto_Serialize[]>("organizer_events_all", { from, to }),
+	/**
+	 *  What changed at this source's syncs, newest first. The "What changed"
+	 *  list the Organizer shows; it grows as syncs detect changes and the
+	 *  oldest rows fall off the limit.
+	 */
+	organizerChanges: (sourceId: string) => __TAURI_INVOKE<ChangeDto_Serialize[]>("organizer_changes", { sourceId }),
 	organizerSyncNow: () => __TAURI_INVOKE<SyncDto>("organizer_sync_now"),
 	/**
 	 *  Open a source page in the system browser. Only the school's and Google's
@@ -557,6 +569,43 @@ export type BackupStatusDto_Serialize = {
 export type BreachResultDto = {
 	count: number | null,
 	checked_at: number | null,
+};
+
+/**
+ *  One row of the "What changed" list: what happened, to which event, and
+ *  the values it moved from and to. `from`/`to` also carry the added and
+ *  removed counts of a `bulk` re-import notice.
+ */
+export type ChangeDto = ChangeDto_Serialize | ChangeDto_Deserialize;
+
+/**
+ *  One row of the "What changed" list: what happened, to which event, and
+ *  the values it moved from and to. `from`/`to` also carry the added and
+ *  removed counts of a `bulk` re-import notice.
+ */
+export type ChangeDto_Deserialize = {
+	kind: string,
+	external_id?: string | null,
+	title?: string | null,
+	from?: string | null,
+	to?: string | null,
+	/**  Unix milliseconds. */
+	detected_at?: number | null,
+};
+
+/**
+ *  One row of the "What changed" list: what happened, to which event, and
+ *  the values it moved from and to. `from`/`to` also carry the added and
+ *  removed counts of a `bulk` re-import notice.
+ */
+export type ChangeDto_Serialize = {
+	kind: string,
+	external_id: string | null,
+	title: string | null,
+	from: string | null,
+	to: string | null,
+	/**  Unix milliseconds. */
+	detected_at: number | null,
 };
 
 export type ChangedFileDto = {
@@ -1804,3 +1853,52 @@ export type TourStepDto_Serialize = {
 };
 
 export type VaultStatus = "no_vault" | "locked" | "unlocked";
+
+/**
+ *  One event from every source the vault shares, as the merged calendar
+ *  shows it: the source's display name instead of an id, and no url —
+ *  the same rule the door's calendar tool follows.
+ */
+export type VisibleEventDto = VisibleEventDto_Serialize | VisibleEventDto_Deserialize;
+
+/**
+ *  One event from every source the vault shares, as the merged calendar
+ *  shows it: the source's display name instead of an id, and no url —
+ *  the same rule the door's calendar tool follows.
+ */
+export type VisibleEventDto_Deserialize = {
+	id: string,
+	title: string,
+	all_day: boolean,
+	/**  RFC 3339 for timed events, `YYYY-MM-DD` for all-day events. */
+	start: string,
+	end?: string | null,
+	/**  The day the event starts on, `YYYY-MM-DD`. */
+	start_date: string,
+	kind: string,
+	cancelled: boolean,
+	location?: string | null,
+	description?: string | null,
+	source: string,
+};
+
+/**
+ *  One event from every source the vault shares, as the merged calendar
+ *  shows it: the source's display name instead of an id, and no url —
+ *  the same rule the door's calendar tool follows.
+ */
+export type VisibleEventDto_Serialize = {
+	id: string,
+	title: string,
+	all_day: boolean,
+	/**  RFC 3339 for timed events, `YYYY-MM-DD` for all-day events. */
+	start: string,
+	end: string | null,
+	/**  The day the event starts on, `YYYY-MM-DD`. */
+	start_date: string,
+	kind: string,
+	cancelled: boolean,
+	location: string | null,
+	description: string | null,
+	source: string,
+};

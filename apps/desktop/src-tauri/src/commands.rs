@@ -13,8 +13,8 @@ use horus_core::connectors::{ConnectorStatus, VKLASS_SOURCE_ID};
 use horus_core::domain::{
     self, mail_since, BackupInfo, ClipboardGuard, EditingSessions, FileEntry, FolderSummary,
     KeyInput, KeyKind, KeySummary, KeyUpdate, MailMessage, MailNotification, MailStatus,
-    OrganizerEvent, PageState, PageSummary, ProjectSummary, Secret, SourceSummary, Workspace,
-    STATUS_NEEDS_AUTH, STATUS_SYNCING,
+    OrganizerEvent, PageState, PageSummary, ProjectSummary, ScheduleChange, Secret,
+    SourceSummary, Workspace, STATUS_NEEDS_AUTH, STATUS_SYNCING,
 };
 use horus_core::projects::{self as plain_projects, ProjectStore};
 use horus_core::vault::{self, RecoveryKey};
@@ -573,6 +573,13 @@ impl AppState {
             }
         };
         let count = self.with_workspace(|ws| {
+            // An empty feed stores nothing: no comparison and no upsert, so
+            // the last good data survives a half-working connector.
+            if output.events.is_empty() {
+                ws.record_sync(VKLASS_SOURCE_ID, true, None)?;
+                return Ok(0);
+            }
+            ws.detect_event_changes(VKLASS_SOURCE_ID, &output.events, &output.covered)?;
             let count = ws.upsert_events(VKLASS_SOURCE_ID, &output.events, &output.covered)?;
             ws.record_sync(VKLASS_SOURCE_ID, true, None)?;
             Ok(count)
@@ -1058,6 +1065,33 @@ pub struct SignInStatusDto {
     pub message: Option<String>,
 }
 
+/// One row of the "What changed" list: what happened, to which event, and
+/// the values it moved from and to. `from`/`to` also carry the added and
+/// removed counts of a `bulk` re-import notice.
+#[derive(Debug, Serialize, Type)]
+pub struct ChangeDto {
+    pub kind: String,
+    pub external_id: Option<String>,
+    pub title: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// Unix milliseconds.
+    pub detected_at: Option<f64>,
+}
+
+impl From<ScheduleChange> for ChangeDto {
+    fn from(change: ScheduleChange) -> Self {
+        Self {
+            kind: change.kind,
+            external_id: change.external_id,
+            title: change.title,
+            from: change.from,
+            to: change.to,
+            detected_at: None,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Type)]
 pub struct SyncDto {
     pub events: f64,
@@ -1188,6 +1222,46 @@ impl From<OrganizerEvent> for EventDto {
             location: event.location,
             description: event.description,
             url: event.url,
+        }
+    }
+}
+
+/// One event from every source the vault shares, as the merged calendar
+/// shows it: the source's display name instead of an id, and no url —
+/// the same rule the door's calendar tool follows.
+#[derive(Debug, Serialize, Type)]
+pub struct VisibleEventDto {
+    pub id: String,
+    pub title: String,
+    pub all_day: bool,
+    /// RFC 3339 for timed events, `YYYY-MM-DD` for all-day events.
+    pub start: String,
+    pub end: Option<String>,
+    /// The day the event starts on, `YYYY-MM-DD`.
+    pub start_date: String,
+    pub kind: String,
+    pub cancelled: bool,
+    pub location: Option<String>,
+    pub description: Option<String>,
+    pub source: String,
+}
+
+impl From<domain::VisibleEvent> for VisibleEventDto {
+    fn from(event: domain::VisibleEvent) -> Self {
+        let start_date = event.start[..10].to_owned();
+        let start = event.start.clone();
+        Self {
+            id: event.id,
+            title: event.title,
+            all_day: event.all_day,
+            start,
+            end: event.end,
+            start_date,
+            kind: event.kind,
+            cancelled: event.cancelled,
+            location: event.location,
+            description: event.description,
+            source: event.source,
         }
     }
 }
@@ -2539,6 +2613,46 @@ pub async fn organizer_events(
             .list_events(VKLASS_SOURCE_ID, &from, &to)?
             .into_iter()
             .map(EventDto::from)
+            .collect())
+    })
+}
+
+/// How many rows of the "What changed" list the UI gets.
+const CHANGE_LIST_LIMIT: usize = 100;
+
+/// What changed at this source's syncs, newest first. The "What changed"
+/// list the Organizer shows; it grows as syncs detect changes and the
+/// oldest rows fall off the limit.
+#[tauri::command]
+#[specta::specta]
+pub async fn organizer_changes(
+    state: State<'_, AppState>,
+    source_id: String,
+) -> IpcResult<Vec<ChangeDto>> {
+    state.with_workspace(|ws| {
+        Ok(ws
+            .list_event_changes(&source_id, CHANGE_LIST_LIMIT)?
+            .into_iter()
+            .map(ChangeDto::from)
+            .collect())
+    })
+}
+
+/// Events of every source the owner has not hidden, between two days: the
+/// merged calendar's data. The webview asks for a `YYYY-MM-DD` window no
+/// wider than the screen's own two months.
+#[tauri::command]
+#[specta::specta]
+pub async fn organizer_events_all(
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> IpcResult<Vec<VisibleEventDto>> {
+    state.with_workspace(|ws| {
+        Ok(ws
+            .list_events_visible(&from, &to)?
+            .into_iter()
+            .map(VisibleEventDto::from)
             .collect())
     })
 }

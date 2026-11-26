@@ -19,6 +19,7 @@ use crate::{Error, Result};
 
 mod backup;
 mod collections;
+mod changes;
 mod daily;
 mod documents;
 mod git;
@@ -79,6 +80,10 @@ pub use markdown::{
     markdown_to_page, page_markdown, page_markdown_doc, page_plain_text, page_to_markdown,
     replace_page_markdown, MarkdownOptions, FRAGMENT as MARKDOWN_FRAGMENT, HIDDEN_DOCUMENT_TEXT,
     HIDDEN_PAGE_TEXT,
+};
+pub use changes::{
+    classify, EventSnapshot, ScheduleChange, CHANGE_ADDED, CHANGE_BULK, CHANGE_MOVED,
+    CHANGE_REMOVED,
 };
 pub use organizer::{
     schedule_window, OrganizerEvent, SourceSummary, VisibleEvent, STATUS_ERROR, STATUS_IDLE,

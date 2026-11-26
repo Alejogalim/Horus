@@ -165,6 +165,8 @@
     "core:event:default",
     "allow-organizer-source",
     "allow-organizer-events",
+    "allow-organizer-events-all",
+    "allow-organizer-changes",
     "allow-organizer-sync-now",
     "allow-organizer-open-url",
     "allow-source-list",

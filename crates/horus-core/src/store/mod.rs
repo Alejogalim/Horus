@@ -22,6 +22,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (12, include_str!("migrations/0012_sources.sql")),
     (13, include_str!("migrations/0013_mail.sql")),
     (14, include_str!("migrations/0014_source_hidden.sql")),
+    (15, include_str!("migrations/0015_schedule_changes.sql")),
 ];
 
 /// One open, keyed connection. M0 uses a single connection; the writer

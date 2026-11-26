@@ -49,6 +49,7 @@ import {
   type PassphraseStrengthDto_Serialize,
 } from "./bindings";
 import type {
+  ChangeDto_Serialize,
   ConnectorInfoDto,
   ConnectorRequirementsDto_Serialize,
   ConnectorStatusDto_Serialize,
@@ -1233,6 +1234,15 @@ export interface OrganizerEvent {
   url: string | null;
 }
 
+/** One row of the Organizer's "What changed" list. */
+export interface OrganizerChange {
+  kind: "added" | "removed" | "moved" | "bulk" | string;
+  externalId: string | null;
+  title: string | null;
+  from: string | null;
+  to: string | null;
+}
+
 export interface ConnectorStatus {
   available: boolean;
   configured: boolean;
@@ -1412,6 +1422,16 @@ function toEvent(dto: EventDto_Serialize): OrganizerEvent {
     location: dto.location,
     description: dto.description,
     url: dto.url,
+  };
+}
+
+function toChange(dto: ChangeDto_Serialize): OrganizerChange {
+  return {
+    kind: dto.kind,
+    externalId: dto.external_id,
+    title: dto.title,
+    from: dto.from,
+    to: dto.to,
   };
 }
 
@@ -2073,6 +2093,9 @@ export const ipc = {
   organizerEvents: async (from: string, to: string): Promise<OrganizerEvent[]> =>
     (await call(commands.organizerEvents(from, to))).map(toEvent),
   organizerSyncNow: async (): Promise<SyncResult> => toSync(await call(commands.organizerSyncNow())),
+  /** What changed at a source's syncs, newest first. */
+  organizerChanges: async (sourceId: string): Promise<OrganizerChange[]> =>
+    (await call(commands.organizerChanges(sourceId))).map(toChange),
   organizerOpenUrl: (url: string): Promise<void> => call(commands.organizerOpenUrl(url)).then(done),
   connectorsList: async (): Promise<ConnectorInfo[]> =>
     (await call(commands.connectorsList())).map(toConnectorInfo),

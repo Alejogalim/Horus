@@ -162,6 +162,8 @@ const COMMANDS: &[&str] = &[
     "document_embed_batch",
     "organizer_source",
     "organizer_events",
+    "organizer_events_all",
+    "organizer_changes",
     "organizer_sync_now",
     "organizer_open_url",
     "source_list",

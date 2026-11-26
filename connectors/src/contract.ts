@@ -131,6 +131,18 @@ export const tools = {
       covered: Window.describe(
         "The part of the requested window the source really answered for. Horus only replaces events inside it.",
       ),
+      status: z
+        .enum(["ok", "partial"])
+        .optional()
+        .describe(
+          "ok (the default): the answer is complete for covered. partial: the source truncated or degraded the answer; Horus keeps its stored events and skips change detection.",
+        ),
+      sequence: z
+        .number()
+        .optional()
+        .describe(
+          "Counts this source's list_events answers in order. A gap tells Horus it missed an answer, so it treats the next sync as a re-import.",
+        ),
     }),
   },
   list_notifications: {

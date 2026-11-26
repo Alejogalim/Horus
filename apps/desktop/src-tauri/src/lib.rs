@@ -189,6 +189,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         document_commands::document_embed_batch,
         commands::organizer_source,
         commands::organizer_events,
+        commands::organizer_events_all,
+        commands::organizer_changes,
         commands::organizer_sync_now,
         commands::organizer_open_url,
         commands::source_list,
