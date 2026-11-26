@@ -4,6 +4,22 @@ import { Icon } from "../../components/Icon";
 import { EXPERIMENTAL_OFF_HINT, readableConnectorError } from "../../lib/experimental";
 import { VklassSignIn } from "../vklass/VklassSignIn";
 import {
+  cellEvents,
+  coversDay,
+  monthGrid,
+  nextMonth,
+  prevMonth,
+  weekDays,
+} from "./calendarGrid";
+import { dayStart } from "./calendarGrid";
+import {
+  CALENDAR_VIEWS,
+  readView,
+  sourceSlot,
+  writeView,
+  type CalendarView,
+} from "./organizerViews";
+import {
   IpcCallError,
   ipc,
   type ConnectorStatus,
@@ -15,6 +31,8 @@ import {
 const REFRESH_MS = 60_000;
 const DAYS_BACK = 7;
 const DAYS_AHEAD = 60;
+/// The most chips a month cell draws before it counts the rest.
+const MONTH_CELL_LIMIT = 3;
 /// The school's source id, the one this screen syncs.
 const VKLASS_SOURCE_ID = "vklass";
 
@@ -56,6 +74,27 @@ function timeLabel(event: OrganizerEvent): string {
     if (!Number.isNaN(end.valueOf())) return `${format.format(start)}–${format.format(end)}`;
   }
   return format.format(start);
+}
+
+function shortDayLabel(iso: string): string {
+  return new Intl.DateTimeFormat("sv-SE", {
+    day: "numeric",
+    month: "short",
+  }).format(dateOf(iso));
+}
+
+function weekLabel(iso: string): string {
+  const days = weekDays(iso);
+  const first = days[0] ?? iso;
+  const last = days[6] ?? iso;
+  return `${shortDayLabel(first)} – ${shortDayLabel(last)}`;
+}
+
+function monthLabel(iso: string): string {
+  return new Intl.DateTimeFormat("sv-SE", {
+    month: "long",
+    year: "numeric",
+  }).format(dateOf(iso));
 }
 
 function lastSyncLabel(source: OrganizerSource | null): string {
@@ -134,12 +173,21 @@ export function OrganizerScreen({
   const [status, setStatus] = useState<ConnectorStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<CalendarView>(() => readView());
+  const [anchor, setAnchor] = useState(() => isoDate(0));
+  const [selected, setSelected] = useState<string | null>(null);
+  const [hiddenSources, setHiddenSources] = useState<string[]>([]);
+
+  const changeView = useCallback((next: CalendarView) => {
+    setView(next);
+    writeView(next);
+  }, []);
 
   const refresh = useCallback(
     async (quiet = false) => {
       try {
         const [nextEvents, nextSources, nextStatus, nextChanges] = await Promise.all([
-          ipc.organizerEvents(range.from, range.to),
+          ipc.organizerEventsAll(range.from, range.to),
           ipc.sourceList(),
           ipc.vklassStatus().catch((error: unknown) => {
             if (error instanceof IpcCallError) {
@@ -238,15 +286,48 @@ export function OrganizerScreen({
     }
   };
 
+  // Sources with something in the loaded window, in the sidebar's order.
+  const knownSources = useMemo(() => {
+    const ids = new Set(
+      events.map((event) => event.source ?? "").filter((name) => name !== ""),
+    );
+    const byId = new Map(sources.map((row) => [row.id, row]));
+    const rows: OrganizerSource[] = [];
+    for (const id of ids) {
+      const found = byId.get(id);
+      rows.push(
+        found ?? {
+          id,
+          name: id,
+          status: "ready",
+          statusMessage: null,
+          lastSyncAt: null,
+          lastOkAt: null,
+          hiddenFromApps: false,
+        },
+      );
+    }
+    return rows.sort((a, b) => {
+      if (a.id === VKLASS_SOURCE_ID) return -1;
+      if (b.id === VKLASS_SOURCE_ID) return 1;
+      return a.name.localeCompare(b.name);
+    });
+  }, [events, sources]);
+
+  const filtered = useMemo(() => {
+    if (hiddenSources.length === 0) return events;
+    const off = new Set(hiddenSources);
+    return events.filter((event) => !off.has(event.source ?? ""));
+  }, [events, hiddenSources]);
+
   const groups = useMemo(() => {
     const byDate = new Map<string, OrganizerEvent[]>();
-    for (const event of events) {
-      const list = byDate.get(event.startDate);
-      if (list) list.push(event);
-      else byDate.set(event.startDate, [event]);
+    for (const event of filtered) {
+      if (!byDate.has(event.startDate)) byDate.set(event.startDate, []);
+      byDate.get(event.startDate)!.push(event);
     }
     return [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [events]);
+  }, [filtered]);
 
   const today = isoDate(0);
   const signedOut = status?.available && !status.hasSession;
@@ -267,6 +348,25 @@ export function OrganizerScreen({
     [sources],
   );
 
+  const stepLabel = useMemo(
+    () => (view === "month" ? monthLabel(anchor) : view === "week" ? weekLabel(anchor) : ""),
+    [view, anchor],
+  );
+
+  const slotOf = useCallback(
+    (name: string): number =>
+      sourceSlot({
+        id: name,
+        name,
+        status: "ready",
+        statusMessage: null,
+        lastSyncAt: null,
+        lastOkAt: null,
+        hiddenFromApps: false,
+      }),
+    [],
+  );
+
   return (
     <>
       <aside className="sidebar" aria-label="Organizer" inert={!sidebarOpen}>
@@ -276,7 +376,7 @@ export function OrganizerScreen({
             {!loading && <span className="sidebar-count">{events.length}</span>}
           </header>
           <p className="sidebar-empty">
-            Vklass events for the next two months. Sign in from the main panel.
+            Every source's events for the next two months. Sign in from the main panel.
           </p>
           <div className="sidebar-foot">
             <span className="page-date">{lastSyncLabel(source)}</span>
@@ -311,7 +411,7 @@ export function OrganizerScreen({
           <div className="org-head">
             <div>
               <h1 className="org-title">Organizer</h1>
-              <p className="org-sub">Your Vklass schedule, kept in this vault.</p>
+              <p className="org-sub">Your schedule, kept in this vault.</p>
             </div>
             <span className="org-meta">{lastSyncLabel(source)}</span>
           </div>
@@ -320,7 +420,13 @@ export function OrganizerScreen({
             {rows.map((row) => (
               <div className="org-source" key={row.id} data-hidden={row.hiddenFromApps}>
                 <div className="org-source-name">
-                  <span className="org-dot" data-state={row.id === VKLASS_SOURCE_ID ? dotState : "ok"} />
+                  <span
+                    className={`org-swatch-${sourceSlot(row)}`}
+                    aria-hidden="true"
+                  />
+                  {row.id === VKLASS_SOURCE_ID && (
+                    <span className="org-dot" data-state={dotState} />
+                  )}
                   <strong>{row.name}</strong>
                   <span className="org-meta">
                     {row.id === VKLASS_SOURCE_ID
@@ -408,12 +514,99 @@ export function OrganizerScreen({
             </p>
           )}
 
+          <div className="org-viewbar">
+            <div className="org-tabs" role="tablist" aria-label="Calendar views">
+              {CALENDAR_VIEWS.map((candidate) => (
+                <button
+                  key={candidate.id}
+                  role="tab"
+                  aria-selected={view === candidate.id}
+                  className="org-tab"
+                  onClick={() => changeView(candidate.id)}
+                >
+                  {candidate.label}
+                </button>
+              ))}
+            </div>
+            {view !== "list" && (
+              <div className="org-step">
+                <button
+                  className="btn btn-quiet org-step-btn"
+                  onClick={() =>
+                    setAnchor(view === "month" ? prevMonth(anchor) : dayStart(anchor, -7))
+                  }
+                  title={view === "month" ? "Previous month" : "Previous week"}
+                >
+                  ‹
+                </button>
+                <span className="org-step-label">{stepLabel}</span>
+                <button
+                  className="btn btn-quiet org-step-btn"
+                  onClick={() =>
+                    setAnchor(view === "month" ? nextMonth(anchor) : dayStart(anchor, 7))
+                  }
+                  title={view === "month" ? "Next month" : "Next week"}
+                >
+                  ›
+                </button>
+                <button
+                  className="btn btn-quiet org-step-btn"
+                  onClick={() => setAnchor(today)}
+                  title="Back to today"
+                >
+                  Today
+                </button>
+              </div>
+            )}
+            {knownSources.length > 1 && (
+              <div className="org-filter" aria-label="Filter by source">
+                {knownSources.map((row) => (
+                  <label className="org-filter-item" key={row.id}>
+                    <input
+                      type="checkbox"
+                      checked={!hiddenSources.includes(row.id)}
+                      onChange={(event) =>
+                        setHiddenSources((current) =>
+                          event.target.checked
+                            ? current.filter((id) => id !== row.id)
+                            : [...current, row.id],
+                        )
+                      }
+                    />
+                    <span className={`org-swatch-${sourceSlot(row)}`} aria-hidden="true" />
+                    <span>{row.name}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+
           {loading ? (
             <p className="org-empty">Loading the schedule…</p>
+          ) : view === "week" ? (
+            <WeekGrid
+              anchor={anchor}
+              events={filtered}
+              today={today}
+              selected={selected}
+              onSelect={setSelected}
+              onOpen={open}
+              slotOf={slotOf}
+            />
+          ) : view === "month" ? (
+            <MonthGrid
+              anchor={anchor}
+              events={filtered}
+              today={today}
+              selected={selected}
+              onSelect={setSelected}
+              onOpen={open}
+              slotOf={slotOf}
+            />
           ) : groups.length === 0 ? (
             <div className="org-empty">
               <Icon name="organizer" />
-              <p>No Vklass events in this window yet.</p>
+              <p>No events in this window yet.</p>
               <p className="org-meta">
                 {status?.hasSession
                   ? "Sync to fetch the next two months."
@@ -435,6 +628,7 @@ export function OrganizerScreen({
                         key={event.id}
                         data-kind={event.kind}
                         data-cancelled={event.cancelled}
+                        data-source={slotOf(event.source ?? "")}
                       >
                         <span className="org-time">{timeLabel(event)}</span>
                         <div className="org-body">
@@ -451,7 +645,7 @@ export function OrganizerScreen({
                           <button
                             className="btn btn-quiet org-open"
                             onClick={() => open(event)}
-                            title="Open in Vklass"
+                            title="Open in the source"
                           >
                             Open
                           </button>
@@ -467,5 +661,219 @@ export function OrganizerScreen({
       </div>
       </section>
     </>
+  );
+}
+
+function WeekGrid({
+  anchor,
+  events,
+  today,
+  selected,
+  onSelect,
+  onOpen,
+  slotOf,
+}: {
+  anchor: string;
+  events: OrganizerEvent[];
+  today: string;
+  selected: string | null;
+  onSelect: (day: string) => void;
+  onOpen: (event: OrganizerEvent) => void;
+  slotOf: (source: string) => number;
+}) {
+  const days = weekDays(anchor);
+  return (
+    <div className="org-week" role="grid" aria-label="Week view">
+      <div className="org-week-head" role="row">
+        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((name) => (
+          <span className="org-week-day" key={name} role="columnheader">
+            {name}
+          </span>
+        ))}
+      </div>
+      <div className="org-week-body">
+        {days.map((day) => {
+          const cells = cellEvents(events, day);
+          return (
+            <div
+              className="org-week-cell"
+              key={day}
+              role="gridcell"
+              aria-selected={selected === day}
+              data-today={day === today}
+              data-past={day < today}
+            >
+              <button
+                className="org-week-date"
+                onClick={() => onSelect(day)}
+                aria-pressed={selected === day}
+              >
+                {day.slice(8, 10)}
+              </button>
+              {cells.allDay.length > 0 && (
+                <ul className="org-cell-allday" aria-label="All-day events">
+                  {cells.allDay.map((event) => (
+                    <CellChip key={event.id} event={event} onOpen={onOpen} slotOf={slotOf} />
+                  ))}
+                </ul>
+              )}
+              <ul className="org-cell-timed" aria-label="Timed events">
+                {cells.timed.map((event) => (
+                  <li key={event.id} className="org-cell-row">
+                    <span className="org-cell-time">{timeLabel(event)}</span>
+                    <CellChip event={event} onOpen={onOpen} slotOf={slotOf} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function CellChip({
+  event,
+  onOpen,
+  slotOf,
+}: {
+  event: OrganizerEvent;
+  onOpen: (event: OrganizerEvent) => void;
+  slotOf: (source: string) => number;
+}) {
+  const label = KIND_LABEL[event.kind] ?? "Event";
+  const chip = (
+    <span className="org-chip" data-kind={event.kind} data-cancelled={event.cancelled} data-source={slotOf(event.source ?? "")}>
+      <span className="org-chip-title">{event.title}</span>
+      <span className="org-chip-kind">{event.cancelled ? "Cancelled" : label}</span>
+    </span>
+  );
+  if (!event.url) return chip;
+  return (
+    <button className="org-chip-btn" onClick={() => onOpen(event)} title="Open in the source">
+      {chip}
+    </button>
+  );
+}
+
+function MonthGrid({
+  anchor,
+  events,
+  today,
+  selected,
+  onSelect,
+  onOpen,
+  slotOf,
+}: {
+  anchor: string;
+  events: OrganizerEvent[];
+  today: string;
+  selected: string | null;
+  onSelect: (day: string) => void;
+  onOpen: (event: OrganizerEvent) => void;
+  slotOf: (source: string) => number;
+}) {
+  const rows = monthGrid(anchor);
+  const selectedDay = selected;
+  const selectedEvents = useMemo(
+    () => (selectedDay ? events.filter((event) => coversDay(event, selectedDay)) : []),
+    [events, selectedDay],
+  );
+  return (
+    <div className="org-month" aria-label="Month view">
+      <div className="org-week-head" role="row">
+        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((name) => (
+          <span className="org-week-day" key={name} role="columnheader">
+            {name}
+          </span>
+        ))}
+      </div>
+      {rows.map((row, index) => (
+        <div className="org-month-row" key={index}>
+          {row.map((day) =>
+            day === null ? (
+              <div className="org-month-cell" data-filler="true" key={`fill-${index}`} />
+            ) : (
+              (() => {
+                const dayEvents = events.filter((event) => event.startDate === day);
+                const shown = dayEvents.slice(0, MONTH_CELL_LIMIT);
+                const more = dayEvents.length - shown.length;
+                return (
+                  <button
+                    className="org-month-cell"
+                    key={day}
+                    data-today={day === today}
+                    data-past={day < today}
+                    aria-pressed={selected === day}
+                    onClick={() => onSelect(day)}
+                  >
+                    <span className="org-month-date">{day.slice(8, 10)}</span>
+                    <span className="org-month-chips">
+                      {shown.map((event) => (
+                        <span
+                          key={event.id}
+                          className="org-chip"
+                          data-kind={event.kind}
+                          data-cancelled={event.cancelled}
+                          data-source={slotOf(event.source ?? "")}
+                        >
+                          {event.title}
+                        </span>
+                      ))}
+                      {more > 0 && <span className="org-more">+{more} more</span>}
+                    </span>
+                  </button>
+                );
+              })()
+            ),
+          )}
+        </div>
+      ))}
+      {selectedDay && (
+        <div className="org-month-detail">
+          <h2 className="org-day-title">
+            {dayLabel(selectedDay)}
+            {selectedDay === today && <span className="org-today">Today</span>}
+          </h2>
+          {selectedEvents.length === 0 ? (
+            <p className="org-meta">Nothing this day.</p>
+          ) : (
+            <ul className="org-list">
+              {selectedEvents.map((event) => (
+                <li
+                  className="org-event"
+                  key={event.id}
+                  data-kind={event.kind}
+                  data-cancelled={event.cancelled}
+                  data-source={slotOf(event.source ?? "")}
+                >
+                  <span className="org-time">{timeLabel(event)}</span>
+                  <div className="org-body">
+                    <span className="org-event-title">{event.title}</span>
+                    {(event.location || event.description) && (
+                      <span className="org-event-meta">
+                        {[event.location, event.description].filter(Boolean).join(" · ")}
+                      </span>
+                    )}
+                  </div>
+                  <span className="org-kind">{KIND_LABEL[event.kind] ?? "Event"}</span>
+                  {event.cancelled && <span className="org-cancelled">Cancelled</span>}
+                  {event.url && (
+                    <button
+                      className="btn btn-quiet org-open"
+                      onClick={() => onOpen(event)}
+                      title="Open in the source"
+                    >
+                      Open
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

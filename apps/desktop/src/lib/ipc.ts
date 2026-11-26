@@ -61,6 +61,7 @@ import type {
   SignInStatusDto_Serialize,
   SourceDto_Serialize,
   SyncDto,
+  VisibleEventDto_Serialize,
 } from "./bindings";
 import { listen } from "@tauri-apps/api/event";
 import { base64ToBytes, bytesToBase64 } from "./base64";
@@ -1232,6 +1233,8 @@ export interface OrganizerEvent {
   location: string | null;
   description: string | null;
   url: string | null;
+  /** The source's display name; "" when the command doesn't share it. */
+  source?: string;
 }
 
 /** One row of the Organizer's "What changed" list. */
@@ -1422,6 +1425,24 @@ function toEvent(dto: EventDto_Serialize): OrganizerEvent {
     location: dto.location,
     description: dto.description,
     url: dto.url,
+    source: "",
+  };
+}
+
+function toVisibleEvent(dto: VisibleEventDto_Serialize): OrganizerEvent {
+  return {
+    id: dto.id,
+    title: dto.title,
+    allDay: dto.all_day,
+    start: dto.start,
+    end: dto.end,
+    startDate: dto.start_date,
+    kind: dto.kind,
+    cancelled: dto.cancelled,
+    location: dto.location,
+    description: dto.description,
+    url: null,
+    source: dto.source,
   };
 }
 
@@ -2092,6 +2113,9 @@ export const ipc = {
     call(commands.sourceSetHidden(sourceId, hidden)).then(done),
   organizerEvents: async (from: string, to: string): Promise<OrganizerEvent[]> =>
     (await call(commands.organizerEvents(from, to))).map(toEvent),
+  /** Every source's events between two days, for the merged calendar. */
+  organizerEventsAll: async (from: string, to: string): Promise<OrganizerEvent[]> =>
+    (await call(commands.organizerEventsAll(from, to))).map(toVisibleEvent),
   organizerSyncNow: async (): Promise<SyncResult> => toSync(await call(commands.organizerSyncNow())),
   /** What changed at a source's syncs, newest first. */
   organizerChanges: async (sourceId: string): Promise<OrganizerChange[]> =>
