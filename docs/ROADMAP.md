@@ -1,6 +1,6 @@
 # Horus roadmap
 
-What is left to build, organised by feature. Last updated 14 November 2026: Milestones 0 and 1 are done; the plan was reworked around the five-feature map and the decision that Horus is the database of my life that other apps read (`docs/decisions/0002-horus-as-life-database.md`).
+What is left to build, organised by feature. Last updated 26 November 2026: Milestones 0 and 1 are done; the plan was reworked around the five-feature map and the decision that Horus is the database of my life that other apps read (`docs/decisions/0002-horus-as-life-database.md`).
 
 **The vision:** Horus compiles everything about my life into one local place, and my other projects (apps, agents, a future RAG) read from it through a door I control. It has five features: **Life, Projects, Keys, Calendar, Documents**.
 
@@ -55,8 +55,8 @@ What is left to build, organised by feature. Last updated 14 November 2026: Mile
 | Life and the door | Done (Feature 1): MCP and HTTP door with pairing, scopes, Private and a log; Inbox; Markdown export and import; collections; search by meaning; tags, drag to reorder, daily note, quick capture, math, icons, templates |
 | Keys | Done (Feature 3): reveal, copy and clear, generator, label search, opt-in leak check, no door |
 | Documents | Done (Feature 5): encrypted chunked file store, previews (PDF, DOCX/ODT, images, spreadsheets), export of the identical original, versions, open in any editor with automatic save-back, folders, tags, Private, search by words and meaning, and the door with extracted text only |
-| Calendar | Partly done (Feature 4): own events and a merged calendar, Vklass and Google browser connectors, the door's `list_events` and `list_mail`, source secrets in Keys, the Experimental switch and one-click setup. Change detection, notifications, the Sheets connector and the week/month view are not built |
-| Release | Not started. Linux CI only |
+| Calendar | Partly done (Feature 4): own events and a merged calendar, Vklass and Google browser connectors, the door's `list_events` and `list_mail`, source secrets in Keys, the Experimental switch, one-click setup, and change detection with a "What changed" list (4.8). Notifications and reminders (4.9), the week/month view (4.14), the Sheets connector and Google Calendar/Contacts are not built |
+| Release | Started (Feature 6): a local install script for this computer (plan 07) and tag-triggered CI installers for Linux and Windows (plan 08). Auto-update with a signing key and a Settings screen are not built |
 
 Done before this plan: Milestone 0 (close v0.3: selection box, v0.3 merge, picture drop, calm unlock screen, background indexing) and Milestone 1 (Projects 1.1–1.18). See git history for details.
 
@@ -192,7 +192,7 @@ Goal: your Vklass timetable, the IB deadlines sheet, Google calendars and your o
 
 | # | Slice | Layers | You will see | Size |
 |---|---|---|---|---|
-| 4.8 | **Detect changes.** At each sync, compare with stored events by external id: added, removed (inside both windows), moved (time or room). One "Schedule updated" notice for bulk re-imports; never compare against a failed or empty feed. Contract gets optional `status` and `sequence`. A "What changed" list. | DB Core Cmd UI Conn | "Maths moved 10:15 → 13:00, room B204" | M |
+| 4.8 | **Detect changes.** At each sync, compare with stored events by external id: added, removed (inside both windows), moved (time or room). One "Schedule updated" notice for bulk re-imports; never compare against a failed or empty feed. Contract gets optional `status` and `sequence`. A "What changed" list. **Done.** | DB Core Cmd UI Conn | "Maths moved 10:15 → 13:00, room B204" | M |
 | 4.9 | **Notifications and reminders.** A system notification per change, and reminders (15 min before classes; 1 day and 1 hour before exams and deadlines), each once. On start, one summary of what changed while Horus was closed. | Core Cmd UI | A notification when a lesson moves | M |
 | 4.10 | **Run in the tray** (off by default) so notifications and Projects for agents keep working with the window closed. | Core UI | Alerts without the window | M |
 

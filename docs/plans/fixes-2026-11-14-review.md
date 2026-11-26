@@ -31,3 +31,11 @@
 ## 3. Correctness
 - Save indicator: failed is set on "error", survives "pending"/"saving", cleared only by "saved". Timer: single setTimeout in useEffect with clearTimeout cleanup; PageEditor is keyed by page.id (LifeScreen.tsx:302), so a page change unmounts the indicator and its timer.
 - Walk: MAX_WALK_ENTRIES 50,000 still checked (summary.rs:164) with truncated=true; counted entries are non-hidden, non-symlink, non-skipped, non-ignored, as before. Only change: visit order, so which files are dropped when truncated may differ.
+
+## Status (26 November 2026): every finding is resolved in main
+
+1. FIXED. `open_project_path` now returns `Ok(OpenOutcome::OpenedFolder)` when the Folder step was the one that opened (commands.rs ~1913), and the screen shows the toast on that outcome (`ProjectsScreen.tsx` openInSystem, `ipc.ts` projectOpen → `"opened_folder"`). The intended case is reachable; the Err(NoApp) shape from the original suggestion was superseded by an explicit outcome value, which also tells the screen which message to show (with or without the extension).
+2. FIXED. `text_default_command` runs `xdg-mime query default` with the same try_wait/25 ms poll and OPEN_WAIT deadline as the opener (commands.rs ~1839-1858).
+3. FIXED. `is_desktop_id` (commands.rs ~1873) rejects ids that do not end in `.desktop`, start with `-`, or contain characters outside `[A-Za-z0-9._-]`.
+4. FIXED. `PageEditor.setSaveState` forces each update to a strictly later `at` (`Math.max(performance.now(), previous.at + 0.001)`, PageEditor.tsx ~105), so two states in one clock tick cannot collide. `SaveIndicator` compares `seenAt !== at`, not the timestamp value.
+5. Fixed to the intended behaviour: `advance` on "pending" refreshes `changedAt` without touching `savedAt`, which keeps "Saved" up during the 400 ms debounce by design; a failure always wins ("Not saved" until a later save clears it).
