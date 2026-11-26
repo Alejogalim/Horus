@@ -284,7 +284,8 @@ export interface DocumentItem {
   updatedAt: number;
   deletedAt: number | null;
   tags: string[];
-  preview: "pdf" | "html" | "table" | "image" | "none";
+  /** pdf, html, table, image, markdown or none. */
+  preview: "pdf" | "html" | "table" | "image" | "markdown" | "none";
   opensExternally: boolean;
 }
 
@@ -2102,6 +2103,23 @@ export const ipc = {
     toDocumentSession(await call(commands.documentOpenExternal(documentId))),
   documentDoneEditing: (documentId: string): Promise<void> =>
     call(commands.documentDoneEditing(documentId)).then(done),
+  /** The Markdown and its Yjs state, for Horus's own editor. */
+  documentEditLoad: async (
+    documentId: string,
+  ): Promise<{ documentId: string; markdown: string; state: Uint8Array; version: number }> => {
+    const edit = await call(commands.documentEditLoad(documentId));
+    return {
+      documentId: edit.document_id,
+      markdown: edit.markdown,
+      state: base64ToBytes(edit.state),
+      version: edit.version ?? 0,
+    };
+  },
+  /** True when the save made a new version; false when it deduped. */
+  documentEditSave: (documentId: string, markdown: string): Promise<boolean> =>
+    call(commands.documentEditSave(documentId, markdown)),
+  documentEditClose: (documentId: string): Promise<void> =>
+    call(commands.documentEditClose(documentId)).then(done),
   documentSessions: async (): Promise<DocumentSession[]> =>
     (await call(commands.documentSessions())).map(toDocumentSession),
   /** A boolean only: the webview never sends a path. */

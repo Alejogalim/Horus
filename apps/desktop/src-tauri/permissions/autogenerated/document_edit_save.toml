@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-document-edit-save"
+description = "Enables the document_edit_save command without any pre-configured scope."
+commands.allow = ["document_edit_save"]
+
+[[permission]]
+identifier = "deny-document-edit-save"
+description = "Denies the document_edit_save command without any pre-configured scope."
+commands.deny = ["document_edit_save"]

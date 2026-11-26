@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-document-edit-close"
+description = "Enables the document_edit_close command without any pre-configured scope."
+commands.allow = ["document_edit_close"]
+
+[[permission]]
+identifier = "deny-document-edit-close"
+description = "Denies the document_edit_close command without any pre-configured scope."
+commands.deny = ["document_edit_close"]

@@ -179,6 +179,17 @@ export function toMarkdown(
   return page.replace(/[ \t]+$/gm, "");
 }
 
+/** Body only, no title heading: what a Markdown document saves back as. */
+export function markdownBody(
+  doc: DocNode,
+  titles: TitleLookup,
+  documents?: TitleLookup,
+  events?: TitleLookup,
+): string {
+  const body = blocks(doc.content, titles, documents, events);
+  return (body ? `${body}\n` : "").replace(/[ \t]+$/gm, "");
+}
+
 /** Escape what would end a picture's alt text early; same as the Rust converter. */
 function escapeAlt(text: string): string {
   return text.replace(/[\\[\]]/g, "\\$&");

@@ -21,6 +21,7 @@ import {
 } from "../../lib/ipc";
 import { setDocumentTitles } from "../../lib/pageTitles";
 import { DocumentPreview } from "./DocumentPreview";
+import { MarkdownEditor } from "./MarkdownEditor";
 import {
   documentsInFolder,
   documentSubtitle,
@@ -77,6 +78,8 @@ export const DocumentsScreen = memo(function DocumentsScreen({
   const [tagDraft, setTagDraft] = useState("");
   const [confirmPurge, setConfirmPurge] = useState<DocumentItem | null>(null);
   const [confirmTrash, setConfirmTrash] = useState<DocumentItem | null>(null);
+  /** The document currently open in Horus's own Markdown editor. */
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const report = useCallback(
     (message: string) => {
@@ -277,6 +280,17 @@ export const DocumentsScreen = memo(function DocumentsScreen({
           : `Opened ${opened.fileName} in your default application. Changes are saved here automatically.`,
       );
     }, "That document couldn't be opened in an editor.");
+
+  const editInHorus = () => {
+    if (!selected) return;
+    setEditingId(selected.id);
+  };
+
+  const closeHorusEditor = () => {
+    setEditingId(null);
+    void reloadVersions(selected?.id ?? "").catch(() => undefined);
+    void reload();
+  };
 
   const doneEditing = () =>
     run(async () => {
@@ -681,6 +695,12 @@ export const DocumentsScreen = memo(function DocumentsScreen({
                   )}
 
                   <div className="key-actions documents-actions">
+                    {selected.preview === "markdown" && (
+                      <button className="btn btn-primary" onClick={editInHorus} disabled={busy}>
+                        <Icon name="documents" />
+                        Edit in Horus
+                      </button>
+                    )}
                     <button className="btn btn-primary" onClick={() => void openExternal()} disabled={busy}>
                       <Icon name="documents" />
                       {session ? "Show the editing session" : "Open in your editor"}
@@ -750,7 +770,16 @@ export const DocumentsScreen = memo(function DocumentsScreen({
                   </div>
 
                   <div className="documents-preview">
-                    <DocumentPreview key={selected.id} document={selected} onReport={onReport} />
+                    {editingId === selected.id ? (
+                      <MarkdownEditor
+                        key={selected.id}
+                        document={selected}
+                        onReport={onReport}
+                        onClosed={closeHorusEditor}
+                      />
+                    ) : (
+                      <DocumentPreview key={selected.id} document={selected} onReport={onReport} />
+                    )}
                   </div>
 
                   <section className="documents-versions" aria-label="Versions">

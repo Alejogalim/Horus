@@ -102,6 +102,8 @@ export function versionSource(source: DocumentItem["kind"] | string): string {
       return "Added to Horus";
     case "external_edit":
       return "Saved from your editor";
+    case "horus_editor":
+      return "Saved in Horus";
     case "restore":
       return "Restored";
     default:

@@ -43,6 +43,14 @@ export function DocumentPreview({
       return <TablePreview documentId={document.id} onReport={onReport} />;
     case "image":
       return <ImagePreview documentId={document.id} onReport={onReport} />;
+    case "markdown":
+      return (
+        <div className="doc-preview-empty">
+          <p className="panel-text">
+            This Markdown file is editable right here — press &quot;Edit in Horus&quot; above.
+          </p>
+        </div>
+      );
     default:
       return (
         <div className="doc-preview-empty">

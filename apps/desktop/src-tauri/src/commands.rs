@@ -88,6 +88,9 @@ pub struct AppState {
     clipboard: Mutex<ClipboardGuard>,
     /// Document editing sessions (a decrypted copy open in an editor).
     documents: Mutex<EditingSessions>,
+    /// Documents being edited in Horus itself, so an external session and the
+    /// in-Horus editor never fight over the same file.
+    horus_editor_sessions: Mutex<std::collections::HashSet<Uuid>>,
     /// Tells the window that a document or its versions changed.
     document_changed: Arc<dyn Fn() + Send + Sync>,
     /// True while the Documents screen is on top, so a drop imports documents
@@ -145,6 +148,7 @@ impl AppState {
             door: Mutex::new(None),
             clipboard: Mutex::new(ClipboardGuard::new()),
             documents: Mutex::new(EditingSessions::new()),
+            horus_editor_sessions: Mutex::new(std::collections::HashSet::new()),
             document_changed,
             documents_drop_target: AtomicBool::new(false),
             hardening,
@@ -154,6 +158,15 @@ impl AppState {
     /// The document editing sessions, for the commands and their watchers.
     pub(crate) fn documents_sessions(&self) -> std::sync::MutexGuard<'_, EditingSessions> {
         self.documents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The documents open in Horus's own Markdown editor.
+    pub(crate) fn horus_editor_sessions(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashSet<Uuid>> {
+        self.horus_editor_sessions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }

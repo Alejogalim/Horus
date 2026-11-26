@@ -37,6 +37,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::{now_ms, parse_uuid, Workspace, TRASH_RETENTION_MS};
+use crate::domain::markdown_to_page;
 use crate::domain::semantic;
 use crate::Error;
 use crate::Result;
@@ -976,6 +977,14 @@ impl Workspace {
         let (version, _, _) = self.current_version(id)?;
         let bytes = self.blob_store().read_all(id, version)?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// The current Markdown as Yjs state, ready for the editor: the same
+    /// conversion an imported page goes through. A `[[name]]` link that names
+    /// a page keeps its text; the editor shows it and a save round-trips it.
+    pub fn document_markdown_state(&self, id: Uuid) -> Result<Vec<u8>> {
+        let markdown = self.document_markdown(id)?;
+        markdown_to_page(&markdown, &|_| None)
     }
 
     /// Save Markdown as a new version. Returns `None` when the bytes match the

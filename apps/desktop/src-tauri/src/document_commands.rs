@@ -550,6 +550,14 @@ pub async fn document_open_external(
 ) -> IpcResult<SessionDto> {
     let id = parse_document_id(&document_id)?;
     state.with_workspace(|_| Ok(()))?;
+    // The in-Horus editor holds the document as its own session; two editors
+    // on one file would version each other's half-finished text.
+    if state.horus_editor_sessions().contains(&id) {
+        return Err(IpcError::new(
+            ErrorCode::Busy,
+            "this document is open in Horus's editor; save and close it there first",
+        ));
+    }
     let root = open_root(state.data_dir());
     let opened = state.with_workspace(|ws| {
         let mut sessions = state.documents_sessions();
@@ -603,6 +611,89 @@ pub async fn document_done_editing(
     if matches!(synced, Some(SessionSync::NewVersion(_))) {
         state.notify_document_changed();
     }
+    Ok(())
+}
+
+/// What the in-Horus editor loads: the Markdown (for the version model), the
+/// same content as Yjs state (for the editor), and the version it came from.
+#[derive(Debug, Serialize, Type)]
+pub struct DocumentEditDto {
+    pub document_id: String,
+    pub markdown: String,
+    /// The document as Yjs state, base64, from `markdown_to_page`.
+    pub state: String,
+    pub version: f64,
+}
+
+/// Open the document in Horus's own Markdown editor. Refused while an
+/// external editing session holds the file: two editors would version each
+/// other's half-finished text.
+#[tauri::command]
+#[specta::specta]
+pub async fn document_edit_load(
+    state: tauri::State<'_, AppState>,
+    document_id: String,
+) -> IpcResult<DocumentEditDto> {
+    let id = parse_document_id(&document_id)?;
+    state.with_workspace(|_| Ok(()))?;
+    if state.documents_sessions().is_active(id) {
+        return Err(IpcError::new(
+            ErrorCode::Busy,
+            "this document is open in your editor; finish there first",
+        ));
+    }
+    let loaded = state.with_workspace(|ws| {
+        let markdown = ws.document_markdown(id)?;
+        let yjs_state = ws.document_markdown_state(id)?;
+        let (_, version, _) = ws.current_version(id)?;
+        Ok((markdown, yjs_state, version))
+    })?;
+    let (markdown, yjs_state, version) = loaded;
+    use base64::engine::general_purpose::STANDARD as B64;
+    use base64::Engine;
+    state.horus_editor_sessions().insert(id);
+    Ok(DocumentEditDto {
+        document_id: id.to_string(),
+        markdown,
+        state: B64.encode(yjs_state),
+        version: version as f64,
+    })
+}
+
+/// Save the editor's Markdown as a new version. An identical save writes
+/// nothing, so Save twice makes one version, not two.
+#[tauri::command]
+#[specta::specta]
+pub async fn document_edit_save(
+    state: tauri::State<'_, AppState>,
+    document_id: String,
+    markdown: String,
+) -> IpcResult<bool> {
+    let id = parse_document_id(&document_id)?;
+    if !state.horus_editor_sessions().contains(&id) {
+        return Err(IpcError::new(
+            ErrorCode::InvalidInput,
+            "this document is not open in the editor",
+        ));
+    }
+    let saved =
+        state.with_workspace(|ws| Ok(ws.save_document_markdown(id, &markdown)?.is_some()))?;
+    if saved {
+        state.notify_document_changed();
+    }
+    Ok(saved)
+}
+
+/// Close the in-Horus editor session, freeing the document for the external
+/// editor again. Unsaved edits stay in the webview and are the owner's.
+#[tauri::command]
+#[specta::specta]
+pub async fn document_edit_close(
+    state: tauri::State<'_, AppState>,
+    document_id: String,
+) -> IpcResult<()> {
+    let id = parse_document_id(&document_id)?;
+    state.horus_editor_sessions().remove(&id);
     Ok(())
 }
 
@@ -885,6 +976,9 @@ pub(crate) fn sync_and_stop_sessions(state: &AppState) {
     }
     // Anything left (a session whose document disappeared) is cleaned too.
     state.documents_sessions().stop_all();
+    // The in-Horus editor holds no decrypted copy, but its open state must not
+    // survive a lock either: the owner re-opens the editor fresh.
+    state.horus_editor_sessions().clear();
     if changed {
         state.notify_document_changed();
     }
@@ -954,5 +1048,67 @@ mod tests {
         let session = EditingSession::open(&ws, document.id, runtime.path()).unwrap();
         assert_eq!(session.started_from, 1);
         session.cleanup();
+    }
+
+    #[test]
+    fn a_markdown_document_loads_and_saves_through_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::create_with_params(
+            dir.path(),
+            &secrecy::SecretString::from("correct horse battery".to_owned()),
+            horus_core::vault::KdfParams::OWASP_MIN,
+        )
+        .unwrap();
+        let document = ws
+            .import_document(
+                &mut std::io::Cursor::new("# Notes\n\nHello **world**.".as_bytes().to_vec()),
+                "notes.md",
+                None,
+            )
+            .unwrap();
+        // The load round-trips the file's own bytes.
+        assert_eq!(
+            ws.document_markdown(document.id).unwrap(),
+            "# Notes\n\nHello **world**."
+        );
+        // The Yjs state is a valid update that opens the same content.
+        let state = ws.document_markdown_state(document.id).unwrap();
+        let markdown_from_state =
+            horus_core::domain::page_markdown("Notes", &state, &Default::default()).unwrap();
+        assert!(markdown_from_state.contains("Hello **world**."));
+        // A changed save writes a new version; an identical save writes none.
+        assert!(ws
+            .save_document_markdown(document.id, "# Notes\n\nGoodbye.")
+            .unwrap()
+            .is_some());
+        assert!(ws
+            .save_document_markdown(document.id, "# Notes\n\nGoodbye.")
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            ws.document_markdown(document.id).unwrap(),
+            "# Notes\n\nGoodbye."
+        );
+    }
+
+    #[test]
+    fn a_non_markdown_document_refuses_the_editor_seam() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::create_with_params(
+            dir.path(),
+            &secrecy::SecretString::from("correct horse battery".to_owned()),
+            horus_core::vault::KdfParams::OWASP_MIN,
+        )
+        .unwrap();
+        let document = ws
+            .import_document(
+                &mut std::io::Cursor::new(b"not text".to_vec()),
+                "a.bin",
+                None,
+            )
+            .unwrap();
+        assert!(ws.document_markdown(document.id).is_err());
+        assert!(ws.document_markdown_state(document.id).is_err());
+        assert!(ws.save_document_markdown(document.id, "x").is_err());
     }
 }

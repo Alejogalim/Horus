@@ -414,6 +414,22 @@ export const commands = {
 	documentOpenExternal: (documentId: string) => __TAURI_INVOKE<SessionDto>("document_open_external", { documentId }),
 	/**  "Done editing": one last sync, then the temporary copy is deleted. */
 	documentDoneEditing: (documentId: string) => __TAURI_INVOKE<null>("document_done_editing", { documentId }),
+	/**
+	 *  Open the document in Horus's own Markdown editor. Refused while an
+	 *  external editing session holds the file: two editors would version each
+	 *  other's half-finished text.
+	 */
+	documentEditLoad: (documentId: string) => __TAURI_INVOKE<DocumentEditDto>("document_edit_load", { documentId }),
+	/**
+	 *  Save the editor's Markdown as a new version. An identical save writes
+	 *  nothing, so Save twice makes one version, not two.
+	 */
+	documentEditSave: (documentId: string, markdown: string) => __TAURI_INVOKE<boolean>("document_edit_save", { documentId, markdown }),
+	/**
+	 *  Close the in-Horus editor session, freeing the document for the external
+	 *  editor again. Unsaved edits stay in the webview and are the owner's.
+	 */
+	documentEditClose: (documentId: string) => __TAURI_INVOKE<null>("document_edit_close", { documentId }),
 	/**  The editing sessions in progress, for the "Editing in your app" state. */
 	documentSessions: () => __TAURI_INVOKE<SessionDto[]>("document_sessions"),
 	/**
@@ -794,6 +810,18 @@ export type DocumentDto_Serialize = {
 	/**  `pdf`, `html`, `table`, `image` or `none`. */
 	preview: string,
 	opens_externally: boolean,
+};
+
+/**
+ *  What the in-Horus editor loads: the Markdown (for the version model), the
+ *  same content as Yjs state (for the editor), and the version it came from.
+ */
+export type DocumentEditDto = {
+	document_id: string,
+	markdown: string,
+	/**  The document as Yjs state, base64, from `markdown_to_page`. */
+	state: string,
+	version: number | null,
 };
 
 export type DocumentFolderDto = DocumentFolderDto_Serialize | DocumentFolderDto_Deserialize;
