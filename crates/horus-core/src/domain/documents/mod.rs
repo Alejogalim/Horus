@@ -862,6 +862,26 @@ impl Workspace {
         Ok((parse_uuid(0, &version)?, number, sha))
     }
 
+    /// The decrypted bytes of one version, by number. The current version is
+    /// the number `document()` reports; the in-Horus Markdown editor reads the
+    /// bytes it will edit through here, never a path to the store.
+    pub fn version_bytes(&self, id: Uuid, number: i64) -> Result<Vec<u8>> {
+        let version: String = self
+            .store
+            .conn()
+            .query_row(
+                "SELECT v.id FROM document_versions v
+                 JOIN documents d ON d.id = v.document_id
+                 WHERE d.id = ?1 AND d.deleted_at IS NULL AND d.purged_at IS NULL
+                   AND v.number = ?2",
+                params![id.to_string(), number],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| Error::Document("that version does not exist".into()))?;
+        self.blob_store().read_all(id, parse_uuid(0, &version)?)
+    }
+
     /// Add a new version from a reader. Returns `None` when the bytes are
     /// identical to the current version, which is what an editor's save without
     /// a real change produces.
@@ -871,7 +891,10 @@ impl Workspace {
         reader: impl Read,
         source: &str,
     ) -> Result<Option<DocumentVersion>> {
-        if !matches!(source, "external_edit" | "restore" | "import") {
+        if !matches!(
+            source,
+            "external_edit" | "horus_editor" | "restore" | "import"
+        ) {
             return Err(Error::InvalidInput("that is not a version source".into()));
         }
         let (_, current_number, current_sha) = self.current_version(id)?;
@@ -933,6 +956,52 @@ impl Workspace {
         }
         let file = File::open(path)?;
         self.add_version(id, file.take(MAX_DOCUMENT_BYTES + 1), source)
+    }
+
+    /// The current Markdown of a document, as it was stored. The bytes are the
+    /// Markdown itself: nothing is parsed to read, and a save writes them back
+    /// as a new version, so the editor and the store agree on one format.
+    pub fn document_markdown(&self, id: Uuid) -> Result<String> {
+        let document = self.document(id)?;
+        if handlers::for_kind(&document.kind).preview != PreviewKind::Markdown {
+            return Err(Error::InvalidInput(
+                "this document is not a Markdown file".into(),
+            ));
+        }
+        if document.size as u64 > MAX_DOCUMENT_BYTES {
+            return Err(Error::Document(
+                "this document is too large to edit here; open it in your editor".into(),
+            ));
+        }
+        let (version, _, _) = self.current_version(id)?;
+        let bytes = self.blob_store().read_all(id, version)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Save Markdown as a new version. Returns `None` when the bytes match the
+    /// current version, so pressing Save twice makes one version, not two.
+    pub fn save_document_markdown(
+        &mut self,
+        id: Uuid,
+        markdown: &str,
+    ) -> Result<Option<DocumentVersion>> {
+        let document = self.document(id)?;
+        if handlers::for_kind(&document.kind).preview != PreviewKind::Markdown {
+            return Err(Error::InvalidInput(
+                "this document is not a Markdown file".into(),
+            ));
+        }
+        if markdown.len() as u64 > MAX_DOCUMENT_BYTES {
+            return Err(Error::Document(format!(
+                "that file is larger than {} MB",
+                MAX_DOCUMENT_BYTES / (1024 * 1024)
+            )));
+        }
+        self.add_version(
+            id,
+            std::io::Cursor::new(markdown.as_bytes().to_vec()),
+            "horus_editor",
+        )
     }
 
     /// Bring an old version back as a new version. Nothing is ever destroyed:
@@ -2119,5 +2188,51 @@ mod tests {
             }
         }
         files
+    }
+
+    #[test]
+    fn markdown_documents_read_and_write_versions_through_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let document = import(&mut ws, "notes.md", b"# First draft\n\nHello.");
+
+        assert_eq!(
+            ws.document_markdown(document.id).unwrap(),
+            "# First draft\n\nHello."
+        );
+        // A non-Markdown document refuses both directions.
+        let pdf = import(&mut ws, "scan.pdf", b"%PDF-1.4");
+        assert!(ws.document_markdown(pdf.id).is_err());
+        assert!(ws.save_document_markdown(pdf.id, "no").is_err());
+
+        // A save becomes a version with the editor as its source.
+        let version = ws
+            .save_document_markdown(document.id, "# First draft\n\nHello, edited.")
+            .unwrap()
+            .unwrap();
+        assert_eq!(version.source, "horus_editor");
+        assert_eq!(version.number, 2);
+        assert_eq!(
+            ws.document_markdown(document.id).unwrap(),
+            "# First draft\n\nHello, edited."
+        );
+
+        // Saving the same bytes again dedups: one save, one version.
+        assert!(ws
+            .save_document_markdown(document.id, "# First draft\n\nHello, edited.")
+            .unwrap()
+            .is_none());
+        assert_eq!(ws.document_versions(document.id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn any_version_can_be_read_back_by_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = workspace(dir.path());
+        let document = import(&mut ws, "notes.md", b"first");
+        ws.save_document_markdown(document.id, "second").unwrap();
+        assert_eq!(ws.version_bytes(document.id, 1).unwrap(), b"first");
+        assert_eq!(ws.version_bytes(document.id, 2).unwrap(), b"second");
+        assert!(ws.version_bytes(document.id, 3).is_err());
     }
 }

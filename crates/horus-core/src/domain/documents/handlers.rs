@@ -23,6 +23,8 @@ pub enum PreviewKind {
     Table,
     /// The picture itself.
     Image,
+    /// The Markdown rendered and edited in Horus.
+    Markdown,
     /// Nothing in Horus; open it in an editor.
     None,
 }
@@ -34,6 +36,7 @@ impl PreviewKind {
             PreviewKind::Html => "html",
             PreviewKind::Table => "table",
             PreviewKind::Image => "image",
+            PreviewKind::Markdown => "markdown",
             PreviewKind::None => "none",
         }
     }
@@ -120,6 +123,14 @@ pub const HANDLERS: &[Handler] = &[
         opens_externally: true,
     },
     Handler {
+        kind: "markdown",
+        mime: "text/markdown",
+        extensions: &["md", "markdown"],
+        preview: PreviewKind::Markdown,
+        extracts_text: true,
+        opens_externally: true,
+    },
+    Handler {
         kind: "image",
         mime: "image/png",
         extensions: &["png"],
@@ -201,6 +212,9 @@ mod tests {
         assert_eq!(detect("holiday.jpeg").mime, "image/jpeg");
         assert_eq!(detect("slides.pptx").preview, PreviewKind::None);
         assert!(detect("slides.pptx").extracts_text);
+        assert_eq!(detect("Notes.MD").kind, "markdown");
+        assert_eq!(detect("readme.markdown").kind, "markdown");
+        assert_eq!(for_kind("markdown").preview, PreviewKind::Markdown);
         assert_eq!(detect("archive.tar.gz").kind, "other");
         assert_eq!(detect("no-extension").kind, "other");
         assert_eq!(detect("").kind, "other");
@@ -213,7 +227,7 @@ mod tests {
         assert_eq!(
             kinds,
             std::collections::BTreeSet::from([
-                "docx", "image", "ods", "odt", "odp", "other", "pdf", "pptx", "xlsx"
+                "docx", "image", "markdown", "ods", "odt", "odp", "other", "pdf", "pptx", "xlsx"
             ])
         );
         assert_eq!(for_kind("pdf").preview, PreviewKind::Pdf);

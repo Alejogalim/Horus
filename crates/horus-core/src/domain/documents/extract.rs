@@ -87,6 +87,9 @@ pub fn extract(kind: &str, bytes: &[u8]) -> ExtractedText {
         "pptx" => extract_pptx(bytes),
         "odp" => extract_odp(bytes),
         "xlsx" | "ods" => crate::domain::documents::preview::spreadsheet_text(bytes),
+        // A Markdown file is already the words it holds; the bytes are the
+        // text, so indexing needs no parser.
+        "markdown" => Ok(String::from_utf8_lossy(bytes).into_owned()),
         _ => return ExtractedText::empty(),
     };
     match result {
@@ -590,6 +593,12 @@ mod tests {
     #[test]
     fn a_text_file_format_with_no_readable_text_is_empty_not_an_error() {
         assert_eq!(extract("other", b"x"), ExtractedText::empty());
+        let markdown = b"# Heading\n\nSome *words*.";
+        assert_eq!(
+            extract("markdown", markdown).text,
+            "# Heading\n\nSome *words*."
+        );
+        assert_eq!(extract("markdown", b"").text, "");
         assert_eq!(extract("docx", b"not a zip"), ExtractedText::empty());
         assert_eq!(extract("docx", &docx("")), ExtractedText::empty());
         assert_eq!(extract("pdf", b"not a pdf"), ExtractedText::empty());
